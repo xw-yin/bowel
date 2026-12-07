@@ -80,6 +80,10 @@ func (u *UI) takeoverTable(c *ui.Context, p *pal) {
 			rows = append(rows, [2]string{i18n.T("授权", "Authorization"), note})
 		}
 		kv(c, p, rows)
+		if t.Service.Supported {
+			ui.Box(c).Height(10)
+			u.tunServiceOpt(c, p, t.Service)
+		}
 	}, func() {
 		if onAndroid {
 			return
