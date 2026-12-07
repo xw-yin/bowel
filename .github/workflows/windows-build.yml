@@ -1,0 +1,67 @@
+name: Windows Build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Cross-compile Windows targets
+        run: |
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...
+          GOOS=windows GOARCH=arm64 CGO_ENABLED=0 go build ./...
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c ./internal/tun -o /dev/null
+
+      - name: Run unit and UI tests
+        run: |
+          CGO_ENABLED=0 go test -v ./internal/tun/... ./internal/nowindow/...
+          CGO_ENABLED=0 go test -v -run 'TestTun|TestPlatformLines|TestStunCard' .
+
+  build:
+    needs: test
+    name: windows ${{ matrix.goarch }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        goarch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Install NSIS, for the Windows installer
+        run: ./scripts/apt-install.sh nsis
+
+      - name: Fetch the mihomo core and geo data
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GOOS: windows
+          GOARCH: ${{ matrix.goarch }}
+        run: ./scripts/fetch-core.sh
+
+      - name: Build Windows installer and archive
+        run: go tool mygo build -platform "windows/${{ matrix.goarch }}" .
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-${{ matrix.goarch }}
+          if-no-files-found: error
+          path: |
+            build/*/bowel-setup-*.exe
+            build/*/bowel-*-windows-*.tar.gz
+            build/*/install.ps1
