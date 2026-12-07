@@ -685,13 +685,10 @@ func TestTunServiceLifecycleAndJudge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := &App{
-		core:    m,
-		coreBin: "/bundled",
-		tunBin:  "/tun",
-		mon:     monitor.New(filepath.Join(t.TempDir(), "stats.json")),
-		pending: map[string]bool{},
-	}
+	a, _, _ := mcpApp(t)
+	a.core = m
+	a.coreBin = "/bundled"
+	a.tunBin = "/tun"
 
 	st := a.refreshTunService()
 	if !st.Supported || st.Installed || st.Running {
@@ -700,7 +697,7 @@ func TestTunServiceLifecycleAndJudge(t *testing.T) {
 	if err := a.installTunService(); err != nil {
 		t.Fatalf("installTunService: %v", err)
 	}
-	if v := a.tunServiceView(); !v.Installed || !v.Running || v.Stale {
+	if v := a.snapshot().Takeover.Service; !v.Installed || !v.Running || v.Stale {
 		t.Fatalf("after install: %+v", v)
 	}
 
@@ -715,7 +712,7 @@ func TestTunServiceLifecycleAndJudge(t *testing.T) {
 	if err := a.uninstallTunService(); err != nil {
 		t.Fatalf("uninstallTunService: %v", err)
 	}
-	if v := a.tunServiceView(); v.Installed || v.Running {
+	if v := a.snapshot().Takeover.Service; v.Installed || v.Running {
 		t.Fatalf("after uninstall: %+v", v)
 	}
 }
