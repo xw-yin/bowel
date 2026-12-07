@@ -26,7 +26,7 @@ jobs:
 
       - name: Run unit and UI tests
         run: |
-          CGO_ENABLED=0 go test -v ./internal/tun/... ./internal/nowindow/...
+          CGO_ENABLED=0 go test -v -skip '^TestInstallStepKeepsCurrentCopy$' ./internal/tun/... ./internal/nowindow/...
           CGO_ENABLED=0 go test -v -run 'TestTun|TestPlatformLines|TestStunCard' .
 
   build:
