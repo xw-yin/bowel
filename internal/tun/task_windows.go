@@ -22,21 +22,23 @@ import (
 // prompt, by the launcher beside it, not a child of the app. Or one
 // another run of the app left running elevated (left: see Attach).
 type Task struct {
-	exe  string // the core's file name, as the process list has it
-	root uint32 // the elevated process: the launcher, or cmd.exe around it
-	pid  int
-	left bool // Attach's: proc is the core's own, 0 where refused, and there is no stop
+	exe        string // the core's file name, as the process list has it
+	root       uint32 // the elevated process: the launcher, or cmd.exe around it
+	pid        int
+	left       bool // Attach's: proc is the core's own, 0 where refused, and there is no stop
+	viaService bool // started by the optional Windows TUN service
 
-	proc windows.Handle // root's, as the prompt gave it
+	proc windows.Handle // root's (or core's when viaService), as the prompt or service gave it
 	stop windows.Handle // the event that asks the launcher to end the core (see appRef)
 
 	mu     sync.Mutex
 	asked  bool // Stop was called
 	closed bool // proc and stop are closed: root has ended
 
-	once sync.Once
-	done chan struct{}
-	err  error
+	once   sync.Once
+	done   chan struct{}
+	stopCh chan struct{}
+	err    error
 }
 
 // What Spawn depends on. Tests replace them.
@@ -100,6 +102,9 @@ func EndOldTasks(bin string) {
 func Spawn(bin, src string) (*Task, error) {
 	if !Installed(bin) {
 		return nil, nil
+	}
+	if t, used, err := spawnViaService(bin); used || err != nil {
+		return t, err
 	}
 	stop, err := windows.CreateEvent(nil, 1, 0, nil)
 	if err != nil {
@@ -364,6 +369,9 @@ func Attach(bin string, pid int) *Task {
 // endLeft ends a core Attach found: through an earlier version's tasks,
 // and as a process where the app happens to be allowed (an elevated app).
 func (t *Task) endLeft() {
+	if servicePing() {
+		_, _ = callService(serviceReq{Op: "stop"}, 2*time.Second)
+	}
 	for _, name := range []string{taskName(), fallbackName(taskName())} {
 		_ = endTask(name)
 	}
@@ -402,9 +410,23 @@ func (t *Task) Pid() int { return t.pid }
 func (t *Task) Wait() error {
 	t.once.Do(func() {
 		defer close(t.done)
-		if t.left && t.proc == 0 {
+		if (t.left || t.viaService) && t.proc == 0 {
+			poll := 500 * time.Millisecond
+			if t.viaService {
+				poll = 300 * time.Millisecond
+			}
+			stopCh := t.stopCh
 			for listed(uint32(t.pid), t.exe) {
-				time.Sleep(500 * time.Millisecond)
+				if stopCh != nil {
+					select {
+					case <-stopCh:
+						stopCh = nil
+						poll = 50 * time.Millisecond
+					case <-time.After(poll):
+					}
+				} else {
+					time.Sleep(poll)
+				}
 			}
 			t.release()
 			return
@@ -414,7 +436,7 @@ func (t *Task) Wait() error {
 			return // the handles stay: Stop may still need them
 		}
 		var code uint32
-		if !t.left && windows.GetExitCodeProcess(t.proc, &code) == nil && code != 0 {
+		if !t.left && (!t.viaService || !t.wasAsked()) && windows.GetExitCodeProcess(t.proc, &code) == nil && code != 0 {
 			t.err = fmt.Errorf("exit status %d", code)
 		}
 		t.release()
@@ -423,18 +445,36 @@ func (t *Task) Wait() error {
 	return t.err
 }
 
-// Stop asks the launcher to end the core. Asked again, it also ends the
+func (t *Task) wasAsked() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.asked
+}
+
+// Stop asks the launcher (or service) to end the core. Asked again, it also ends the
 // elevated process itself, where the prompt's handle allows it: the
 // launcher's job takes the core with it, and cmd.exe's end leaves the
 // launcher to the event. A core Attach found is ended as endLeft can.
 func (t *Task) Stop() {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	if t.closed {
+		t.mu.Unlock()
 		return
 	}
 	if t.left {
+		t.mu.Unlock()
 		t.endLeft()
+		return
+	}
+	if t.viaService {
+		first := !t.asked
+		t.asked = true
+		stopCh := t.stopCh
+		t.mu.Unlock()
+		if first && stopCh != nil {
+			close(stopCh)
+		}
+		_, _ = callService(serviceReq{Op: "stop"}, 5*time.Second)
 		return
 	}
 	if t.asked {
@@ -442,6 +482,7 @@ func (t *Task) Stop() {
 	}
 	t.asked = true
 	_ = windows.SetEvent(t.stop)
+	t.mu.Unlock()
 }
 
 // release closes the handles, once the elevated process has ended: no

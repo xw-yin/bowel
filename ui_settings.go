@@ -1322,6 +1322,13 @@ func (u *UI) tunSection(c *ui.Context, p *pal, s settings.Settings) {
 				}
 			})
 	}
+	if svc := u.snap.Takeover.Service; svc.Supported {
+		optRow(c, p, i18n.T("服务模式", "Service mode"), i18n.T("通过 Windows 后台服务运行 TUN 内核，避免每次启动弹 UAC", "Run TUN's core via a Windows service to avoid per-start UAC prompts"), func() {
+			status, col := tunServiceStatusText(p, svc, true)
+			ui.Text(c, status).FontSize(12).TextColor(col).NoWrap()
+			u.tunServiceButtons(c, p, svc, "set-tun-svc")
+		})
+	}
 	optRow(c, p, i18n.T("协议栈", "Stack"), i18n.T("mixed：TCP 用 system，UDP 用 gVisor；mips：内核自己的协议栈", "mixed: system for TCP, gVisor for UDP; mips: the core's own stack"), func() {
 		u.optChoice(c, p, "stack", i18n.T("协议栈", "Stack"), core.TunStacks, s.TunStack, func(v string) {
 			u.setOpt(func(s *settings.Settings) { s.TunStack = v })

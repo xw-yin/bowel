@@ -165,6 +165,10 @@ func (u *UI) panelIssueAction(action string) {
 		if u.app != nil {
 			u.do(u.app.updateTun)
 		}
+	case "tun-service-update":
+		if u.app != nil {
+			u.do(u.app.installTunService)
+		}
 	case "activity", "providers":
 		u.panelShow(func() { u.page = action })
 	default:

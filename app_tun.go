@@ -446,3 +446,104 @@ func (a *App) tunDNSIssue(s settings.Settings, cs core.Status, tk Takeover) *Iss
 	}
 	return nil
 }
+
+// osTunService manages Windows' optional TUN service. Tests replace it.
+var osTunService = struct {
+	state     func(bundled, dst string) tun.ServiceStatus
+	install   func(src, dst string) error
+	uninstall func(dst string) error
+}{tun.ServiceState, tun.InstallService, tun.UninstallService}
+
+func (a *App) refreshTunService() tun.ServiceStatus {
+	st := osTunService.state(a.coreBin, a.tunBin)
+	prev := a.tunSvc.Swap(&st)
+	a.tunSvcAt.Store(time.Now().UnixNano())
+	if prev != nil && *prev != st {
+		a.emit()
+	}
+	return st
+}
+
+func (a *App) maybeRefreshTunService() {
+	if !tun.ServiceSupported {
+		return
+	}
+	at := a.tunSvcAt.Load()
+	if at != 0 && time.Since(time.Unix(0, at)) < 10*time.Second {
+		return
+	}
+	if !a.tunSvcBusy.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer a.tunSvcBusy.Store(false)
+		st := osTunService.state(a.coreBin, a.tunBin)
+		prev := a.tunSvc.Swap(&st)
+		a.tunSvcAt.Store(time.Now().UnixNano())
+		if prev == nil || *prev != st {
+			a.emit()
+		}
+	}()
+}
+
+func (a *App) tunServiceView() ServiceView {
+	if p := a.tunSvc.Load(); p != nil {
+		return ServiceView{
+			Supported: p.Supported,
+			Installed: p.Installed,
+			Running:   p.Running,
+			Stale:     p.Stale,
+		}
+	}
+	return ServiceView{Supported: tun.ServiceSupported}
+}
+
+// installTunService installs (or updates) and starts Windows' optional
+// TUN service under a single UAC prompt, then switches an active TUN
+// core to it if needed.
+func (a *App) installTunService() error {
+	done := a.begin("tun-service")
+	defer done()
+	a.tellTunDevice()
+	err := osTunService.install(a.coreBin, a.tunBin)
+	a.noteTunInstall(err)
+	st := a.refreshTunService()
+	if err != nil {
+		a.emit()
+		return err
+	}
+	a.tunFault.Store(nil)
+	if st.Running && a.settings != nil {
+		if s := a.settings.Get(); s.Tun && a.takeoverOn(s) && a.core != nil {
+			a.core.Stop()
+			a.core.SetBin(a.tunBin)
+			return a.afterTakeover()
+		}
+	}
+	a.emit()
+	return nil
+}
+
+// uninstallTunService stops and removes Windows' optional TUN service
+// under a single UAC prompt, falling back to per-start UAC when TUN is on.
+func (a *App) uninstallTunService() error {
+	done := a.begin("tun-service")
+	defer done()
+	if a.core != nil && a.core.BinPath() == a.tunBin {
+		a.core.Stop()
+	}
+	err := osTunService.uninstall(a.tunBin)
+	a.noteTunInstall(err)
+	a.refreshTunService()
+	if err != nil {
+		a.emit()
+		return err
+	}
+	if a.settings != nil {
+		if s := a.settings.Get(); s.Tun && a.takeoverOn(s) {
+			return a.afterTakeover()
+		}
+	}
+	a.emit()
+	return nil
+}

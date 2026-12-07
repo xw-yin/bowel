@@ -102,15 +102,96 @@ func (u *UI) tunCard(c *ui.Context, p *pal) {
 				u.do(func() error { return u.app.setTun(on) })
 			}
 		})
-		if tunAsks {
+		if tunAsks && !t.Service.Running {
 			ui.Text(c, tunAskNote()).FontSize(11.5).TextColor(p.mute).Margin(6, 0, 0, 0)
 		}
 		ui.Column(c).Gap(10).Margin(12, 0, 0, 0).Padding(12, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(p.hair2).Children(func() {
+			if t.Service.Supported {
+				u.tunServiceOpt(c, p, t.Service)
+			}
 			u.tunStackOpt(c, p, s)
 			u.tunDNSOpt(c, p, s)
 			u.stunOpt(c, p, s, tunWanted)
 			u.strictRouteOpt(c, p, s)
 		})
+	})
+}
+
+func tunServiceStatusText(p *pal, svc ServiceView, compact bool) (string, ui.Color) {
+	switch {
+	case !svc.Installed:
+		if compact {
+			return i18n.T("未安装", "Not installed"), p.mute
+		}
+		return i18n.T("未安装 · 每次启动 TUN 弹 UAC", "Not installed · UAC prompt on each TUN start"), p.mute
+	case !svc.Running:
+		if compact {
+			return i18n.T("未运行", "Stopped"), p.warn
+		}
+		return i18n.T("已安装但未运行", "Installed, not running"), p.warn
+	case svc.Stale:
+		if compact {
+			return i18n.T("需要更新", "Update available"), p.warn
+		}
+		return i18n.T("运行中 · 需要更新", "Running · Update available"), p.warn
+	default:
+		if compact {
+			return i18n.T("运行中", "Running"), p.good
+		}
+		return i18n.T("运行中 · 免 UAC", "Running · No UAC prompt"), p.good
+	}
+}
+
+func (u *UI) tunServiceButtons(c *ui.Context, p *pal, svc ServiceView, prefix string) {
+	busy := u.pending("tun-service")
+	switch {
+	case !svc.Installed:
+		busyButton(c.Key(prefix+"-install"), p, i18n.T("安装服务", "Install"), i18n.T("正在安装…", "Installing…"), ctlPrimary, ctlS, busy).OnClick(func() {
+			if u.app != nil {
+				u.do(u.app.installTunService)
+			}
+		})
+	case !svc.Running:
+		busyButton(c.Key(prefix+"-start"), p, i18n.T("启动", "Start"), i18n.T("正在启动…", "Starting…"), ctlPrimary, ctlS, busy).OnClick(func() {
+			if u.app != nil {
+				u.do(u.app.installTunService)
+			}
+		})
+		busyButton(c.Key(prefix+"-uninstall"), p, i18n.T("卸载", "Uninstall"), i18n.T("正在卸载…", "Uninstalling…"), ctlPlain, ctlS, busy).OnClick(func() {
+			if u.app != nil {
+				u.do(u.app.uninstallTunService)
+			}
+		})
+	case svc.Stale:
+		busyButton(c.Key(prefix+"-update"), p, i18n.T("更新服务", "Update"), i18n.T("正在更新…", "Updating…"), ctlPrimary, ctlS, busy).OnClick(func() {
+			if u.app != nil {
+				u.do(u.app.installTunService)
+			}
+		})
+		busyButton(c.Key(prefix+"-uninstall"), p, i18n.T("卸载", "Uninstall"), i18n.T("正在卸载…", "Uninstalling…"), ctlPlain, ctlS, busy).OnClick(func() {
+			if u.app != nil {
+				u.do(u.app.uninstallTunService)
+			}
+		})
+	default:
+		busyButton(c.Key(prefix+"-uninstall"), p, i18n.T("卸载服务", "Uninstall"), i18n.T("正在卸载…", "Uninstalling…"), ctlPlain, ctlS, busy).OnClick(func() {
+			if u.app != nil {
+				u.do(u.app.uninstallTunService)
+			}
+		})
+	}
+}
+
+func (u *UI) tunServiceOpt(c *ui.Context, p *pal, svc ServiceView) {
+	tunOpt(c, p, i18n.T("服务模式", "Service"), func() {
+		status, stCol := tunServiceStatusText(p, svc, false)
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, status).FontSize(12).TextColor(stCol).Grow(1).Shrink(1).MinWidth(0)
+			u.tunServiceButtons(c, p, svc, "tun-svc")
+		})
+		if !svc.Running {
+			tunOptNote(c, p, i18n.T(`安装一次后启动 TUN 不再弹 UAC；自用建议将 %ProgramData%\bowel\tun 加入 Defender 排除项`, `Install once to start TUN without UAC prompts; consider adding %ProgramData%\bowel\tun to Defender exclusions`))
+		}
 	})
 }
 

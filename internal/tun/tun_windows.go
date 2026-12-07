@@ -135,8 +135,12 @@ func Uninstall(dst string) error {
 	if _, err := os.Lstat(dst); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	return runAdmin(Prompt(), []Step{{"(schtasks /Delete /F /TN ", taskName(), " >nul 2>nul & schtasks /Delete /F /TN ", fallbackName(taskName()),
-		" >nul 2>nul & ver >nul) && rmdir /s /q ", filepath.Dir(dst)}})
+	svc := serviceName()
+	return runAdmin(Prompt(), []Step{{
+		"(sc stop ", svc, " >nul 2>nul & sc delete ", svc,
+		" >nul 2>nul & schtasks /Delete /F /TN ", taskName(), " >nul 2>nul & schtasks /Delete /F /TN ", fallbackName(taskName()),
+		" >nul 2>nul & ver >nul) && rmdir /s /q ", filepath.Dir(dst),
+	}})
 }
 
 // shellExecuteInfo is SHELLEXECUTEINFOW.

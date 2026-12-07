@@ -66,3 +66,45 @@ func TestStunCard(t *testing.T) {
 		shot(t, tt, map[bool]string{false: "stun-card-off", true: "stun-card-on"}[on])
 	}
 }
+
+func TestTunCardServiceMode(t *testing.T) {
+	defer i18n.Set(i18n.Lang())
+	i18n.Set("zh-CN")
+
+	cases := []struct {
+		name string
+		svc  ServiceView
+		want []string
+	}{
+		{
+			name: "not-installed",
+			svc:  ServiceView{Supported: true},
+			want: []string{"服务模式", "未安装 · 每次启动 TUN 弹 UAC", "安装服务"},
+		},
+		{
+			name: "running",
+			svc:  ServiceView{Supported: true, Installed: true, Running: true},
+			want: []string{"服务模式", "运行中 · 免 UAC", "卸载服务"},
+		},
+		{
+			name: "stale",
+			svc:  ServiceView{Supported: true, Installed: true, Running: true, Stale: true},
+			want: []string{"服务模式", "运行中 · 需要更新", "更新服务", "卸载"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			u := fixtureUI()
+			u.snap.Settings = settings.Defaults.Clone()
+			u.snap.Takeover.Service = tc.svc
+			u.home.x = "takeover"
+			tt := ui.NewTesterWith(u.view, 1060, 760, ui.TesterOptions{})
+			tt.Advance(2 * time.Second)
+			for _, w := range tc.want {
+				if !tt.HasText(w) {
+					t.Errorf("%s: missing %q in %q", tc.name, w, tt.Texts())
+				}
+			}
+		})
+	}
+}

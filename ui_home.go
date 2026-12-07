@@ -1915,7 +1915,7 @@ func (u *UI) entryChoices(c *ui.Context, p *pal) {
 	u.choice(c, p, "sys", i18n.T("系统代理", "System proxy"), i18n.T("浏览器和大多数应用 · 推荐", "Browsers and most apps · Recommended"))
 	install := i18n.T("所有应用 · 首次需要授权", "All apps · Needs authorization the first time")
 	switch {
-	case tunAsks:
+	case tunAsks && !u.snap.Takeover.Service.Running:
 		install = i18n.T("所有应用 · Windows 每次启动内核时都会请求授权", "All apps · Windows asks for authorization each time the core starts")
 	case u.snap.Takeover.Tun.Status != "install":
 		install = i18n.T("所有应用，包括不认系统代理的", "All apps, including those that ignore the system proxy")

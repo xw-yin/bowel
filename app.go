@@ -68,7 +68,10 @@ type App struct {
 	// tunFault is why the core at tunBin did not start; while it is set
 	// the bundled core runs in its place, with TUN out of its config.
 	tunFault  atomic.Pointer[string]
-	tunAsking atomic.Bool // Windows' UAC prompt for TUN's core waits for an answer (tunPrompt)
+	tunAsking  atomic.Bool // Windows' UAC prompt for TUN's core waits for an answer (tunPrompt)
+	tunSvc     atomic.Pointer[tun.ServiceStatus]
+	tunSvcAt   atomic.Int64
+	tunSvcBusy atomic.Bool
 	lockFell  atomic.Bool // the exit lock's fallback to the system proxy, as refresh last found it
 	tunUp     tunUpProbe  // whether the core's TUN device is up, as last asked (app_tun.go); under mu
 	probePort int
@@ -433,6 +436,7 @@ func (a *App) start() {
 	tun.OnPrompt = a.tunPrompt
 	go func() {
 		tun.EndOldTasks(a.tunBin) // Windows: what an earlier version's task still runs
+		a.refreshTunService()
 		a.takeOverCore()          // the core the last version left, if it left one
 		a.detectDev(2 * time.Second)
 		if err := a.applyConfig(); err != nil {
@@ -664,6 +668,7 @@ func (a *App) refresh() {
 	a.probeSoon()
 	a.probeTunUp()
 	a.probeTunDNS()
+	a.maybeRefreshTunService()
 	// The system proxy is judged only while it is wanted: otherwise no
 	// scutil every 2 s for nothing.
 	st := a.settings.Get()
@@ -2985,6 +2990,7 @@ func (a *App) snapshot() Snapshot {
 	}
 	tk.Tun = tunEntry(s.Tun, on, osTun.installed(a.tunBin), fault, cs.State)
 	tk.Tun.Asking = a.tunAsking.Load()
+	tk.Service = a.tunServiceView()
 	if tk.Tun.Status == "on" {
 		// The setting is not the device: a core that could not bring it up
 		// goes on without it.
@@ -3381,6 +3387,15 @@ speed:
 	// Nothing is wrong yet, so the light stays green.
 	if s.Tun && a.tunStale.Load() {
 		add(StateOK, &Issue{Level: "warn", Text: i18n.T("TUN 内核需要更新", "The TUN core needs updating"), Detail: i18n.T("Bowel 升级后带了新内核，TUN 还在用旧的。授权一次就能换上，网络会中断几秒。", "This version of Bowel has a newer core and TUN still runs the old one. One authorization replaces it; the network drops for a few seconds."), Action: "tun-update", Label: i18n.T("更新", "Update")})
+	}
+	if tk.Service.Running && tk.Service.Stale {
+		add(StateOK, &Issue{
+			Level:  "warn",
+			Text:   i18n.T("TUN 服务需要更新", "The TUN service needs updating"),
+			Detail: i18n.T("Bowel 升级后带了新版本，后台 TUN 服务还在用旧副本。授权一次即可更新，网络会中断几秒。", "This version of Bowel has a newer binary and the TUN service still runs the old copy. One authorization updates it; the network drops for a few seconds."),
+			Action: "tun-service-update",
+			Label:  i18n.T("更新", "Update"),
+		})
 	}
 	if is := a.tunDNSIssue(s, cs, tk); is != nil {
 		add(StateOK, is)

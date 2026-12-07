@@ -21,6 +21,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == tun.LauncherArg {
 		os.Exit(tun.Launch(os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == tun.ServiceArg {
+		os.Exit(tun.RunService(os.Args[2:]))
+	}
 	// A data folder other than the user's default, for every way in.
 	if dir := os.Getenv(dataDirEnv); dir != "" {
 		if err := useDataDir(dir); err != nil {

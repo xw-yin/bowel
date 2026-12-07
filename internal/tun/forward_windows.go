@@ -3,6 +3,8 @@ package tun
 import (
 	"path/filepath"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"golang.org/x/sys/windows"
 
@@ -31,7 +33,10 @@ import (
 var forward struct {
 	once sync.Once
 	ev   windows.Handle // manual-reset: set while the gateway wants forwarding
+	want atomic.Bool
 }
+
+func forwardWanted() bool { return forward.want.Load() }
 
 // forwardEvent is the app's event, made once and kept for every start of
 // the core: what the gateway wants outlasts a restart of the core.
@@ -44,10 +49,14 @@ func forwardEvent() windows.Handle {
 	return forward.ev
 }
 
-// Forward asks the launcher of TUN's core to forward between the LAN and
+// Forward asks the launcher (or service) of TUN's core to forward between the LAN and
 // TUN, or to stop. It only says so: the launcher acts within a second or
 // two when it runs, and when it starts, while forwarding is wanted.
 func Forward(on bool) error {
+	forward.want.Store(on)
+	go func() {
+		_, _ = callService(serviceReq{Op: "forward", Forward: on}, 2*time.Second)
+	}()
 	ev := forwardEvent()
 	if ev == 0 {
 		return windows.ERROR_INVALID_HANDLE

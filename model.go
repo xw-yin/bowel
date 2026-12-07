@@ -164,12 +164,21 @@ type Entry struct {
 	Asking bool `json:"asking,omitempty"`
 }
 
+// ServiceView is Windows' optional TUN service status.
+type ServiceView struct {
+	Supported bool `json:"supported,omitempty"`
+	Installed bool `json:"installed,omitempty"`
+	Running   bool `json:"running,omitempty"`
+	Stale     bool `json:"stale,omitempty"`
+}
+
 type Takeover struct {
 	// On is whether Moho takes over traffic at all (not paused and an entry wanted).
-	On      bool     `json:"on"`
-	System  Entry    `json:"system"`
-	Tun     Entry    `json:"tun"`
-	Port    int      `json:"port"`
+	On      bool        `json:"on"`
+	System  Entry       `json:"system"`
+	Tun     Entry       `json:"tun"`
+	Service ServiceView `json:"service,omitempty"`
+	Port    int         `json:"port"`
 	Lan     bool     `json:"lan"`
 	LanAddr string   `json:"lanAddr,omitempty"`
 	Bypass  []string `json:"bypass"`

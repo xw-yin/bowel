@@ -982,7 +982,8 @@ func (u *UI) providerWarn() bool {
 // issueButtons are an issue's actions, in the popover the light opens.
 func (u *UI) issueButtons(c *ui.Context, p *pal, is *Issue) {
 	if is.Action != "" {
-		busy := (is.Action == "retake" || is.Action == "tun-update" || is.Action == authorizeNet) && u.pending(is.Action)
+		busy := (is.Action == "retake" || is.Action == "tun-update" || is.Action == authorizeNet) && u.pending(is.Action) ||
+			is.Action == "tun-service-update" && u.pending("tun-service")
 		label := is.Label
 		if busy && is.Action == "retake" {
 			label = i18n.T("正在重新接管…", "Retaking…")
@@ -1018,6 +1019,10 @@ func (u *UI) issueAction(action string) {
 		u.do(u.app.retake)
 	case "tun-update":
 		u.do(u.app.updateTun)
+	case "tun-service-update":
+		if u.app != nil {
+			u.do(u.app.installTunService)
+		}
 	case "take-dns":
 		u.do(u.app.takeDNSNow)
 	case authorizeNet:

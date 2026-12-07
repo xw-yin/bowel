@@ -663,3 +663,59 @@ func TestTunPromptIsShown(t *testing.T) {
 		t.Error("still asking once answered")
 	}
 }
+
+func TestTunServiceLifecycleAndJudge(t *testing.T) {
+	saved := osTunService
+	defer func() { osTunService = saved }()
+
+	installed, running, stale := false, false, false
+	osTunService.state = func(string, string) tun.ServiceStatus {
+		return tun.ServiceStatus{Supported: true, Installed: installed, Running: running, Stale: stale}
+	}
+	osTunService.install = func(string, string) error {
+		installed, running, stale = true, true, false
+		return nil
+	}
+	osTunService.uninstall = func(string) error {
+		installed, running, stale = false, false, false
+		return nil
+	}
+
+	m, err := core.New("/bundled", filepath.Join(t.TempDir(), "core"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &App{
+		core:    m,
+		coreBin: "/bundled",
+		tunBin:  "/tun",
+		mon:     monitor.New(filepath.Join(t.TempDir(), "stats.json")),
+		pending: map[string]bool{},
+	}
+
+	st := a.refreshTunService()
+	if !st.Supported || st.Installed || st.Running {
+		t.Fatalf("initial status: %+v", st)
+	}
+	if err := a.installTunService(); err != nil {
+		t.Fatalf("installTunService: %v", err)
+	}
+	if v := a.tunServiceView(); !v.Installed || !v.Running || v.Stale {
+		t.Fatalf("after install: %+v", v)
+	}
+
+	// A running stale service raises a non-blocking update notice.
+	snap := Snapshot{Nodes: []NodeView{{Name: "n"}}}
+	tk := Takeover{Service: ServiceView{Supported: true, Installed: true, Running: true, Stale: true}}
+	jState, is := a.judge(true, settings.Settings{}, core.Status{State: core.Running}, tk, snap, nil)
+	if jState != StateOK || is == nil || is.Action != "tun-service-update" {
+		t.Fatalf("judge(stale service): state=%v issue=%+v", jState, is)
+	}
+
+	if err := a.uninstallTunService(); err != nil {
+		t.Fatalf("uninstallTunService: %v", err)
+	}
+	if v := a.tunServiceView(); v.Installed || v.Running {
+		t.Fatalf("after uninstall: %+v", v)
+	}
+}

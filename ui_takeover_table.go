@@ -73,7 +73,11 @@ func (u *UI) takeoverTable(c *ui.Context, p *pal) {
 		}
 		rows := [][2]string{{i18n.T("状态", "Status"), status}, {i18n.T("协议栈", "Stack"), tunStackText(u.snap.Settings.TunStack)}, {"DNS", tunDNSText(u.snap.Settings)}}
 		if tunAsks {
-			rows = append(rows, [2]string{i18n.T("授权", "Authorization"), tunAskNote()})
+			note := tunAskNote()
+			if t.Service.Running {
+				note = i18n.T("服务模式运行中 · 启动 TUN 不再请求 UAC", "Service mode running · No UAC prompt on TUN start")
+			}
+			rows = append(rows, [2]string{i18n.T("授权", "Authorization"), note})
 		}
 		kv(c, p, rows)
 	}, func() {
