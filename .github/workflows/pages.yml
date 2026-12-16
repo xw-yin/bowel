@@ -8,20 +8,6 @@
 name: Pages
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "site/**"
-      - "docs/**"
-      - "scripts/build-site.py"
-      - "scripts/site_docs.py"
-      - "docs-site/**"
-      - "scripts/site-i18n.json"
-      - "scripts/site-skins-i18n.json"
-      - "skins/**"
-      - "internal/skingallery/**"
-      - "scripts/skin-previews.sh"
-      - ".github/workflows/pages.yml"
   workflow_dispatch:
 
 permissions:

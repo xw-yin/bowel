@@ -3,7 +3,13 @@ name: Windows Build
 on:
   push:
     branches: [main]
-  workflow_dispatch: {}
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish signed Windows release to GitHub Releases
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -11,8 +17,32 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      publish: ${{ steps.meta.outputs.publish }}
     steps:
       - uses: actions/checkout@v7
+
+      - id: meta
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          DISPATCH_PUBLISH: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
+        run: |
+          version="$(jq -r .version mygo.json)"
+          tag="v$version"
+          if [ "$IS_TAG" = "true" ] && [ "$REF_NAME" != "$tag" ]; then
+            echo "::error::Tag $REF_NAME does not match mygo.json version $version"
+            exit 1
+          fi
+          publish="false"
+          if [ "$IS_TAG" = "true" ] || [ "$DISPATCH_PUBLISH" = "true" ]; then
+            publish="true"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-go@v7
         with:
@@ -55,7 +85,16 @@ jobs:
         run: ./scripts/fetch-core.sh
 
       - name: Build Windows installer and archive
-        run: go tool mygo build -platform "windows/${{ matrix.goarch }}" .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH: ${{ needs.test.outputs.publish }}
+          MYGO_UPDATER_PRIVATE_KEY: ${{ needs.test.outputs.publish == 'true' && secrets.MYGO_UPDATER_PRIVATE_KEY || '' }}
+        run: |
+          if [ "$PUBLISH" = "true" ] && [ -z "$MYGO_UPDATER_PRIVATE_KEY" ]; then
+            echo "::error::Repository secret MYGO_UPDATER_PRIVATE_KEY is not set"
+            exit 1
+          fi
+          go tool mygo build -platform "windows/${{ matrix.goarch }}" .
 
       - uses: actions/upload-artifact@v7
         with:
@@ -65,3 +104,48 @@ jobs:
             build/*/bowel-setup-*.exe
             build/*/bowel-*-windows-*.tar.gz
             build/*/install.ps1
+            build/*/bowel-*.delta
+            build/*/update-*.json
+
+  publish:
+    if: needs.test.outputs.publish == 'true'
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: release
+
+      - name: Prepare release assets and SHA256SUMS
+        run: |
+          mkdir -p dist
+          while IFS= read -r -d '' file; do
+            name="$(basename "$file")"
+            if [ ! -e "dist/$name" ]; then
+              cp "$file" "dist/$name"
+            elif ! cmp -s "$file" "dist/$name"; then
+              echo "two different files are named $name" >&2
+              exit 1
+            fi
+          done < <(find release -type f -print0)
+          cd dist
+          rm -f SHA256SUMS
+          sums="$(sha256sum -- *)"
+          printf '%s\n' "$sums" > SHA256SUMS
+          ls -la
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.test.outputs.tag }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          elif [ "$IS_TAG" = "true" ]; then
+            gh release create "$TAG" dist/* --verify-tag --generate-notes --title "bowel $TAG"
+          else
+            gh release create "$TAG" dist/* --target "$GITHUB_SHA" --generate-notes --title "bowel $TAG"
+          fi
