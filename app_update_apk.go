@@ -47,7 +47,7 @@ func init() {
 // newest release that is neither a draft nor a prerelease, and unlike
 // GitHub's API it is not counted against the address asking, which with a
 // shared node is soon used up.
-var apkReleasesURL = "https://github.com/21stware/bowel/releases"
+var apkReleasesURL = "https://github.com/xw-yin/bowel/releases"
 
 const (
 	// apkCheckTimeout is the most one way out is given to answer.
