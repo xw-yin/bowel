@@ -762,3 +762,62 @@ func sideClick(tt *ui.Tester, name string) error {
 	}
 	return tt.Click(name)
 }
+
+func TestDisableGPUSettingAndToggle(t *testing.T) {
+	old := settings.Defaults.Clone()
+	next := old.Clone()
+	next.DisableGPU = true
+	if !appOnly(old, next) {
+		t.Error("DisableGPU should be appOnly so toggling does not reload core")
+	}
+
+	origVal, origSet := os.LookupEnv("MYGO_GPU")
+	origEnvSet := envGPUSet
+	t.Cleanup(func() {
+		envGPUSet = origEnvSet
+		if origSet {
+			_ = os.Setenv("MYGO_GPU", origVal)
+		} else {
+			_ = os.Unsetenv("MYGO_GPU")
+		}
+	})
+
+	envGPUSet = false
+	applyGPUSetting(true, false)
+	if got := os.Getenv("MYGO_GPU"); got != "0" {
+		t.Fatalf("applyGPUSetting(true, false): MYGO_GPU=%q, want 0", got)
+	}
+	applyGPUSetting(false, false)
+	if _, ok := os.LookupEnv("MYGO_GPU"); ok {
+		t.Fatalf("applyGPUSetting(false, false): MYGO_GPU still set")
+	}
+	envGPUSet = true
+	_ = os.Setenv("MYGO_GPU", "1")
+	applyGPUSetting(true, false)
+	if got := os.Getenv("MYGO_GPU"); got != "1" {
+		t.Fatalf("applyGPUSetting(true, false) with external env: MYGO_GPU=%q, want 1", got)
+	}
+	applyGPUSetting(true, true)
+	if got := os.Getenv("MYGO_GPU"); got != "0" {
+		t.Fatalf("applyGPUSetting(true, true): MYGO_GPU=%q, want 0", got)
+	}
+
+	defer i18n.Set(i18n.Lang())
+	i18n.Set("zh-CN")
+	u := snapUI()
+	tt := ui.NewTesterWith(u.settingsView, 760, 660, ui.TesterOptions{})
+	tt.Advance(time.Second)
+	if err := sideClick(tt, "外观"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	sw, ok := tt.AccessByRole(ui.RoleSwitch, "硬件加速")
+	if !ok {
+		t.Fatalf("no switch for 硬件加速 among %q", tt.Texts())
+	}
+	tt.ClickAt(ui.Point{X: sw.Bounds.X + sw.Bounds.W/2, Y: sw.Bounds.Y + sw.Bounds.H/2})
+	tt.Frame()
+	if !u.shownSettings().DisableGPU {
+		t.Error("硬件加速 switch did not set DisableGPU=true")
+	}
+}

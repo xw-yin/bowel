@@ -1248,6 +1248,22 @@ func (u *UI) lookSection(p *pal, s settings.Settings) {
 		u.optSwitch(p, "skinmotion", i18n.T("皮肤动效", "Skin motion"),
 			i18n.T("飘雪、闪烁的彩灯这类会动的装饰；关掉后静止不动，不再占用 CPU", "Decorations that move, as falling snow and twinkling lights; off, they hold still and use no CPU"),
 			func() bool { return !u.shownSettings().SkinStill }, func(s *settings.Settings, on bool) { s.SkinStill = !on })
+		if !mobileRows {
+			u.optSwitch(p, "gpu", i18n.T("硬件加速", "Hardware acceleration"),
+				i18n.T("使用 GPU 渲染界面；如果出现画面闪烁或严重卡顿，关闭它改用软件绘制（重启 Bowel 生效）", "Render the interface on the GPU; turn off to draw on the CPU if you see flicker or stutter (restart Bowel to apply)"),
+				func() bool { return !u.shownSettings().DisableGPU },
+				func(s *settings.Settings, on bool) { s.DisableGPU = !on })
+			optSub(p, func() bool {
+				return u.app != nil && u.shownSettings().DisableGPU != u.app.gpuDisabledAtStart
+			}, func() {
+				optRow(p, i18n.T("需要重启生效", "Restart required"),
+					i18n.T("重启 Bowel 以切换渲染方式，代理连接不会中断", "Restart Bowel to switch rendering mode; active connections stay up"), func() {
+						btn(p, i18n.T("立即重启", "Restart now")).Key("gpu-restart").OnClick(func() {
+							u.app.restartForSetting()
+						})
+					})
+			})
+		}
 	})
 	optGroup(p, "", func() {
 		optWide(p, i18n.T("皮肤", "Skin"), i18n.T("整个界面的颜色、字体、圆角与质感；主题色随之换成皮肤自己的", "The whole interface's colors, type, corners and texture; the theme color changes to the skin's own"), func() {

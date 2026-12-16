@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/sys/windows"
@@ -46,6 +47,58 @@ func queryServiceStatus(name string) (installed, running bool) {
 	return true, st.CurrentState == windows.SERVICE_RUNNING
 }
 
+type filePairKey struct{ a, b string }
+
+type filePairCacheEntry struct {
+	sizeA, sizeB int64
+	modA, modB   int64
+	same         bool
+}
+
+var sameFileCache struct {
+	mu      sync.Mutex
+	entries map[filePairKey]filePairCacheEntry
+}
+
+// sameFileCached checks whether a and b hold identical bytes, caching the
+// comparison by each file's size and modification timestamp so repeated
+// background polls avoid re-reading tens of megabytes from disk.
+func sameFileCached(a, b string) bool {
+	sa, erra := os.Stat(a)
+	sb, errb := os.Stat(b)
+	if erra != nil || errb != nil {
+		return false
+	}
+	if sa.Size() != sb.Size() {
+		return false
+	}
+	key := filePairKey{a: a, b: b}
+	cur := filePairCacheEntry{
+		sizeA: sa.Size(),
+		sizeB: sb.Size(),
+		modA:  sa.ModTime().UnixNano(),
+		modB:  sb.ModTime().UnixNano(),
+	}
+	sameFileCache.mu.Lock()
+	if ent, ok := sameFileCache.entries[key]; ok &&
+		ent.sizeA == cur.sizeA && ent.sizeB == cur.sizeB &&
+		ent.modA == cur.modA && ent.modB == cur.modB {
+		sameFileCache.mu.Unlock()
+		return ent.same
+	}
+	sameFileCache.mu.Unlock()
+
+	same := sameFile(a, b)
+	cur.same = same
+	sameFileCache.mu.Lock()
+	if sameFileCache.entries == nil {
+		sameFileCache.entries = map[filePairKey]filePairCacheEntry{}
+	}
+	sameFileCache.entries[key] = cur
+	sameFileCache.mu.Unlock()
+	return same
+}
+
 // serviceCurrent checks whether the protected core and launcher copies
 // match the running app and bundled core, regardless of whether the core
 // is currently running.
@@ -56,7 +109,7 @@ func serviceCurrent(bin, src string) bool {
 	}
 	b, err := os.ReadFile(markPath(bin))
 	return err == nil && strings.TrimSpace(string(b)) == markText && guarded(bin) &&
-		sameFile(src, bin) && sameFile(exe, launcherPath(bin))
+		sameFileCached(src, bin) && sameFileCached(exe, launcherPath(bin))
 }
 
 // ServiceState reports the current installation and runtime status of

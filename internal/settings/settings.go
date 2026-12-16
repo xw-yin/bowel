@@ -42,6 +42,9 @@ type Settings struct {
 	// again many times a second while it is in use, which some machines
 	// feel; still, it costs what a skin without motion does.
 	SkinStill bool `json:"skinStill"`
+	// DisableGPU draws the interface on the CPU instead of the GPU (MYGO_GPU=0),
+	// avoiding driver, VRR/G-Sync or virtual-display flicker on some machines.
+	DisableGPU bool `json:"disableGpu,omitempty"`
 	// HeroRoute is the route group the home's first card shows, to watch
 	// its exit and change its node: "" is the default route (其他流量).
 	// One that is gone shows the default route (Hero).
@@ -437,6 +440,7 @@ func (s *Settings) takeMachine(from Settings) {
 	s.ToggleShortcut = from.ToggleShortcut // the keyboard's and the system's: ⌘ is Win elsewhere
 	s.LargeText = from.LargeText
 	s.SkinStill = from.SkinStill // what this machine's GPU and the user's patience bear
+	s.DisableGPU = from.DisableGPU
 	// This phone's apps and its own choices.
 	s.VPNExcluded, s.HideFromRecents, s.NoBootStart = from.VPNExcluded, from.HideFromRecents, from.NoBootStart
 	s.NoNotifySpeed = from.NoNotifySpeed

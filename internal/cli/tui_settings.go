@@ -37,6 +37,10 @@ var settingTexts = map[string]settingText{
 		name:  words{"皮肤静止", "Still skin"},
 		about: words{"关闭皮肤里的飘雪和闪烁等动效", "Hold skin decorations still, such as falling snow and twinkling lights"},
 	},
+	"disableGpu": {
+		name:  words{"关闭硬件加速", "Disable GPU acceleration"},
+		about: words{"改用 CPU 软件绘制，可缓解部分显卡或高刷屏下的闪烁与卡顿（重启后生效）", "Draw on the CPU instead of the GPU to avoid flicker or stutter (takes effect after restart)"},
+	},
 	"heroRoute": {
 		name:  words{"首页路由", "Home route"},
 		about: words{"首页第一张卡片展示的路由组", "The route group shown by the home board's first card"},

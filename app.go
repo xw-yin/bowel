@@ -81,7 +81,8 @@ type App struct {
 	tunFirewall atomic.Bool
 	// handingOver: the quit under way is a restart for an update, which
 	// leaves the core running for the new version (app_handover.go).
-	handingOver atomic.Bool
+	handingOver        atomic.Bool
+	gpuDisabledAtStart bool
 
 	setMu     sync.Mutex // serialises updateSettings
 	routesMu  sync.Mutex // guards the two below: see routes
@@ -428,9 +429,26 @@ func (a *App) copyGeo() {
 
 // ---- Lifecycle ----
 
+var _, envGPUSet = os.LookupEnv("MYGO_GPU")
+
+// applyGPUSetting syncs MYGO_GPU with the saved preference. When force is
+// false, an external MYGO_GPU passed at launch takes precedence.
+func applyGPUSetting(disable, force bool) {
+	if !force && envGPUSet {
+		return
+	}
+	if disable {
+		_ = os.Setenv("MYGO_GPU", "0")
+	} else {
+		_ = os.Unsetenv("MYGO_GPU")
+	}
+}
+
 func (a *App) start() {
 	// Here, not in newApp: SetSource waits for the main thread, which a
 	// test's goroutine has no loop on.
+	applyGPUSetting(a.settings.Get().DisableGPU, false)
+	a.gpuDisabledAtStart = os.Getenv("MYGO_GPU") == "0"
 	mygo.Theme.SetSource(mygo.ThemeSource(appearanceOf(a.settings.Get())))
 	registerFonts()
 	a.openAtLogin = mygo.App.OpenAtLogin()
@@ -1833,7 +1851,7 @@ func migrateData(dir string) {
 func appOnly(old, next settings.Settings) bool {
 	next.Language, next.StartHidden, next.Accent, next.Appearance = old.Language, old.StartHidden, old.Accent, old.Appearance
 	next.Skin, next.Borders, next.CommonRegions, next.HeroRoute = old.Skin, old.Borders, old.CommonRegions, old.HeroRoute
-	next.SkinStill, next.LargeText = old.SkinStill, old.LargeText
+	next.SkinStill, next.DisableGPU, next.LargeText = old.SkinStill, old.DisableGPU, old.LargeText
 	next.TraySpeed, next.TraySpeedTwoLines, next.NoNotifySpeed = old.TraySpeed, old.TraySpeedTwoLines, old.NoNotifySpeed
 	next.ToggleShortcut = old.ToggleShortcut
 	next.MCPPolicy = old.MCPPolicy                  // the MCP server's, not the core's
@@ -1934,6 +1952,9 @@ func (a *App) updateSettingsAnd(fn func(*settings.Settings), reapply bool) error
 	if appearanceOf(next) != appearanceOf(old) && !a.headless {
 		mygo.Theme.SetSource(mygo.ThemeSource(appearanceOf(next)))
 	}
+	if next.DisableGPU != old.DisableGPU && !a.headless {
+		applyGPUSetting(next.DisableGPU, true)
+	}
 	if next.TraySpeed != old.TraySpeed || next.TraySpeedTwoLines != old.TraySpeedTwoLines {
 		a.mon.Wake() // the rates beside the icon: now, and at their own pace
 		a.trayTick()
@@ -1979,6 +2000,11 @@ func (a *App) updateSettingsAnd(fn func(*settings.Settings), reapply bool) error
 // resetSettings puts the core's options back to Moho's defaults.
 func (a *App) resetSettings() error {
 	return a.updateSettings((*settings.Settings).ResetCore)
+}
+
+// restartForSetting restarts the app with handover so rendering changes take effect.
+func (a *App) restartForSetting() {
+	go a.restartForUpdate(context.Background())
 }
 
 // coreCall runs one controller request, with a timeout.
