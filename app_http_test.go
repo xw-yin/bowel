@@ -58,6 +58,32 @@ func TestDownloadNamesTheProxyWhenDirectFailsToo(t *testing.T) {
 	}
 }
 
+func TestDownloadRetriesWhenProxyClosesConnection(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "nodes") }))
+	defer srv.Close()
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h, ok := w.(http.Hijacker)
+		if !ok {
+			t.Fatal("proxy does not support hijacking")
+		}
+		conn, _, err := h.Hijack()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.Close()
+	}))
+	defer proxy.Close()
+	resp, err := through("http", proxy.Listener.Addr().String()).Get(srv.URL + "/sub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if string(body) != "nodes" {
+		t.Fatalf("body %q", body)
+	}
+}
+
 // A proxy that is there decides: what it answers stands, and nothing goes
 // around it.
 func TestDownloadStaysWithAProxyThatAnswers(t *testing.T) {

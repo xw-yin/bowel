@@ -218,6 +218,7 @@ func (a *App) handOver() bool {
 // is applied, which then reloads that core where it would have started
 // one; a core it does not take is replaced by that start.
 func (a *App) takeOverCore() {
+	platformTakeOver(a) // Android: the VPN's, when the system ended the app
 	h, ok := claimHandover(a.dataDir)
 	if !ok {
 		return

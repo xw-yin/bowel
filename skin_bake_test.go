@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/oboo/moho/internal/i18n"
@@ -63,8 +64,8 @@ func windowLayers(pt *ui.Painter, r ui.Rect, p *pal, place string) {
 // painted from place once its size has stood still. live paints it as it
 // is drawn while a window is resized, not baked.
 func textureImage(p *pal, place string, w, h int, scale float32, live bool) *image.RGBA {
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Fill().Background(p.paper).Draw(func(pt *ui.Painter, r ui.Rect) {
+	tt := ui.NewTester(func() {
+		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(p.paper)).Draw(func(pt *ui.Painter, r ui.Rect) {
 			if live {
 				env := skinEnv(pt, p, r, true)
 				for _, l := range p.pack.Surface("window").Layers {
@@ -76,7 +77,7 @@ func textureImage(p *pal, place string, w, h int, scale float32, live bool) *ima
 			}
 			windowLayers(pt, r, p, place)
 		})
-	}, w, h)
+	}, float32(w), float32(h))
 	tt.SetScale(scale)
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -88,7 +89,7 @@ func textureImage(p *pal, place string, w, h int, scale float32, live bool) *ima
 // same size, and its gradients within a step of each channel.
 func TestBakedTextureLooksLive(t *testing.T) {
 	for name, p := range bakedSkins() {
-		for _, sz := range [][3]float32{{1180, 760, 2}, {220, 92, 2}, {1180, 760, 1.25}} {
+		for _, sz := range [][3]float32{{1180, 760, 2}, {220, 92, 2}, {1180, 760, 1.25}, {1180, 760, 1}} {
 			w, h, scale := int(sz[0]), int(sz[1]), sz[2]
 			place := "test-baked-" + name
 			want := textureImage(p, "", w, h, scale, true)
@@ -132,10 +133,8 @@ func TestBakedTextureLooksLive(t *testing.T) {
 func TestTextureBakedOnce(t *testing.T) {
 	var calls int
 	paint := func(pt *ui.Painter, r ui.Rect, bake float32) { calls++ }
-	var n int
-	tt := ui.NewTester(func(c *ui.Context) {
-		n++
-		ui.Box(c.Key(itoa(n))).Fill().Draw(func(pt *ui.Painter, r ui.Rect) { paintBaked(pt, r, "test-once", 1, paint) })
+	tt := ui.NewTester(func() {
+		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)).Draw(func(pt *ui.Painter, r ui.Rect) { paintBaked(pt, r, "test-once", 1, paint) })
 	}, 800, 500)
 	calls = 0
 	tt.SetScale(2)
@@ -147,7 +146,7 @@ func TestTextureBakedOnce(t *testing.T) {
 		t.Fatalf("after 6 frames: %d paintings, want 2 (the bake and the one after)", calls)
 	}
 	for i := 1; i <= 3; i++ {
-		tt.SetSize(800+10*i, 500)
+		tt.Resize(float32(800+10*i), 500)
 		tt.Advance(16 * time.Millisecond)
 	}
 	if calls == 2 {
@@ -181,8 +180,8 @@ func BenchmarkTexturePaint(b *testing.B) {
 			place := "bench-" + name
 			var spent time.Duration
 			var n int
-			tt := ui.NewTester(func(c *ui.Context) {
-				ui.Box(c).Fill().Draw(func(pt *ui.Painter, r ui.Rect) {
+			tt := ui.NewTester(func() {
+				ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)).Draw(func(pt *ui.Painter, r ui.Rect) {
 					t0 := time.Now()
 					windowLayers(pt, r, p, place)
 					spent += time.Since(t0)
@@ -205,8 +204,8 @@ func BenchmarkTexturePaint(b *testing.B) {
 // runs lets go of the bitmaps it held.
 func TestBakeDroppedForPlainSkin(t *testing.T) {
 	p := skinByID("aurora").pal(true)
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Fill().Draw(func(pt *ui.Painter, r ui.Rect) {
+	tt := ui.NewTester(func() {
+		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)).Draw(func(pt *ui.Painter, r ui.Rect) {
 			if s := p.pack.Surface("window"); s != nil {
 				paintLayers(pt, r, p, s.Layers, "test-drop", true)
 			} else {

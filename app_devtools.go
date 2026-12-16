@@ -43,6 +43,9 @@ func (a *App) toolOptions() devtools.Options {
 
 // refreshTools reads the tools again, unless that is already happening.
 func (a *App) refreshTools() {
+	if !devtools.Supported() {
+		return
+	}
 	if !a.tools.run.TryLock() {
 		return
 	}
@@ -65,6 +68,9 @@ func (a *App) toolsView() []devtools.Tool {
 // refreshSources reads the download sources again, and says so only when
 // one changed: the page that shows them asks every few seconds.
 func (a *App) refreshSources() {
+	if !devtools.SourcesSupported() {
+		return
+	}
 	list := devtools.Sources(a.toolOptions())
 	a.tools.mu.Lock()
 	same := slices.EqualFunc(a.tools.sources, list, func(x, y devtools.Source) bool {
@@ -89,6 +95,9 @@ func (a *App) refreshSources() {
 // already happening. The official address is asked through bowel only
 // while the core is running: otherwise nothing is known about it.
 func (a *App) probeSources() {
+	if !devtools.SourcesSupported() {
+		return
+	}
 	if !a.tools.probing.TryLock() {
 		return
 	}

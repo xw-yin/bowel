@@ -11,6 +11,7 @@ import (
 // does, once per pinch and not for a little zoom; pinching out over a cell
 // opens it; the expanded map zooms with pinches instead of folding.
 func TestPinchFoldsCell(t *testing.T) {
+	onTablet(t)
 	u := fixtureUI()
 	tt := ui.NewTester(u.view, 1060, 760)
 	tt.Advance(time.Second)
@@ -27,62 +28,63 @@ func TestPinchFoldsCell(t *testing.T) {
 		tt.Advance(2 * time.Second)
 	}
 
-	u.home.x = "hero"
+	u.home.x.Set("hero")
 	settle()
 	x, y := at("模式")
-	tt.Pinch(x, y, .95)
+	tt.Pinch(ui.Point{X: x, Y: y}, .95)
 	tt.Frame()
-	if u.home.x != "hero" {
-		t.Fatalf("a little pinch folded the cell: x %q", u.home.x)
+	if u.home.x.Peek() != "hero" {
+		t.Fatalf("a little pinch folded the cell: x %q", u.home.x.Peek())
 	}
-	tt.Pinch(x, y, .85) // .95 × .85, the same pinch going on
+	tt.Pinch(ui.Point{X: x, Y: y}, .85) // .95 × .85, the same pinch going on
 	tt.Frame()
-	if u.home.x != "" || u.home.sub != "" {
-		t.Fatalf("after pinching in: x %q sub %q, want the board", u.home.x, u.home.sub)
+	if u.home.x.Peek() != "" || u.home.sub.Peek() != "" {
+		t.Fatalf("after pinching in: x %q sub %q, want the board", u.home.x.Peek(), u.home.sub.Peek())
 	}
 
 	// Pinching out over a cell opens it; the rest of that pinch, either
 	// way, does no more.
 	settle()
 	x, y = at("香港 03 IPLC")
-	tt.Pinch(x, y, 1.1)
+	tt.Pinch(ui.Point{X: x, Y: y}, 1.1)
 	tt.Frame()
-	if u.home.x != "" {
-		t.Fatalf("a little pinch out opened %q", u.home.x)
+	if u.home.x.Peek() != "" {
+		t.Fatalf("a little pinch out opened %q", u.home.x.Peek())
 	}
-	tt.Pinch(x, y, 1.15)
+	tt.Pinch(ui.Point{X: x, Y: y}, 1.15)
 	tt.Frame()
-	if u.home.x != "hero" {
-		t.Fatalf("after pinching out over the hero: x %q", u.home.x)
+	if u.home.x.Peek() != "hero" {
+		t.Fatalf("after pinching out over the hero: x %q", u.home.x.Peek())
 	}
-	tt.Pinch(x, y, .5)
+	tt.Pinch(ui.Point{X: x, Y: y}, .5)
 	tt.Frame()
-	if u.home.x != "hero" {
+	if u.home.x.Peek() != "hero" {
 		t.Fatal("the pinch that opened the cell folded it again")
 	}
 	// A pause ends the pinch: the next one folds it.
 	settle()
 	x, y = at("模式")
-	tt.Pinch(x, y, .8)
+	tt.Pinch(ui.Point{X: x, Y: y}, .8)
 	tt.Frame()
-	if u.home.x != "" {
-		t.Fatalf("a new pinch in left x %q", u.home.x)
+	if u.home.x.Peek() != "" {
+		t.Fatalf("a new pinch in left x %q", u.home.x.Peek())
 	}
 
 	// The expanded map zooms out as the fingers pinch in over it, and stays.
 	settle()
-	u.home.x = "map"
+	u.home.x.Set("map")
 	settle()
 	// On the map: the top of the cell, which is one row of the board.
-	tt.Pinch(530, 250, 2)
+	tt.Pinch(ui.Point{X: 530, Y: 250}, 2)
 	tt.Frame()
-	z := u.home.mapView.zoom
-	tt.Pinch(530, 250, .6)
+	z := u.hero.mapView.Peek().zoom
+	tt.Pinch(ui.Point{X: 530, Y: 250}, .6)
 	tt.Frame()
-	if u.home.x != "map" {
-		t.Fatalf("pinching the map folded it: x %q", u.home.x)
+	if u.home.x.Peek() != "map" {
+		t.Fatalf("pinching the map folded it: x %q", u.home.x.Peek())
 	}
-	if u.home.mapView.zoom >= z {
-		t.Errorf("pinching in left the map's zoom at %v, was %v", u.home.mapView.zoom, z)
+	if u.hero.mapView.Peek().zoom >= z {
+		t.Errorf("pinching in left the map's zoom at %v, was %v", u.hero.mapView.Peek().zoom, z)
 	}
+	noUntracked(t, tt)
 }

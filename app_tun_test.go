@@ -716,3 +716,173 @@ func TestTunServiceLifecycleAndJudge(t *testing.T) {
 		t.Fatalf("after uninstall: %+v", v)
 	}
 }
+
+type fakePromptWindow struct {
+	visible, minimized  bool
+	shows, hides        int
+	focuses, appFocuses int
+	flashes             []bool
+	handle              uintptr
+}
+
+func (w *fakePromptWindow) Show()             { w.shows++; w.visible = true }
+func (w *fakePromptWindow) Focus()            { w.focuses++ }
+func (w *fakePromptWindow) Hide()             { w.hides++; w.visible = false }
+func (w *fakePromptWindow) IsVisible() bool   { return w.visible }
+func (w *fakePromptWindow) IsMinimized() bool { return w.minimized }
+func (w *fakePromptWindow) FlashFrame(on bool) {
+	w.flashes = append(w.flashes, on)
+}
+func (w *fakePromptWindow) NativeHandle() uintptr { return w.handle }
+
+// fakeTunPrompt runs the main-thread transition inline: no native window,
+// focus or MyGo event loop is needed to observe the prompt's lifecycle.
+func fakeTunPrompt(a *App, win *fakePromptWindow, sameWindow bool) (uintptr, func()) {
+	return a.tunPromptWindow(win, func(fn func()) { fn() }, func() { win.appFocuses++ }, func() bool { return sameWindow })
+}
+
+// Issue 470: the window is shown only to own Windows' UAC prompt. A window
+// hidden at login goes back to the tray when the prompt is answered.
+func TestTunPromptRestoresHiddenWindow(t *testing.T) {
+	a := &App{emitQueued: true} // no snapshot to send from this bare App
+	win := &fakePromptWindow{handle: 42}
+	owner, answered := fakeTunPrompt(a, win, true)
+	if owner != win.handle || !win.visible || win.shows != 1 || win.focuses != 1 || win.appFocuses != 1 {
+		t.Fatalf("prompt: owner %#x, visible %v, shows %d, focuses %d, app focuses %d", owner, win.visible, win.shows, win.focuses, win.appFocuses)
+	}
+	if !a.tunAsking.Load() {
+		t.Fatal("the entry does not say the prompt waits")
+	}
+	answered()
+	if win.visible || win.hides != 1 {
+		t.Errorf("answered: visible %v, hides %d", win.visible, win.hides)
+	}
+	if len(win.flashes) != 2 || !win.flashes[0] || win.flashes[1] {
+		t.Errorf("flashes: %v", win.flashes)
+	}
+	if a.tunAsking.Load() {
+		t.Error("still asking once answered")
+	}
+}
+
+// A visible window behind another app must still be focused and asked to
+// come to the foreground so UAC keeps its owner instead of the taskbar.
+func TestTunPromptFocusesVisibleBackgroundWindow(t *testing.T) {
+	a := &App{emitQueued: true} // no snapshot to send from this bare App
+	win := &fakePromptWindow{visible: true, handle: 42}
+	owner, answered := fakeTunPrompt(a, win, true)
+	if owner != win.handle {
+		t.Errorf("owner: %#x", owner)
+	}
+	answered()
+	if !win.visible || win.shows != 0 || win.focuses != 1 || win.appFocuses != 1 || win.hides != 0 {
+		t.Errorf("answered: %+v", win)
+	}
+	if len(win.flashes) != 2 || !win.flashes[0] || win.flashes[1] {
+		t.Errorf("flashes: %v", win.flashes)
+	}
+}
+
+// A minimized window stays minimized: flashing asks for attention without
+// restoring it, and cleanup leaves it visible in the taskbar.
+func TestTunPromptKeepsVisibleMinimizedWindow(t *testing.T) {
+	a := &App{emitQueued: true} // no snapshot to send from this bare App
+	win := &fakePromptWindow{visible: true, minimized: true, handle: 42}
+	owner, answered := fakeTunPrompt(a, win, true)
+	if owner != win.handle {
+		t.Errorf("owner: %#x", owner)
+	}
+	answered()
+	if !win.visible || !win.minimized || win.shows != 0 || win.focuses != 0 || win.appFocuses != 0 || win.hides != 0 {
+		t.Errorf("answered: %+v", win)
+	}
+	if len(win.flashes) != 2 || !win.flashes[0] || win.flashes[1] {
+		t.Errorf("flashes: %v", win.flashes)
+	}
+}
+
+// A tray or shortcut reopen while UAC waits is the user's decision: the
+// prompt must not hide that window when Windows answers.
+func TestTunPromptKeepsUserReopenedWindow(t *testing.T) {
+	a := &App{emitQueued: true} // no snapshot to send from this bare App
+	win := &fakePromptWindow{handle: 42}
+	_, answered := fakeTunPrompt(a, win, true)
+	a.showMainWindow(win, func() {}, func() {})
+	answered()
+	if !win.visible || win.shows != 2 || win.hides != 0 {
+		t.Errorf("user's window hidden: %+v", win)
+	}
+}
+
+// Cancellation and timeout can both answer the prompt; the callback is
+// idempotent so neither path can flash or hide twice.
+func TestTunPromptAnsweredTwice(t *testing.T) {
+	a := &App{emitQueued: true} // no snapshot to send from this bare App
+	win := &fakePromptWindow{handle: 42}
+	_, answered := fakeTunPrompt(a, win, true)
+	answered()
+	answered()
+	if win.visible || win.hides != 1 {
+		t.Errorf("answered twice: %+v", win)
+	}
+	if len(win.flashes) != 2 || !win.flashes[0] || win.flashes[1] {
+		t.Errorf("flashes after two answers: %v", win.flashes)
+	}
+	if a.tunAsking.Load() {
+		t.Error("still asking after two answers")
+	}
+}
+
+// beforeQuit hides the windows before shutdown marks the app quitting.
+// Neither state may let a prompt bring a window back.
+func TestTunPromptDoesNotShowWhileQuitting(t *testing.T) {
+	for _, state := range []string{"quitting", "leaving"} {
+		t.Run(state, func(t *testing.T) {
+			a, _, _ := mcpApp(t)
+			if state == "quitting" {
+				a.quitting = true
+			} else {
+				a.leaving = true
+			}
+			win := &fakePromptWindow{handle: 42}
+			owner, answered := fakeTunPrompt(a, win, true)
+			if owner != 0 {
+				t.Errorf("owner while %s: %#x", state, owner)
+			}
+			answered()
+			if win.visible || win.shows != 0 || win.focuses != 0 || win.hides != 0 || len(win.flashes) != 0 {
+				t.Errorf("window touched while %s: %+v", state, win)
+			}
+			if a.tunAsking.Load() {
+				t.Error("still asking once answered")
+			}
+		})
+	}
+}
+
+// Headless apps still report that they are asking, but must not wait for
+// a main loop that will never run.
+func TestTunPromptNoWindowDoesNotUseMainLoop(t *testing.T) {
+	a := &App{emitQueued: true} // no snapshot to send from this bare App
+	owner, answered := a.tunPromptWindow(nil, func(func()) { t.Fatal("main loop used without a window") }, func() {}, func() bool { return false })
+	if owner != 0 {
+		t.Errorf("owner without a window: %#x", owner)
+	}
+	answered()
+	answered()
+	if a.tunAsking.Load() {
+		t.Error("still asking once answered")
+	}
+}
+
+// Once the app replaces its main window, the old window's prompt cleanup
+// must leave it alone.
+func TestTunPromptDoesNotHideFormerWindow(t *testing.T) {
+	a := &App{emitQueued: true} // no snapshot to send from this bare App
+	win := &fakePromptWindow{handle: 42}
+	_, answered := fakeTunPrompt(a, win, false)
+	answered()
+	if !win.visible || win.hides != 0 {
+		t.Errorf("previous window's answer hid it after replacement: %+v", win)
+	}
+}

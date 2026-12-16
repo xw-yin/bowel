@@ -16,7 +16,10 @@ import (
 // for each full-window layer on an M1 Pro at 3456×2000.
 //
 // planCull finds those ops in a pass over the scene backwards, which keeps
-// the few largest occluders seen so far, and Build leaves the ops out. The
+// the few largest occluders seen so far, and Build leaves the ops out. Of a
+// large fill that they hide in part, Build draws the part that shows
+// (exposed): a phone's pages lie on each other between the status bar and
+// the home indicator, over a window that shows only under those. The
 // result is identical to drawing them; the rules that make it so are in
 // occluderOf and visibleOf.
 
@@ -67,14 +70,169 @@ func shadowSupport(op *scene.Op) scene.Rect {
 	return scene.Rect{X: r.X - g, Y: r.Y - g, W: r.W + 2*g, H: r.H + 2*g}
 }
 
-// planCull sets b.culled to the ops that later opaque fills cover whole.
+// squareFill reports whether op, a fill, has square corners and no
+// transform: its coverage is then the area of each pixel inside it, which
+// is exactly 0 in the pixels it does not reach and 1 in those it holds.
+func squareFill(op *scene.Op) bool {
+	return !op.Transform.Set && op.Radii == [4]float32{}
+}
+
+// trimmable reports whether op, a fill, draws the same pixels in pieces as
+// whole, and is worth drawing without the part others hide: vis, what it
+// can change, is large.
+func trimmable(op *scene.Op, vis Scissor) bool {
+	return squareFill(op) && op.Paint == scene.PaintSolid && (op.BorderColor.A == 0 || !scene.HasBorder(op.Border)) && vis.area() >= opaqueMin
+}
+
+// trimEnds returns s without its ends that the occluders occ cover whole.
+func trimEnds(s Scissor, occ []Scissor) Scissor {
+	for again := true; again && !s.Empty(); {
+		again = false
+		for _, o := range occ {
+			was := s
+			if o.Left <= s.Left && o.Right >= s.Right {
+				if o.Top <= s.Top {
+					s.Top = max(s.Top, o.Bottom)
+				}
+				if o.Bottom >= s.Bottom {
+					s.Bottom = min(s.Bottom, o.Top)
+				}
+			}
+			if o.Top <= s.Top && o.Bottom >= s.Bottom {
+				if o.Left <= s.Left {
+					s.Left = max(s.Left, o.Right)
+				}
+				if o.Right >= s.Right {
+					s.Right = min(s.Right, o.Left)
+				}
+			}
+			if s.Empty() {
+				return Scissor{}
+			}
+			again = again || s != was
+		}
+	}
+	return s
+}
+
+// exposed returns the parts of vis that the occluders occ leave to show, as
+// one rectangle, or two where one of them crosses vis between its ends.
+// What they cover of the parts too, as a panel inside them, stays in.
+func exposed(vis Scissor, occ []Scissor) [2]Scissor {
+	s := trimEnds(vis, occ)
+	var parts [2]Scissor
+	left := s.area()
+	for _, o := range occ {
+		a, b := s, s
+		switch {
+		case o.Left <= s.Left && o.Right >= s.Right && o.Top > s.Top && o.Bottom < s.Bottom && !o.Empty():
+			a.Bottom, b.Top = o.Top, o.Bottom
+		case o.Top <= s.Top && o.Bottom >= s.Bottom && o.Left > s.Left && o.Right < s.Right && !o.Empty():
+			a.Right, b.Left = o.Left, o.Right
+		default:
+			continue
+		}
+		a, b = trimEnds(a, occ), trimEnds(b, occ)
+		if n := a.area() + b.area(); n < left {
+			parts, left = [2]Scissor{a, b}, n
+		}
+	}
+	if parts == ([2]Scissor{}) {
+		parts[0] = s
+	}
+	return parts
+}
+
+// maxParts is how many pieces a translucent fill is drawn in at most, each
+// an instance of the same draw call, and partMin how many pixels the hole
+// an occluder makes in it must spare for the pieces around it.
+const (
+	maxParts = 16
+	partMin  = 4096
+)
+
+// cutOut appends to out, emptied, the parts of vis that the occluders occ
+// leave to show, as rectangles that do not overlap: what shows of a panel
+// behind a board of cards, the gaps between them. Unlike exposed, it cuts
+// occluders out of the middle, which takes more pieces: for fills that are
+// blended, as a renderer shades every pixel of those, hidden or not.
+func cutOut(out []Scissor, vis Scissor, occ []Scissor) []Scissor {
+	out = append(out[:0], vis)
+	for _, o := range occ {
+		if o.Empty() {
+			continue
+		}
+		spared, n := int64(0), len(out)
+		for _, p := range out {
+			if h := o.intersect(p); !h.Empty() {
+				spared += h.area()
+				n--
+				for _, left := range p.Around(h) {
+					if !left.Empty() {
+						n++
+					}
+				}
+			}
+		}
+		if spared < partMin || n > maxParts {
+			continue
+		}
+		for i, end := 0, len(out); i < end; {
+			p := out[i]
+			h := o.intersect(p)
+			if h.Empty() {
+				i++
+				continue
+			}
+			// The last not yet looked at takes its place, and one of those
+			// made the place of that.
+			end--
+			out[i], out[end] = out[end], out[len(out)-1]
+			out = out[:len(out)-1]
+			for _, left := range p.Around(h) {
+				if !left.Empty() {
+					out = append(out, left)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// Around returns p without hole, which lies in it: above, below, and left
+// and right of the hole between those.
+func (p Scissor) Around(hole Scissor) [4]Scissor {
+	return [4]Scissor{
+		{p.Left, p.Top, p.Right, hole.Top},
+		{p.Left, hole.Bottom, p.Right, p.Bottom},
+		{p.Left, hole.Top, hole.Left, hole.Bottom},
+		{hole.Right, hole.Top, p.Right, hole.Bottom},
+	}
+}
+
+// partRange is where the parts of an op are in Builder.partRects: none for
+// an op drawn whole.
+type partRange struct{ lo, hi int32 }
+
+// part returns r within p, whose sides are whole pixels: those of p that
+// lie outside r, as a fill's between pixels do, leave r's own.
+func (p Scissor) part(r scene.Rect) scene.Rect {
+	x0, y0 := max(r.X, float32(p.Left)), max(r.Y, float32(p.Top))
+	x1, y1 := min(r.X+r.W, float32(p.Right)), min(r.Y+r.H, float32(p.Bottom))
+	return scene.Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+}
+
+// planCull sets b.culled to the ops that later opaque fills cover whole, and
+// b.parts to the parts that show of the fills they cover in part.
 func (b *Builder) planCull(s *scene.Scene) {
 	n := len(s.Ops)
 	if cap(b.culled) < n {
-		b.culled = make([]bool, n)
+		b.culled, b.parts = make([]bool, n), make([]partRange, n)
 	}
-	b.culled = b.culled[:n]
+	b.culled, b.parts = b.culled[:n], b.parts[:n]
 	clear(b.culled)
+	clear(b.parts)
+	b.partRects = b.partRects[:0]
 	b.Culled = 0
 	if b.NoCull || n < 2 {
 		return
@@ -106,41 +264,41 @@ func (b *Builder) planCull(s *scene.Scene) {
 		scissor: Scissor{0, 0, int32(s.Width), int32(s.Height)}, maskSlot: -1}
 	stack := append(b.planStack[:0], root)
 	haveOccluder := false
+	rp := &b.rp
+	if rp.recording {
+		if cap(rp.plan) < n {
+			rp.plan = make([]cullCache, n)
+		}
+		rp.plan = rp.plan[:n]
+		clear(rp.plan)
+	}
 	for i := range s.Ops {
 		op := &s.Ops[i]
 		cur := &stack[len(stack)-1]
 		switch op.Kind {
 		case scene.OpPushClip:
 			stack = append(stack, b.pushed(s, cur, op, i))
+			continue
 		case scene.OpPopClip:
 			if len(stack) > 1 {
 				stack = stack[:len(stack)-1]
 			}
-		case scene.OpEffect:
-			if int(op.Start) < len(s.Effects) && s.Effects[op.Start].Effect != nil && s.Effects[op.Start].Effect.Backdrop {
-				plan[i].barrier = true
-			}
-		case scene.OpFill:
-			if op.Rect.Empty() {
-				continue
-			}
-			plan[i].vis = visibleOf(cur.scissor, op.Transform.Bounds(op.Rect), cullMargin(op.Transform))
-			plan[i].occ = b.occluderOf(s, op, cur)
-			haveOccluder = haveOccluder || !plan[i].occ.Empty()
-		case scene.OpShadow:
-			if op.Rect.Empty() && !(op.Inset && !op.Cast.Empty()) {
-				continue
-			}
-			plan[i].vis = visibleOf(cur.scissor, op.Transform.Bounds(shadowSupport(op)), cullMargin(op.Transform))
-		case scene.OpHole, scene.OpImage:
-			if !op.Rect.Empty() {
-				plan[i].vis = visibleOf(cur.scissor, op.Transform.Bounds(op.Rect), cullMargin(op.Transform))
-			}
-		case scene.OpGlyphs:
-			// The run's quads are measured in the backward pass, when
-			// an occluder can hide them.
-			plan[i].vis = cur.scissor
+			continue
 		}
+		if rp.recording {
+			// An op as it was, within the same clip, can change and covers
+			// what it did (replay.go).
+			if c, ok := b.cachedPlan(i, cur); ok {
+				plan[i] = c.info
+				rp.plan[i] = *c
+			} else {
+				b.planOp(s, op, cur, &plan[i])
+				rp.plan[i] = cullCache{ok: true, clip: clipCtx{cur.rect, cur.radii, cur.scissor}, masked: cur.masked, info: plan[i]}
+			}
+		} else {
+			b.planOp(s, op, cur, &plan[i])
+		}
+		haveOccluder = haveOccluder || !plan[i].occ.Empty()
 	}
 	b.planStack = stack[:0]
 	if !haveOccluder {
@@ -161,7 +319,7 @@ func (b *Builder) planCull(s *scene.Scene) {
 		if count > 0 {
 			vis := pi.vis
 			if op.Kind == scene.OpGlyphs {
-				vis = glyphsVisible(s, op, pi.vis)
+				vis = b.glyphsVisibleCached(s, i, op, pi.vis)
 			}
 			if !vis.Empty() {
 				for k := 0; k < count; k++ {
@@ -169,6 +327,28 @@ func (b *Builder) planCull(s *scene.Scene) {
 						b.culled[i] = true
 						b.Culled++
 						break
+					}
+				}
+				if op.Kind == scene.OpFill && !b.culled[i] && trimmable(op, vis) {
+					lo := int32(len(b.partRects))
+					if op.Color.A < 255 {
+						b.cut = cutOut(b.cut, vis, occ[:count])
+						b.partRects = append(b.partRects, b.cut...)
+					} else {
+						for _, p := range exposed(vis, occ[:count]) {
+							if !p.Empty() {
+								b.partRects = append(b.partRects, p)
+							}
+						}
+					}
+					switch n := len(b.partRects) - int(lo); {
+					case n == 0:
+						b.culled[i] = true
+						b.Culled++
+					case n == 1 && b.partRects[lo] == vis:
+						b.partRects = b.partRects[:lo]
+					default:
+						b.parts[i] = partRange{lo, lo + int32(n)}
 					}
 				}
 			}
@@ -194,6 +374,40 @@ func (b *Builder) planCull(s *scene.Scene) {
 	}
 }
 
+// planOp finds what op, a drawing op within cur, can change, what it
+// certainly covers, and whether it reads what was drawn before it.
+func (b *Builder) planOp(s *scene.Scene, op *scene.Op, cur *clip, p *cullInfo) {
+	switch op.Kind {
+	case scene.OpEffect:
+		if int(op.Start) < len(s.Effects) && s.Effects[op.Start].Effect != nil && s.Effects[op.Start].Effect.Backdrop {
+			p.barrier = true
+		}
+	case scene.OpFill:
+		if op.Rect.Empty() {
+			return
+		}
+		margin := cullMargin(op.Transform)
+		if squareFill(op) {
+			margin = 0
+		}
+		p.vis = visibleOf(cur.scissor, op.Transform.Bounds(op.Rect), margin)
+		p.occ = b.occluderOf(s, op, cur)
+	case scene.OpShadow:
+		if op.Rect.Empty() && !(op.Inset && !op.Cast.Empty()) {
+			return
+		}
+		p.vis = visibleOf(cur.scissor, op.Transform.Bounds(shadowSupport(op)), cullMargin(op.Transform))
+	case scene.OpHole, scene.OpImage:
+		if !op.Rect.Empty() {
+			p.vis = visibleOf(cur.scissor, op.Transform.Bounds(op.Rect), cullMargin(op.Transform))
+		}
+	case scene.OpGlyphs:
+		// The run's quads are measured in the backward pass, when an
+		// occluder can hide them.
+		p.vis = cur.scissor
+	}
+}
+
 func (s Scissor) contains(o Scissor) bool {
 	return s.Left <= o.Left && s.Top <= o.Top && s.Right >= o.Right && s.Bottom >= o.Bottom
 }
@@ -214,6 +428,20 @@ func visibleOf(sc Scissor, bounds scene.Rect, margin float32) Scissor {
 	return Scissor{int32(x0), int32(y0), int32(x1), int32(y1)}
 }
 
+// glyphsVisibleCached is glyphsVisible of op i, which the last frame's
+// same op within the same clip found, kept for the next frame.
+func (b *Builder) glyphsVisibleCached(s *scene.Scene, i int, op *scene.Op, sc Scissor) Scissor {
+	rp := &b.rp
+	if !rp.recording || i >= len(rp.plan) || !rp.plan[i].ok {
+		return glyphsVisible(s, op, sc)
+	}
+	c := &rp.plan[i]
+	if !c.glyphsOK {
+		c.glyphs, c.glyphsOK = glyphsVisible(s, op, sc), true
+	}
+	return c.glyphs
+}
+
 // glyphsVisible returns what a run of glyphs, an OpGlyphs, can change: the
 // union of its glyphs' quads within the scissor rectangle sc of its clip.
 func glyphsVisible(s *scene.Scene, op *scene.Op, sc Scissor) Scissor {
@@ -223,10 +451,17 @@ func glyphsVisible(s *scene.Scene, op *scene.Op, sc Scissor) Scissor {
 	var u scene.Rect
 	first := true
 	margin := float32(0)
-	for _, g := range s.Glyphs[op.Start:op.End] {
-		m := op.Transform.Mul(g.Transform)
-		margin = max(margin, cullMargin(m))
-		r := m.Bounds(scene.Rect{X: float32(math.Round(float64(g.X))), Y: float32(math.Round(float64(g.Y))), W: float32(g.UW), H: float32(g.VH)})
+	for i := range s.Glyphs[op.Start:op.End] {
+		g := &s.Glyphs[int(op.Start)+i]
+		r := scene.Rect{X: float32(math.Round(float64(g.X))), Y: float32(math.Round(float64(g.Y))), W: float32(g.UW), H: float32(g.VH)}
+		if op.Transform.Set || g.Transform.Set {
+			m := op.Transform.Mul(g.Transform)
+			margin = max(margin, cullMargin(m))
+			r = m.Bounds(r)
+		} else {
+			// Untransformed, as most are: its quad, by cullMargin.
+			margin = max(margin, 1)
+		}
 		if first {
 			u, first = r, false
 			continue
@@ -247,10 +482,9 @@ func glyphsVisible(s *scene.Scene, op *scene.Op, sc Scissor) Scissor {
 // coverage is the plain rectangle's), under a clip that is a plain
 // rectangle too (no mask, no rounded corners: their antialiased edge
 // covers by less than 1). It excludes the antialiased edge and the curves
-// of the corners, as a shadow's caster does (shadowCore), and a border's
-// width, so the part left is all the fill's color; except for the sides
-// of a rectangle that lie outside the scissor rectangle, where no edge
-// shows.
+// of round corners, as a shadow's caster does (shadowCore), the pixels a
+// square side between pixels covers in part, and a border's width, so the
+// part left is all the fill's color.
 func (b *Builder) occluderOf(s *scene.Scene, op *scene.Op, cur *clip) Scissor {
 	if op.Transform.Set || op.Paint != scene.PaintSolid || op.Color.A != 255 || (op.Opacity != 0 && op.Opacity != 1) ||
 		cur.masked || cur.radii != [4]float32{} || cur.scissor.Empty() {
@@ -265,28 +499,17 @@ func (b *Builder) occluderOf(s *scene.Scene, op *scene.Op, cur *clip) Scissor {
 	if op.BorderColor.A != 0 {
 		bw = op.Border
 	}
-	if scene.HasBorder(bw) {
+	if radii == [4]float32{} {
+		// Square corners: the pixels inside the border's inner edges, each
+		// covered by 1 exactly.
+		r := op.Rect
+		core = Scissor{
+			int32(math.Ceil(float64(max(r.X+bw[3], float32(cur.scissor.Left))))), int32(math.Ceil(float64(max(r.Y+bw[0], float32(cur.scissor.Top))))),
+			int32(math.Floor(float64(min(r.X+r.W-bw[1], float32(cur.scissor.Right))))), int32(math.Floor(float64(min(r.Y+r.H-bw[2], float32(cur.scissor.Bottom))))),
+		}
+	} else if scene.HasBorder(bw) {
 		w := int32(math.Ceil(float64(max(bw[0], bw[1], bw[2], bw[3]))))
 		core = Scissor{core.Left + w, core.Top + w, core.Right - w, core.Bottom - w}
-	}
-	if radii == [4]float32{} {
-		// A rectangle with square corners whose side lies at or beyond the
-		// scissor rectangle (a layer as large as the window) has no edge
-		// to antialias there: each pixel of the scissor rectangle is inside
-		// it, and covered by 1 exactly.
-		r, sc := op.Rect, cur.scissor
-		if r.X <= float32(sc.Left) && bw[3] == 0 {
-			core.Left = sc.Left
-		}
-		if r.Y <= float32(sc.Top) && bw[0] == 0 {
-			core.Top = sc.Top
-		}
-		if r.X+r.W >= float32(sc.Right) && bw[1] == 0 {
-			core.Right = sc.Right
-		}
-		if r.Y+r.H >= float32(sc.Bottom) && bw[2] == 0 {
-			core.Bottom = sc.Bottom
-		}
 	}
 	// The clip's rectangle covers whole the pixels inside it.
 	inner := Scissor{

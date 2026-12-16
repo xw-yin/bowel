@@ -100,7 +100,8 @@ func (m *Monitor) ownerOf(f dialFailure) string {
 	return m.FindProcess(f.Network, src)
 }
 
-// addLog keeps one line of the core's log and turns failed dials into
+// addLog keeps one line of the core's log, at a level the log keeps
+// (SetLogLevel), and turns failed dials into
 // failed connections and events, and refusals into blocked connections.
 // Note adds a line of bowel's own among the core's, as info.
 func (m *Monitor) Note(text string) {
@@ -120,8 +121,10 @@ func (m *Monitor) addLog(l mihomo.Log, now time.Time) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.seq++
-	m.logs = push(m.logs, Log{Seq: m.seq, Time: now, Level: l.Type, Text: l.Payload}, maxLogs)
+	if levelIndex(l.Type) >= m.keep {
+		m.seq++
+		m.logs = push(m.logs, Log{Seq: m.seq, Time: now, Level: l.Type, Text: l.Payload}, maxLogs)
+	}
 
 	if isBlocked {
 		if !m.repeated(blocked, now) {

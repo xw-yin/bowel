@@ -28,7 +28,7 @@ Android 上也没有「只代理选中的 App」的模式。
 
 ## Linux 的系统代理
 
-Linux 上只能设置 GNOME 的（Cinnamon、MATE、Budgie 等桌面共用它）和 KDE 的系统代理。其他桌面（sway、Hyprland、没有 GSettings 的 Xfce 等）没有可写的设置，Bowel 会提示改用 TUN；也可以让应用自己连混合端口（默认 7899），或者用「开发工具」给终端设置代理环境变量。
+Linux 上 Bowel 按后端可用性设置系统代理，而不是按桌面名称：装了 `gsettings` 且 `org.gnome.system.proxy` 可读（GNOME、Cinnamon、MATE、Budgie 共用，**Omarchy 这类 Hyprland 会话通常也通过间接依赖带有它**），就设置 GNOME 的；KDE 会话设置 KDE 的。两者都没有的桌面（sway、没有 GSettings 的 Xfce 等）没有可写的设置，Bowel 会提示改用 TUN；也可以让应用自己连混合端口（默认 7899），或者用「开发工具」给终端设置代理环境变量。注意后端可写不代表应用会读取它：只需代理个别应用时，显式连混合端口往往比开 TUN 更省事。
 
 开着 TUN 时，没有 systemd-resolved 的 Linux 上 Bowel 不会改系统的 DNS：`/etc/resolv.conf` 属于 root，常常还由别的程序管理。如果它写的服务器是 TUN 不接管的地址（比如路由器），系统查询会绕过 TUN，按域名写的规则对不走代理端口的流量不生效，Bowel 会在状态里提示。
 

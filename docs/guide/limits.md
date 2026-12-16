@@ -28,7 +28,7 @@ If you run into a problem, [open an issue](https://github.com/21stware/bowel/iss
 
 ## The system proxy on Linux
 
-On Linux, Bowel can set only GNOME's system proxy (which Cinnamon, MATE, Budgie and others share) and KDE's. Other desktops (sway, Hyprland, Xfce without GSettings and the like) have no setting to write; Bowel says so and points at TUN. Applications can also connect to the mixed port themselves (7899 by default), or the terminal can get proxy environment variables from Developer tools.
+On Linux, Bowel picks the system-proxy backend by availability, not by desktop name: if `gsettings` exists and `org.gnome.system.proxy` is readable (GNOME, Cinnamon, MATE, Budgie share it, and **Hyprland sessions such as Omarchy usually carry it through an indirect dependency**), Bowel sets GNOME's; in a Plasma session it sets KDE's. Desktops with neither (sway, Xfce without GSettings and the like) have no setting to write; Bowel says so and points at TUN. Applications can also connect to the mixed port themselves (7899 by default), or the terminal can get proxy environment variables from Developer tools. A writable backend does not mean applications follow it: when only a few apps need the proxy, pointing them at the mixed port explicitly is often easier than turning on TUN.
 
 With TUN on, on a Linux without systemd-resolved, Bowel doesn't change the system's DNS: `/etc/resolv.conf` belongs to root and is often managed by another program. If it names a server TUN leaves out (such as the router), the system's lookups go around TUN, and rules by domain don't apply to traffic that doesn't use the proxy port; Bowel says so in its status.
 

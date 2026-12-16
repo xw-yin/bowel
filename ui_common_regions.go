@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/oboo/moho/internal/i18n"
@@ -15,6 +16,14 @@ import (
 // commonRegionCount is how many regions lead the 地区 row until the user
 // chooses their own.
 const commonRegionCount = 6
+
+func regionMenuLabel(code string) string {
+	name := provRegionName(code)
+	if code == "" || name == code {
+		return name
+	}
+	return code + " · " + name
+}
 
 // regionCounts is how many nodes leave from each country.
 func regionCounts(nodes []NodeView) map[string]int {
@@ -76,7 +85,7 @@ func movedEarlier(list []string, v string) []string {
 // change applies to every route group at once. The first one turns the
 // regions picked by node count into the user's own list; taking out the last
 // goes back to picking.
-func (u *UI) commonEditor(c *ui.Context, p *pal, saved []string, counts map[string]int, label func(string) (string, string)) {
+func (u *UI) commonEditor(p *pal, saved []string, counts map[string]int, label func(string) (string, string)) {
 	auto := commonOf(nil, counts)
 	change := func(fn func([]string) []string) {
 		u.changeRouting(func(s *settings.Settings) {
@@ -88,42 +97,39 @@ func (u *UI) commonEditor(c *ui.Context, p *pal, saved []string, counts map[stri
 		}, nil)
 	}
 	common, rest := regionLists(saved, saved, counts)
-	ui.Text(c, i18n.T("点选常用地区", "Pick common regions")).FontSize(12).TextColor(p.mute).NoWrap().Margin(0, 6, 0, 0)
+	ui.Text(i18n.T("点选常用地区", "Pick common regions")).Style(style.FontSize(textMeta), style.TextColor(p.mute), style.NoWrap(true), style.Margin(0, 6, 0, 0))
 	for i, r := range common {
 		text, widest := label(r)
-		chip(c, p, r, text, widest, true, func() {
+		chip(p, r, text, widest, true, func() {
 			change(func(l []string) []string { return toggled(l, r) })
 		})
 		if i > 0 {
-			u.moveChip(c, p, r, func() {
+			u.moveChip(p, r, func() {
 				change(func(l []string) []string { return movedEarlier(l, r) })
 			})
 		}
 	}
 	for _, r := range rest {
 		text, widest := label(r)
-		chip(c, p, r, text, widest, false, func() {
+		chip(p, r, text, widest, false, func() {
 			change(func(l []string) []string { return toggled(l, r) })
 		})
 	}
 	if len(saved) > 0 {
 		reset := i18n.T("恢复默认", "Reset")
-		chip(c, p, "reset", reset, reset, false, func() {
+		chip(p, "reset", reset, reset, false, func() {
 			u.changeRouting(func(s *settings.Settings) { s.CommonRegions = nil }, nil)
 		})
 	}
 	done := i18n.T("完成", "Done")
-	chip(c, p, "done", done, done, false, func() { u.home.regionsEdit = false })
+	chip(p, "done", done, done, false, func() { u.cellRegionsEdit().Set(false) })
 }
 
 // moveChip moves common region r one place nearer the front.
-func (u *UI) moveChip(c *ui.Context, p *pal, r string, onClick func()) {
+func (u *UI) moveChip(p *pal, r string, onClick func()) {
 	name := fmt.Sprintf(i18n.T("%s 前移", "Move %s earlier"), r)
-	b := ui.ButtonBase(c.Key("move"+r)).Padding(3, 4).Radius(p.r(99)).Shrink(0).Label(name).Tooltip(name)
-	col := p.mute
-	if b.Hovered() {
-		b.Background(p.hover)
-		col = p.ink
-	}
-	b.OnClick(onClick).Children(func() { ui.Text(c, "←").FontSize(12).TextColor(col).NoWrap() })
+	b := ui.ButtonBase().Key("move"+r).Group().Style(style.Padding(3, 4), style.Radius(p.r(radiusPill)), style.NoShrink(true)).Label(name).Tooltip(name)
+	b.OnClick(onClick).Children(func() {
+		ui.Text("←").Style(style.FontSize(textMeta), style.TextColor(p.mute), style.NoWrap(true))
+	})
 }

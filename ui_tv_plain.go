@@ -30,10 +30,10 @@ func tvStillLayers(layers []*skinpack.Layer) []*skinpack.Layer {
 }
 
 // tvPlain reports whether the window draws plainly, as a TV does.
-func tvPlain() bool { return tvMode() }
+func tvPlain() bool { return tvNative() }
 
 // tvNoMap reports whether the map's land, routes and places go undrawn,
 // as on a TV: across a room the map says little that the groups and the
 // numbers over it do not, and it is the most a TV's GPU draws. Its pane
 // stays, with the speed, the stats and the traffic over it.
-func tvNoMap() bool { return tvMode() }
+func tvNoMap() bool { return tvNative() }

@@ -114,6 +114,56 @@ func (a *Ages) Reset() {
 	a.n = 0
 }
 
+// History keeps what changed in the last frames of a window whose surface
+// tells how old its buffers are (EGL_EXT_buffer_age) rather than which one
+// it gives, as Ages needs.
+type History struct {
+	// frames are the last n frames', frames[last] the latest's.
+	frames  [maxAges]change
+	n, last int
+	taken   []image.Rectangle
+}
+
+type change struct {
+	// rects is what the frame changed of the one before, unless whole.
+	rects []image.Rectangle
+	whole bool
+}
+
+// Add notes a new frame, which changed the rectangles changed of the last,
+// or everything when whole.
+func (h *History) Add(changed []image.Rectangle, whole bool) {
+	h.last = (h.last + 1) % maxAges
+	h.n = min(h.n+1, maxAges)
+	f := &h.frames[h.last]
+	f.rects, f.whole = append(f.rects[:0], changed...), whole
+}
+
+// Since returns what the last age frames added changed, the last one among
+// them: what a buffer drawn age frames ago lacks of the last, in rectangles
+// apart from each other valid until the next Since. It returns false when
+// that is unknown: age is 0, as a buffer never drawn has, or more than it
+// keeps, or everything may have changed.
+func (h *History) Since(age int) ([]image.Rectangle, bool) {
+	if age < 1 || age > h.n {
+		return nil, false
+	}
+	h.taken = h.taken[:0]
+	for i := range age {
+		f := &h.frames[(h.last-i+maxAges)%maxAges]
+		if f.whole {
+			return nil, false
+		}
+		for _, r := range f.rects {
+			h.taken = addRect(h.taken, r)
+		}
+	}
+	return h.taken, true
+}
+
+// Reset forgets the frames, as a surface makes new buffers.
+func (h *History) Reset() { h.n = 0 }
+
 // addRect adds r to rects, rectangles apart from each other, and returns
 // them: r takes in those it overlaps or nearly meets, and past maxRects,
 // the two whose union grows least become it.
@@ -285,3 +335,42 @@ func (p *Pipelines) Damage(b *Builder, pipe func(i int) uint64, d *scene.Differ,
 // Remember keeps the hashes of the frame Damage was given last, drawn, to
 // compare the next with.
 func (p *Pipelines) Remember() { p.keys, p.last = p.last, p.keys }
+
+// BoundBatches finds where each batch of the scene Build was given last
+// draws, from where its ops draw (opBounds, scene.Differ.Bounds of that
+// scene): the bounds of the ops its instances are of. A frame drawn in
+// part then skips the batches that draw nowhere in it (Within), as one
+// whose scissor rectangle is the window's while its instances are the
+// labels of a list far from the field typed into, which would otherwise
+// draw a call, scissored to the part, that changes no pixel.
+func (b *Builder) BoundBatches(opBounds []image.Rectangle) {
+	b.batchBounds = b.batchBounds[:0]
+	n := len(b.OpStart) - 1
+	if n < 0 || len(opBounds) != n {
+		return
+	}
+	op := 0
+	for _, bt := range b.Batches {
+		lo, hi := int32(bt.Start), int32(bt.Start+bt.Count)
+		for op < n && b.OpStart[op+1] <= lo {
+			op++
+		}
+		var u image.Rectangle
+		for k := op; k < n && b.OpStart[k] < hi; k++ {
+			if b.OpStart[k+1] > b.OpStart[k] {
+				u = u.Union(opBounds[k])
+			}
+		}
+		b.batchBounds = append(b.batchBounds, Scissor{int32(u.Min.X), int32(u.Min.Y), int32(u.Max.X), int32(u.Max.Y)})
+	}
+}
+
+// Within returns what of sc, the scissor rectangle of batch i, the
+// batch's instances draw in: all of it unless BoundBatches found where
+// they draw since the last Build.
+func (b *Builder) Within(i int, sc Scissor) Scissor {
+	if len(b.batchBounds) != len(b.Batches) {
+		return sc
+	}
+	return sc.Intersect(b.batchBounds[i])
+}

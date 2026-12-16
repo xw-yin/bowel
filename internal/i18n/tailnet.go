@@ -1,18 +1,14 @@
 package i18n
 
 // The words of the built-in Tailscale page on Android (ui_tailnet.go,
-// app_tailnet.go): most are the Flutter app's, which had the page first
-// (flutter.go). Those are the desktop's now, so they leave the Flutter
-// app's own tables (TestFlutterTable): the app's words stay the same.
+// app_tailnet.go): most are the Flutter app's, which had the page first.
 
 func init() {
 	for k, v := range jaTailnet {
 		jaTable[k] = v
-		delete(jaFlutter, k)
 	}
 	for k, v := range hantTailnet {
 		hantTable[k] = v
-		delete(hantFlutter, k)
 	}
 }
 

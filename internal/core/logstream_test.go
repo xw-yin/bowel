@@ -37,8 +37,8 @@ func fakeController(t *testing.T, lines ...mihomo.Log) (srv *httptest.Server, st
 		switch r.URL.Path {
 		case "/version":
 			io.WriteString(w, `{"version":"fake"}`)
-		case "/proxies":
-			io.WriteString(w, `{"proxies":{"GLOBAL":{"name":"GLOBAL","type":"Selector"}}}`)
+		case "/proxies/DIRECT":
+			io.WriteString(w, `{"name":"DIRECT","type":"Direct"}`)
 		case "/connections":
 			io.WriteString(w, `{"downloadTotal":0,"uploadTotal":0,"connections":[]}`)
 		case "/logs":

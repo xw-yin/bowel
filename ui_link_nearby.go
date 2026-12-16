@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/oboo/moho/internal/i18n"
@@ -19,8 +20,15 @@ import (
 
 // nearbyLinkAsk is the Bowel a code named, waiting for the person.
 type nearbyLinkAsk struct {
-	open bool
-	to   nearby.Device
+	open *ui.Signal[bool]
+	// asked counts the codes asked about: the dialog's content is made
+	// again for each (linkAsk's).
+	asked *ui.Signal[int]
+	to    nearby.Device
+}
+
+func newNearbyLinkAsk() nearbyLinkAsk {
+	return nearbyLinkAsk{open: ui.NewSignal(false), asked: ui.NewSignal(0)}
 }
 
 // nearbyHello asks the Bowel at an address who it is; tests replace it.
@@ -40,31 +48,36 @@ func (u *UI) openNearbyLink(addr string) {
 // nearbyLinkHello is the answer of the Bowel a code named. Main thread.
 func (u *UI) nearbyLinkHello(d nearby.Device, err error) {
 	if err != nil {
-		u.set.toasts = append(u.set.toasts, err.Error())
+		u.setToast(err.Error())
 		return
 	}
-	u.nearLink = nearbyLinkAsk{open: true, to: d}
+	u.nearLink.to = d
+	u.nearLink.asked.Set(u.nearLink.asked.Peek() + 1)
+	u.nearLink.open.Set(true)
 }
 
 // nearbyLinkDialog asks before a code's link sends anything.
-func (u *UI) nearbyLinkDialog(c *ui.Context, p *pal) {
-	if !u.nearLink.open {
-		return
-	}
+func (u *UI) nearbyLinkDialog(p *pal) {
 	k := &u.nearLink
-	ui.Modal(c.Key("nearby-link-ask"), &k.open, func() {
-		ui.Column(c).Gap(10).Width(dialogW(c, 420)).Children(func() {
-			ui.Text(c, fmt.Sprintf(i18n.T("把配置发给 %s？", "Send the configuration to %s?"), k.to.Name)).FontSize(18).FontWeight(700).TextColor(p.ink)
-			// The address and the kind beside the name, which anyone can choose.
-			ui.Text(c, nearbyKindWord(k.to.Kind)+" · "+k.to.Addr).FontSize(12).FontFeatures("tnum").TextColor(p.mute)
-			ui.Text(c, fmt.Sprintf(i18n.T("订阅、规则和其他设置都会发过去，%s 确认后才会接收。", "Subscriptions, rules and the other settings all go; %s takes them once it confirms."), k.to.Name)).FontSize(12.5).TextColor(p.ink2)
-			ui.Row(c).Gap(8).Margin(4, 0, 0, 0).Children(func() {
-				pill(c.Key("nearby-link-send"), p, i18n.T("发送", "Send"), true).OnClick(func() {
-					d := k.to
-					*k = nearbyLinkAsk{}
-					u.nearbySendTo(d, nearby.ViaQR)
-				})
-				btn(c.Key("nearby-link-no"), p, i18n.T("取消", "Cancel")).OnClick(func() { *k = nearbyLinkAsk{} })
+	ui.Dialog(k.open, func(panel ui.Element) {
+		panel.Key("nearby-link-ask")
+		ui.DynamicOn(k.asked.Get, func(int) { u.nearbyLinkAsked(p, panel, k.to) })
+	})
+}
+
+// nearbyLinkAsked is nearbyLinkDialog's content for the Bowel to.
+func (u *UI) nearbyLinkAsked(p *pal, panel ui.Element, to nearby.Device) {
+	k := &u.nearLink
+	dialogBox(panel, p, 420, func() {
+		dialogTitle(p, fmt.Sprintf(i18n.T("把配置发给 %s？", "Send the configuration to %s?"), to.Name))
+		// The address and the kind beside the name, which anyone can choose.
+		ui.Text(nearbyKindWord(to.Kind)+" · "+to.Addr).Style(s.FontSize(textMeta), s.FontFeatures("tnum"), s.TextColor(p.mute))
+		ui.Textf(i18n.T("订阅、规则和其他设置都会发过去，%s 确认后才会接收。", "Subscriptions, rules and the other settings all go; %s takes them once it confirms."), to.Name).Style(s.FontSize(textBody), s.TextColor(p.ink2))
+		dialogFoot(func() {
+			button(p, i18n.T("取消", "Cancel"), ctlPlain, ctlM).Key("nearby-link-cancel").OnClick(func() { k.open.Set(false) })
+			pill(p, i18n.T("发送", "Send"), true).Key("nearby-link-send").AutoFocus().OnClick(func() {
+				k.open.Set(false)
+				u.nearbySendTo(to, nearby.ViaQR)
 			})
 		})
 	})

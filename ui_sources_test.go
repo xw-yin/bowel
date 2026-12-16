@@ -34,13 +34,14 @@ func sourcesFixture(down bool) []devtools.Source {
 // cell says nothing.
 func TestSourcesQuiet(t *testing.T) {
 	u := fixtureUI()
-	u.snap.Sources = sourcesFixture(false)
+	u.editSnap(func(s *Snapshot) { s.Sources = sourcesFixture(false) })
 	tt := ui.NewTesterWith(u.view, 1060, 760, ui.TesterOptions{})
 	tt.Advance(time.Second)
 	if tt.HasText("连不上") {
 		t.Error("the cell warns with nothing down")
 	}
-	u.home.x, u.home.goSec = "takeover", "sources"
+	u.home.x.Set("takeover")
+	u.hero.goSec.Set("sources")
 	tt.Frame()
 	tt.Advance(2 * time.Second)
 	toolsShot(t, tt, "sources-quiet")
@@ -54,25 +55,33 @@ func TestSourcesQuiet(t *testing.T) {
 			t.Errorf("%q shows before it is asked for", s)
 		}
 	}
+	noUntracked(t, tt)
 }
 
 // A source that is down is said on the cell, and the section offers the
 // fix without opening anything.
 func TestSourcesDown(t *testing.T) {
+	onTablet(t)
 	u := fixtureUI()
-	u.snap.Sources = sourcesFixture(true)
+	u.editSnap(func(s *Snapshot) { s.Sources = sourcesFixture(true) })
 	tt := ui.NewTesterWith(u.view, 1060, 760, ui.TesterOptions{})
 	tt.Advance(time.Second)
 	toolsShot(t, tt, "sources-card")
 	if !tt.HasText("pip 的下载源连不上") {
 		t.Fatal("the cell doesn't say a source is down")
 	}
+	// Folded, 开发者配置 says it; unfolded, the row does, and opens the list.
+	u.home.devOpen.Set(true)
+	tt.Advance(time.Second)
+	if !tt.HasText("pip 的下载源连不上") {
+		t.Fatal("the row doesn't say a source is down")
+	}
 	if err := tt.Click("pip 的下载源连不上"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Advance(2 * time.Second)
-	if u.home.x != "takeover" || !u.home.srcList {
-		t.Fatalf("the line opened %q, list %v", u.home.x, u.home.srcList)
+	if u.home.x.Peek() != "takeover" || !u.hero.srcList.Peek() {
+		t.Fatalf("the line opened %q, list %v", u.home.x.Peek(), u.hero.srcList.Peek())
 	}
 	toolsShot(t, tt, "sources-down")
 	// The way in use is beside the name, how it answers in the column
@@ -83,23 +92,26 @@ func TestSourcesDown(t *testing.T) {
 		}
 	}
 	// The fix is the fastest mirror that answers.
-	src := u.snap.Sources[1]
+	src := u.snap.Peek().Sources[1]
 	if kind, m := u.sourceFix(src); kind != devtools.FixMirror || m != src.Mirrors[1] {
 		t.Errorf("fix: %q %q", kind, m)
 	}
+	noUntracked(t, tt)
 }
 
 // The other ways show only for the source asked about.
 func TestSourceWays(t *testing.T) {
 	u := fixtureUI()
-	u.snap.Sources = sourcesFixture(false)
-	u.home.x, u.home.srcList, u.home.goSec = "takeover", true, "sources"
+	u.editSnap(func(s *Snapshot) { s.Sources = sourcesFixture(false) })
+	u.home.x.Set("takeover")
+	u.hero.srcList.Set(true)
+	u.hero.goSec.Set("sources")
 	tt := ui.NewTesterWith(u.view, 1060, 760, ui.TesterOptions{})
 	tt.Advance(2 * time.Second)
 	if tt.HasText("mirrors.cloud.tencent.com") {
 		t.Error("the ways show before they are asked for")
 	}
-	u.home.srcOpen = devtools.SourceNPM
+	u.hero.srcOpen.Set(devtools.SourceNPM)
 	tt.Frame()
 	tt.Advance(time.Second)
 	toolsShot(t, tt, "sources-ways")
@@ -111,20 +123,21 @@ func TestSourceWays(t *testing.T) {
 	if tt.HasText("pypi.tuna.tsinghua.edu.cn") {
 		t.Error("another source's mirrors show")
 	}
+	noUntracked(t, tt)
 }
 
 // An official source that is down because its service was sent directly
 // is put right by its route, not by a mirror the user did not choose.
 func TestSourceFixRoute(t *testing.T) {
-	u := fixtureUI()
-	u.snap.Sources = sourcesFixture(false)
-	s := u.snap.Settings
-	s.Routing.MoveService(s.Rules, devtools.SourceGo, "direct")
-	u.snap.Settings = s
-	for i := range u.snap.Sources {
-		if u.snap.Sources[i].ID == devtools.SourceGo {
-			u.snap.Sources[i].Probes[0] = devtools.Probe{}
-			if kind, _ := u.sourceFix(u.snap.Sources[i]); kind != devtools.FixRoute {
+	u := snapUI()
+	u.editSnap(func(s *Snapshot) {
+		s.Sources = sourcesFixture(false)
+		s.Settings.Routing.MoveService(s.Settings.Rules, devtools.SourceGo, "direct")
+	})
+	for _, src := range u.snap.Peek().Sources {
+		if src.ID == devtools.SourceGo {
+			src.Probes[0] = devtools.Probe{}
+			if kind, _ := u.sourceFix(src); kind != devtools.FixRoute {
 				t.Errorf("fix: %q", kind)
 			}
 		}

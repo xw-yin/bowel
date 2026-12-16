@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oboo/moho/internal/mihomo"
 	"github.com/oboo/moho/internal/routes"
 )
 
@@ -27,6 +28,40 @@ func coreBin(t *testing.T) string {
 	return p
 }
 
+func TestWindowsControllerUsesPipe(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "core")
+	m, err := newManager("/nonexistent/mihomo", dir, "windows")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.SetExternalController("127.0.0.1:9090", "secret")
+	fields := m.ControllerFields()
+	pipe, ok := fields["external-controller-pipe"].(string)
+	if !ok || pipe == "" {
+		t.Fatal("missing Windows controller pipe")
+	}
+	if !strings.HasPrefix(pipe, `\\.\pipe\bowel-`) {
+		t.Fatalf("windows controller pipe = %q", pipe)
+	}
+	if fields["external-controller"] != "" || fields["secret"] != "" || m.TCPAddr() != "" {
+		t.Fatal("Windows controller unexpectedly uses TCP")
+	}
+	next, err := newManager("/nonexistent/mihomo", dir, "windows")
+	if err != nil || next.ControllerFields()["external-controller-pipe"] != pipe {
+		t.Fatalf("pipe changed on restart: %v", err)
+	}
+	cfg, err := BuildConfig(Input{Routes: routes.Template(), Mode: "rule", Controller: fields, Options: Options{ExtController: "127.0.0.1:9090", ExtSecret: "secret"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(cfg)
+	for _, want := range []string{"external-controller-pipe:", `\\.\pipe\bowel-`, "external-controller: 127.0.0.1:9090", "secret: secret"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("generated Windows config lacks %q:\n%s", want, text)
+		}
+	}
+}
+
 // geo copies the bundled geo data into dir, as the app does.
 func geo(t *testing.T, dir string) {
 	src, _ := filepath.Abs(filepath.Join("..", "..", "resources", "geo"))
@@ -36,6 +71,23 @@ func geo(t *testing.T, dir string) {
 			t.Skip("no geo data; run scripts/fetch-core.sh")
 		}
 		_ = os.WriteFile(filepath.Join(dir, f), b, 0o600)
+	}
+}
+
+// waitNodes waits until the core has read the nodes of these providers. It
+// answers /proxies before that, with COMPATIBLE in the groups that take
+// their nodes.
+func waitNodes(t *testing.T, ctx context.Context, c *mihomo.Client, ids ...string) {
+	t.Helper()
+	for {
+		ps, err := c.ProxyProviders(ctx)
+		if err != nil {
+			t.Fatalf("waiting for the nodes of %q: %v", ids, err)
+		}
+		if !slices.ContainsFunc(ids, func(id string) bool { return len(ps[providerName(id)].Proxies) == 0 }) {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -74,6 +126,7 @@ func TestManagerLifecycle(t *testing.T) {
 	c, _ := m.Client()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	waitNodes(t, ctx, c, "aaa", "bbb")
 	px, err := c.Proxies(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -121,6 +174,51 @@ func TestManagerLifecycle(t *testing.T) {
 	m.Stop()
 	if s := m.Status(); s.State != Stopped {
 		t.Fatalf("after stop: %+v", s)
+	}
+}
+
+// TestDashboardControllerBesideOwn: the dashboards' TCP controller answers
+// with its secret while Bowel's own controller (a pipe on Windows, a unix
+// socket elsewhere) keeps working (#495).
+func TestDashboardControllerBesideOwn(t *testing.T) {
+	bin := coreBin(t)
+	dir, err := os.MkdirTemp("", "moho") // short enough for a unix socket
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	geo(t, dir)
+	m, err := New(bin, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.TCPAddr() != "" {
+		t.Fatal("own controller fell back to TCP")
+	}
+	probe, _ := FreePort()
+	port, _ := FreePort()
+	dash := "127.0.0.1:" + strconv.Itoa(port)
+	cfg, err := BuildConfig(Input{Routes: routes.Template(), Mode: "rule", MixedPort: 17899, LogLevel: "info",
+		TestURL: "https://www.gstatic.com/generate_204", ProbePort: probe, Controller: m.ControllerFields(),
+		Options: Options{ExtController: dash, ExtSecret: "s3cret"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Apply(cfg); err != nil {
+		t.Fatalf("start: %v\n%s\n%s", err, m.logs.last(10), cfg)
+	}
+	defer m.Stop()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	own, _ := m.Client()
+	if _, err := own.Version(ctx); err != nil {
+		t.Fatalf("own controller: %v", err)
+	}
+	if _, err := mihomo.NewTCP(dash, "s3cret").Version(ctx); err != nil {
+		t.Fatalf("dashboards' controller: %v", err)
+	}
+	if _, err := mihomo.NewTCP(dash, "wrong").Version(ctx); err == nil {
+		t.Fatal("dashboards' controller answered a wrong secret")
 	}
 }
 
@@ -214,7 +312,8 @@ func TestCloseKeepsCoreDown(t *testing.T) {
 // TestStrategyGroups: a real core takes the groups of all three strategies:
 // a range filters 自动 by exact names, even ones with regex characters, an
 // empty range rejects rather than widens, and the backup list keeps its
-// order.
+// order. A group that follows the default route goes by the node that
+// route is on.
 func TestStrategyGroups(t *testing.T) {
 	bin := coreBin(t)
 	dir, err := os.MkdirTemp("", "moho")
@@ -232,9 +331,15 @@ func TestStrategyGroups(t *testing.T) {
 	defer m.Stop()
 	probe, _ := FreePort()
 	tokyo, hk, us := "东京 01"+NodeSep+"aaa", "香港 (IEPL) 02"+NodeSep+"aaa", "美国 03"+NodeSep+"aaa"
+	all := routes.Template()
+	for i := range all {
+		if all[i].ID == "media" {
+			all[i].Policy.Follow = true
+		}
+	}
 	in := Input{
 		Providers: []ProviderRef{{ID: "aaa", Path: filepath.Join(dir, "a.txt")}},
-		Routes:    routes.Template(), Mode: "rule", MixedPort: mustFree(t), LogLevel: "info",
+		Routes:    all, Mode: "rule", MixedPort: mustFree(t), LogLevel: "info",
 		TestURL: "https://www.gstatic.com/generate_204", ProbePort: probe, Controller: m.ControllerFields(),
 		Scopes: map[string][]string{"ai": {hk, tokyo}, "dev": {}},
 		Orders: map[string][]string{"ai": {us, hk}},
@@ -249,17 +354,22 @@ func TestStrategyGroups(t *testing.T) {
 	c, _ := m.Client()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	waitNodes(t, ctx, c, "aaa")
 	px, err := c.Proxies(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var ai, dev routes.Route
-	for _, r := range routes.Template() {
+	var ai, dev, media, def routes.Route
+	for _, r := range all {
 		switch r.ID {
 		case "ai":
 			ai = r
 		case "dev":
 			dev = r
+		case "media":
+			media = r
+		case routes.Default:
+			def = r
 		}
 	}
 	auto := px[routes.Auto(ai)].All
@@ -287,6 +397,22 @@ func TestStrategyGroups(t *testing.T) {
 	}
 	if err := c.Select(ctx, routes.Group(ai), us); err != nil {
 		t.Errorf("select a node out of range: %v", err)
+	}
+	if g := px[routes.Group(media)]; !slices.Equal(g.All, []string{routes.Group(def)}) || px[routes.Auto(media)].Name != "" {
+		t.Errorf("following group = %+v, auto %+v", g, px[routes.Auto(media)])
+	}
+	if err := c.Select(ctx, routes.Group(def), tokyo); err != nil {
+		t.Fatalf("select a node for the default route: %v", err)
+	}
+	if px, err = c.Proxies(ctx); err != nil {
+		t.Fatal(err)
+	}
+	name := routes.Group(media)
+	for i := 0; i < 8 && px[name].Now != ""; i++ {
+		name = px[name].Now
+	}
+	if name != tokyo {
+		t.Errorf("the following group goes by %q, want %q", name, tokyo)
 	}
 }
 

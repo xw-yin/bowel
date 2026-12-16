@@ -16,4 +16,12 @@ type Device interface {
 	// 11 and later refuse apps the netlink request Go's net.Interfaces
 	// makes, so ConnectivityManager says.
 	LANAddress() string
+	// DNSServers are the current network’s resolvers, as seen by the app
+	// that the VPN excludes.
+	DNSServers() []string
+	// InstallUpdate opens Android’s confirmation screen for a downloaded update.
+	// Only "installer-opened" means it opened. Invalid archives start with "invalid-apk:".
+	// When permission is missing, "permission-settings" means Android opened
+	// the settings screen; "permission-manual" means the user must open it.
+	InstallUpdate(path string) string
 }

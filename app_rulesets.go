@@ -166,11 +166,11 @@ func (a *App) mcpRuleSets() []map[string]any {
 			if sv.Source == "" {
 				continue
 			}
-			set := map[string]any{"name": sv.Name, "route": r.ID, "source": sv.Source, "off": sv.Off}
+			set := map[string]any{"name": sv.Name, "route": r.ID, "source": hideInLinks(sv.Source), "off": sv.Off}
 			if m, ok := a.ruleSets.Get(sv.ID); ok {
 				set["rules"], set["updatedAt"], set["skipped"] = m.Count, m.UpdatedAt, m.Skipped
 				if m.Error != "" {
-					set["lastError"] = m.Error
+					set["lastError"] = hideInLinks(m.Error)
 				}
 			}
 			out = append(out, set)

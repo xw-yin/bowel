@@ -18,14 +18,14 @@ func TestLinkAsksBeforeAdding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u := fixtureUI()
+	u := snapUI()
 	added := make(chan string, 1)
 	u.askLink(l, nil)
 	u.link.add = func(_ context.Context, src string) (ProviderView, error) {
 		added <- src
 		return ProviderView{Name: "服务商 A"}, nil
 	}
-	tt := ui.NewTester(u.view, 1060, 760)
+	tt := dialogParts(u.linkDialog)
 	tt.Advance(time.Second)
 	if !hasTextPart(tt, "sub.example.com") || !hasTextPart(tt, "添加订阅") {
 		t.Fatalf("the dialog doesn't name the source: %q", tt.Texts())
@@ -51,28 +51,30 @@ func TestLinkAsksBeforeAdding(t *testing.T) {
 		t.Fatal("添加 added nothing")
 	}
 	tt.Advance(time.Second)
-	if u.link.open || u.page != "providers" {
-		t.Errorf("after 添加: open %v, page %s", u.link.open, u.page)
+	if u.link.open.Peek() || u.page.Peek() != "providers" {
+		t.Errorf("after 添加: open %v, page %s", u.link.open.Peek(), u.page.Peek())
 	}
+	noUntracked(t, tt)
 }
 
 func TestLinkCancel(t *testing.T) {
 	l, _ := provider.ParseAddLink("bowel://add-provider?url=https%3A%2F%2Fsub.example.com%2Fs")
-	u := fixtureUI()
+	u := snapUI()
 	u.askLink(l, nil)
 	u.link.add = func(context.Context, string) (ProviderView, error) {
 		t.Error("取消 added the subscription")
 		return ProviderView{}, nil
 	}
-	tt := ui.NewTester(u.view, 1060, 760)
+	tt := dialogParts(u.linkDialog)
 	tt.Advance(time.Second)
 	if err := tt.Click("取消"); err != nil {
 		t.Fatalf("%v: %q", err, tt.Texts())
 	}
 	tt.Advance(time.Second)
-	if u.link.open {
-		t.Error("the dialog stayed open")
+	if u.link.open.Peek() || hasTextPart(tt, "添加订阅") || hasTextPart(tt, "打不开这个链接") {
+		t.Errorf("the dialog stayed open: %q", tt.Texts())
 	}
+	noUntracked(t, tt)
 }
 
 // A link that can't be taken says why, and offers nothing to add.
@@ -81,9 +83,9 @@ func TestLinkRefused(t *testing.T) {
 	if err == nil {
 		t.Fatal("http should be refused")
 	}
-	u := fixtureUI()
+	u := snapUI()
 	u.askLink(provider.AddLink{}, err)
-	tt := ui.NewTester(u.view, 1060, 760)
+	tt := dialogParts(u.linkDialog)
 	tt.Advance(time.Second)
 	if !hasTextPart(tt, "打不开这个链接") || !hasTextPart(tt, "https") {
 		t.Fatalf("no reason given: %q", tt.Texts())
@@ -95,9 +97,16 @@ func TestLinkRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
-	if u.link.open {
-		t.Error("the dialog stayed open")
+	if u.link.open.Peek() || hasTextPart(tt, "添加订阅") || hasTextPart(tt, "打不开这个链接") {
+		t.Errorf("the dialog stayed open: %q", tt.Texts())
 	}
+	noUntracked(t, tt)
+}
+
+// dialogParts is a dialog of the window on its own, over nothing: the
+// window's other files need not be ported for it.
+func dialogParts(dialog func(p *pal)) *ui.Tester {
+	return ui.NewTester(func() { dialog(palette()) }, 1060, 760)
 }
 
 func TestLinkWhere(t *testing.T) {

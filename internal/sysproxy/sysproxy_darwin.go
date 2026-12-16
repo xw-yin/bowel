@@ -1,3 +1,5 @@
+//go:build !ios
+
 // Package sysproxy points the system's HTTP, HTTPS and SOCKS proxies at the
 // core.
 package sysproxy

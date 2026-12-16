@@ -14,10 +14,12 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/oboo/moho/internal/i18n"
@@ -25,7 +27,15 @@ import (
 	"github.com/oboo/moho/internal/skinpack"
 )
 
-//go:embed skins/*/skin.json skins/*/*.png
+// Only the built-in packs are embedded; the other folders of skins/ are in
+// the gallery alone.
+//
+//go:embed skins/paper/skin.json skins/broadsheet/skin.json skins/phosphor/skin.json skins/neon/skin.json
+//go:embed skins/blueprint/skin.json skins/sakura/skin.json skins/shanshui/skin.json skins/celadon/skin.json
+//go:embed skins/dunhuang/skin.json skins/dusk/skin.json skins/aurora/skin.json skins/obsidian/skin.json
+//go:embed skins/riso/skin.json skins/mrrobot/skin.json skins/machine/skin.json skins/samaritan/skin.json
+//go:embed skins/christmas/skin.json
+//go:embed skins/aurora/*.png
 var skinFS embed.FS
 
 // builtinSkins are the packs the app always has, in the order the settings
@@ -98,7 +108,7 @@ func packPal(pk *skinpack.Pack, pp *skinpack.Palette) *pal {
 		ink: pp.Ink, ink2: pp.Ink2, mute: pp.Mute, faint: pp.Faint,
 		hair: pp.Hair, hair2: pp.Hair2, hover: pp.Hover,
 		signal: pp.Signal, good: pp.Good, warn: pp.Warn,
-		route: map[string]ui.Color{},
+		route: map[string]style.Color{},
 		font:  skinpack.Face(l.Font), display: skinpack.Face(l.Display), round: l.Round, glow: pp.Glow,
 		pick: l.Pick, tags: l.Tags, marker: l.Marker, caps: l.Caps, console: l.Console,
 		pack: pk,
@@ -121,7 +131,7 @@ func skinEnv(pt *ui.Painter, p *pal, r ui.Rect, still bool) *skinpack.Env {
 		Motion:   r.W >= 700 && !still && skinMoves(pt),
 		Lang:     i18n.Lang(),
 		Scale:    pt.Scale(),
-		Token: func(name string) (ui.Color, bool) {
+		Token: func(name string) (style.Color, bool) {
 			switch name {
 			case "accent":
 				return p.accent, true
@@ -130,7 +140,7 @@ func skinEnv(pt *ui.Painter, p *pal, r ui.Rect, still bool) *skinpack.Env {
 			case "accentLine":
 				return p.accentLine, true
 			}
-			return ui.Color{}, false
+			return style.Color{}, false
 		},
 	}
 }
@@ -138,12 +148,19 @@ func skinEnv(pt *ui.Painter, p *pal, r ui.Rect, still bool) *skinpack.Env {
 // skinDeco lays p's window surface over what is drawn before it in the
 // element it is put in. place names the window, which keeps its own baked
 // layers.
-func skinDeco(c *ui.Context, p *pal, place string) { skinSurface(c, p, "window", place) }
+func skinDeco(p *pal, place string) { skinSurface(p, "window", place) }
+
+// railPlace is skinDeco's place for the window with the navigation rail, a
+// tablet's and a TV's: it has no title bar, so what a pack hangs from a
+// desktop's or a phone's top (a Christmas skin's garland) would hang over
+// the pages' own controls there, and is left out.
+const railPlace = "rail"
 
 // skinSurface lays surface of p's pack over the element it is put in: a
 // box for each run of layers that hold still or twinkle, and one for each
 // frames layer, so that its frames paint it alone.
-func skinSurface(c *ui.Context, p *pal, surface, place string) {
+func skinSurface(p *pal, surface, place string) {
+	c := ui.Current()
 	if p.pack == nil {
 		return
 	}
@@ -155,11 +172,14 @@ func skinSurface(c *ui.Context, p *pal, surface, place string) {
 	if len(layers) == 0 {
 		return
 	}
-	still := !c.WindowActive()
+	// An inactive window's skin holds still: each box repaints as the
+	// window comes and goes.
+	active := c.WindowActive()
 	for i, run := range layerRuns(layers) {
 		at := fmt.Sprintf("%s/%s/%d", place, surface, i)
-		ui.Box(c.Key("skin-" + surface + "-" + fmt.Sprint(i))).Absolute().Fill().IgnoreInput(true).AccessHidden(true).
-			Draw(func(pt *ui.Painter, r ui.Rect) { paintLayers(pt, r, p, run, at, still) })
+		e := ui.Box().Key("skin-"+surface+"-"+fmt.Sprint(i)).Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill)).IgnoreInput(true).AccessHidden(true)
+		repaintOn(e, active.Get)
+		e.Draw(func(pt *ui.Painter, r ui.Rect) { paintLayers(pt, r, p, run, at, !active.Peek()) })
 	}
 }
 
@@ -197,6 +217,9 @@ var skinFrozen *struct {
 	phase int
 }
 
+// pickPlace starts the place of a skin card's texture in the settings.
+const pickPlace = "pick-"
+
 // framesAt is where each place's frames layers were in their last frame
 // that moved, in seconds: where they stay while the window is not in use.
 var framesAt = map[string]float64{}
@@ -207,10 +230,16 @@ var framesAt = map[string]float64{}
 // the next. A frames layer moves at its fps in that window, drawn on a
 // GPU; in another window it stops where it last was, however often that
 // window is painted; in a preview of one, on a CPU, or when skins hold
-// still (skinMoves), it holds where it was at the start.
+// still (skinMoves), it holds where it was at the start. A skin card's
+// (pickPlace) is one picture, whatever its layers are: it never moves, and
+// drawn live, each frame the settings scroll drew all of it again, with the
+// masks its shapes are clipped by worked out on the CPU.
 func paintLayers(pt *ui.Painter, r ui.Rect, p *pal, layers []*skinpack.Layer, place string, still bool) {
 	pk := p.pack
 	env := skinEnv(pt, p, r, still)
+	if strings.HasPrefix(place, railPlace+"/") {
+		env.Platform = railPlace // neither a desktop nor a phone to the pack
+	}
 	now := pt.Now()
 	var static []*skinpack.Layer
 	group := 0
@@ -234,6 +263,10 @@ func paintLayers(pt *ui.Painter, r ui.Rect, p *pal, layers []*skinpack.Layer, pl
 		if !pk.LayerOn(l, r.W, r.H, env) {
 			continue
 		}
+		if strings.HasPrefix(place, pickPlace) && skinFrozen == nil {
+			static = append(static, l)
+			continue
+		}
 		switch l.Motion {
 		case "twinkle":
 			flush()
@@ -243,7 +276,7 @@ func paintLayers(pt *ui.Painter, r ui.Rect, p *pal, layers []*skinpack.Layer, pl
 			} else if env.Motion {
 				step := time.Duration(pk.Twinkle) * time.Millisecond
 				at := now.UnixNano()
-				pt.After(step - time.Duration(at%int64(step)))
+				pt.RepaintAfter(step - time.Duration(at%int64(step)))
 				e.Phase = int(at / int64(step))
 			}
 			pk.DrawLayer(pt, r, l, &e)
@@ -319,18 +352,31 @@ func cardSurface(pt *ui.Painter, r ui.Rect, p *pal, place string) {
 // They may rise the pack's room above it. It takes no input and is hidden
 // from assistive technology; a pack with nothing for target puts nothing
 // there.
-func adorn(c *ui.Context, p *pal, target string, radius float32) {
+func adorn(p *pal, target string, radius float32) {
 	pk := p.pack
 	if pk == nil || !pk.HasAdorn(target) {
 		return
 	}
 	room := pk.Room
-	ui.Box(c.Key("adorn-" + target)).Absolute().Top(-room).Left(0).Right(0).Bottom(0).IgnoreInput(true).AccessHidden(true).
+	// The pack is the look's, and the root makes the tree again when the
+	// look changes: room holds still while this box lasts.
+	ui.Box().Key("adorn-"+target).Style(style.Position(style.Absolute), style.Top(-room), style.Left(0), style.Right(0), style.Bottom(0)).IgnoreInput(true).AccessHidden(true).
 		Draw(func(pt *ui.Painter, r ui.Rect) {
 			env := skinEnv(pt, p, r, true)
 			env.Radius = radius
 			pk.DrawAdorn(pt, ui.Rect{X: r.X, Y: r.Y + room, W: r.W, H: r.H - room}, target, env)
 		})
+}
+
+// draws says whether p's pack draws target itself, in place of the app's
+// own fill, border or mark.
+func (p *pal) draws(target string) bool { return p.pack != nil && p.pack.HasAdorn(target) }
+
+// drawFace draws target's items as the face of a control at r.
+func drawFace(pt *ui.Painter, r ui.Rect, p *pal, target string, on bool, cell string) {
+	env := skinEnv(pt, p, r, true)
+	env.On, env.Cell = on, cell
+	p.pack.DrawAdorn(pt, r, target, env)
 }
 
 // watchSkinDir registers the pack in dir and registers it again whenever

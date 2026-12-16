@@ -6,7 +6,8 @@
 #
 # GOOS=android: the notices and the geo data alone. Android's core is built
 # from source and patched (mobile/android/build.sh), not downloaded, and
-# its notices say so.
+# its notices say so. GOOS=ios: the same; iOS's core is a library in the
+# VPN extension.
 set -euo pipefail
 OS="${GOOS:-$(go env GOOS)}"
 ARCH="${GOARCH:-$(go env GOARCH)}"
@@ -14,8 +15,11 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 if [ "$OS" = android ]; then
   # The version build.sh builds, so the notices name what the app runs.
   VERSION="${MIHOMO_VERSION:-$(sed -n 's/^MIHOMO_VERSION=//p' "$ROOT/mobile/android/build.sh")}"
+elif [ "$OS" = ios ]; then
+  # The version the VPN extension links (mobile/bridge/tunnel).
+  VERSION="${MIHOMO_VERSION:-$(awk '$1 == "github.com/metacubex/mihomo" { print $2 }' "$ROOT/mobile/bridge/go.mod")}"
 else
-  VERSION="${MIHOMO_VERSION:-v1.19.33}"
+  VERSION="${MIHOMO_VERSION:-v1.19.34}"
 fi
 DEST="$ROOT/resources/$OS-$ARCH/bin"
 
@@ -106,10 +110,24 @@ bowel release."
   fetch_geo
   exit 0
 fi
+if [ "$OS" = ios ]; then
+  notices "bowel's iOS app runs mihomo as a library in its VPN extension
+(mobile/bridge/tunnel, mobile/ios/PacketTunnel), built unmodified from the
+source below."
+  source_copy
+  fetch_geo
+  exit 0
+fi
 mkdir -p "$DEST"
 
+if [ "$OS-$ARCH" = windows-amd64 ]; then
+  # The default amd64 build needs AVX2 (x86-64-v3): on older PCs the core
+  # never starts and Bowel shows no core at all. v1
+  # runs on any amd64 CPU, as on Intel Macs below.
+  MIHOMO_VARIANT="${MIHOMO_VARIANT-v1}"
+fi
 if [ "$OS" = windows ]; then
-  ASSET="mihomo-$OS-$ARCH-$VERSION.zip"; BIN="mihomo.exe"
+  ASSET="mihomo-$OS-$ARCH${MIHOMO_VARIANT:+-$MIHOMO_VARIANT}-$VERSION.zip"; BIN="mihomo.exe"
 else
   # MIHOMO_VARIANT picks a build for older CPUs: the Docker image takes
   # amd64's "v1", which runs on the Atoms and Celerons of many NAS boxes,

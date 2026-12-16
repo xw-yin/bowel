@@ -318,7 +318,7 @@ func TestJudgeAllListsEveryIssue(t *testing.T) {
 // that still says SystemProxy, nor the exit lock, which has the VPN there.
 func TestNoSystemProxyWantsNone(t *testing.T) {
 	a := lockApp(t, "/tun")
-	t.Cleanup(func() { noSystemProxy = onAndroid })
+	t.Cleanup(func() { noSystemProxy = onMobile })
 	noSystemProxy = true
 	for _, s := range []settings.Settings{
 		{SystemProxy: true},

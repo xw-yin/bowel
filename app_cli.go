@@ -378,6 +378,11 @@ var cliStop context.CancelFunc
 
 // startCLI serves the command line for the app's life; stopCLI ends that.
 func (a *App) startCLI() {
+	if onIOS {
+		// No program but the app may reach a socket in its sandbox or its
+		// App Group (the tunnel aside), and iOS has no bowel command.
+		return
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cliStop = cancel
 	dropOlderSocket(olderCLISocket(a.dataDir))

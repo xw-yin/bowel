@@ -24,16 +24,16 @@ Or download the file for your platform from [Releases](https://github.com/21stwa
 
 | Platform | File | Needs |
 | --- | --- | --- |
-| macOS | `bowel-<version>-arm64.dmg`, or `-amd64.dmg` for Intel | macOS 12 or later, Apple silicon or Intel |
+| macOS | `bowel-<version>-arm64.dmg`, or `-amd64.dmg` for Intel | macOS 13 or later, Apple silicon or Intel |
 | Windows | `bowel-setup-<version>-amd64.exe` or `-arm64.exe` | x64 or Arm64 |
-| Linux | `bowel_<version>_<arch>.deb`, `bowel-<version>-1.<rpm arch>.rpm` or `bowel-<version>-linux-<arch>.tar.gz` | amd64 or arm64 |
+| Linux | `bowel_<version>_<arch>.deb`, `bowel-<version>-1.<rpm arch>.rpm` or `bowel-<version>-linux-<arch>.tar.gz` | amd64 or arm64, GTK 4.14 or later (Ubuntu 24.04, Debian 13, Fedora 40 and later have it) |
 | Android | `bowel-<version>-android-arm64.apk`, or `-armv7.apk` for 32-bit TV boxes | Android 8.0 or later, arm64 or armv7 |
 
 - **macOS**: Drag Bowel into Applications. The app is signed with a Developer ID and notarized by Apple.
 - **Windows**: Run the installer. It isn't code-signed, so Windows may warn you before it runs.
-- **Linux**: Install the `.deb` or `.rpm`. For a user install in `~/.local`, download `install.sh` and the `.tar.gz` from the same release, then run `sh install.sh bowel-<version>-linux-<arch>.tar.gz` without unpacking the archive. This is separate from the package-repository script above.
+- **Linux**: Install the `.deb` or `.rpm`. For a user install in `~/.local`, download `install.sh` and the `.tar.gz` from the same release, then run `sh install.sh bowel-<version>-linux-<arch>.tar.gz` without unpacking the archive. On a GTK older than 4.14 the script installs nothing and says which GTK the system has. This is separate from the package-repository script above. The window is drawn with Vulkan, or on the CPU where there is no GPU to use. On a system with an older GTK the packages are held back by their dependencies, and a user install doesn't update itself: it says which GTK the new version needs. A user install of 0.4.x doesn't check yet, so on an older GTK don't update it from 0.4.x. If it already updated and no longer opens, the same way with 0.4.13 puts it back, keeping your settings and data: download `install.sh` and `bowel-0.4.13-linux-<arch>.tar.gz` from [v0.4.13](https://github.com/21stware/bowel/releases/tag/v0.4.13) and run `sh install.sh bowel-0.4.13-linux-<arch>.tar.gz`.
 - **Android**: Install the APK, allowing your browser to install apps if asked. Android asks for VPN permission the first time you connect.
-- **iOS**: Not released yet.
+- **iOS**: Not released yet. The unsigned `.ipa` the release workflow builds, for signing yourself, needs iOS 17 or later.
 
 ## First steps
 

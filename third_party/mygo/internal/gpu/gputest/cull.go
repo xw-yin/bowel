@@ -11,7 +11,7 @@ import (
 // continuous corners; panels that do not hide what is under them
 // (translucent, transformed, at half opacity, gradients, clipped to less,
 // rounded clips, an effect reading what is under them); layers as large as
-// the frame; and an occluder in the clear color.
+// the frame; an occluder in the clear color; and a phone's pages (PageCases).
 func CullCases() []CullCase {
 	white := scene.Color{R: 255, G: 255, B: 255, A: 255}
 	paper := scene.Color{R: 246, G: 247, B: 249, A: 255}
@@ -202,7 +202,40 @@ func CullCases() []CullCase {
 		fill(b, rect(float32(i*8), float32(i*8), 400-float32(i*16), 300-float32(i*16)), 0, scene.Color{R: byte(40 + i*10), G: 100, B: 200, A: 255})
 	}
 	cs("nested panels", b, 18)
-	return out
+	return append(out, PageCases()...)
+}
+
+// PageCases are frames of a phone, whose pages lie on each other below the
+// status bar and above the home indicator, as Bowel's settings and its list
+// of nodes draw at 720×1600: the window, the app, the tab's page and the
+// list, each opaque, then the bars at the bottom. Only the last of those in the same place shows, and
+// the part of the others no later one covers.
+func PageCases() []CullCase {
+	paper := scene.Color{R: 246, G: 244, B: 240, A: 255}
+	card := scene.Color{R: 252, G: 251, B: 249, A: 255}
+	hair := scene.Color{R: 224, G: 222, B: 217, A: 255}
+	ink := scene.Color{R: 20, G: 20, B: 20, A: 255}
+	page := func(name string, culled int, ops ...scene.Op) CullCase {
+		s := &scene.Scene{Width: 720, Height: 1600, Clear: scene.Color{A: 255}}
+		for _, r := range []scene.Rect{{W: 720, H: 1600}, {Y: 91, W: 720, H: 1461}, {Y: 91, W: 720, H: 1461}, {Y: 91, W: 720, H: 1461}} {
+			s.Ops = append(s.Ops, scene.Op{Kind: scene.OpFill, Rect: r, Color: paper})
+		}
+		s.Ops = append(s.Ops, ops...)
+		return CullCase{name, s, culled}
+	}
+	row := func(y float32) scene.Op {
+		return scene.Op{Kind: scene.OpFill, Rect: scene.Rect{X: 32.5, Y: y, W: 600, H: 1}, Color: ink}
+	}
+	return []CullCase{
+		page("settings", 2,
+			scene.Op{Kind: scene.OpFill, Rect: scene.Rect{Y: 91, W: 720, H: 1299}, Color: paper}, row(300.25), row(500),
+			scene.Op{Kind: scene.OpFill, Rect: scene.Rect{Y: 1390, W: 720, H: 210}, Color: card, Border: [4]float32{2, 0, 0, 0}, BorderColor: hair}),
+		page("nodes", 2,
+			scene.Op{Kind: scene.OpPushClip, Rect: scene.Rect{Y: 211, W: 720, H: 1341}},
+			scene.Op{Kind: scene.OpFill, Rect: scene.Rect{Y: 126.5, W: 720, H: 23828}, Color: card, Border: [4]float32{2, 0, 0, 0}, BorderColor: hair},
+			row(400), row(600.5),
+			scene.Op{Kind: scene.OpPopClip}),
+	}
 }
 
 // FillScene returns a w×h scene of plain fills, the kind most of a window

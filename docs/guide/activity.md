@@ -9,7 +9,7 @@ On a computer, the window's Proxy page is a board of cards. Click a card and it 
 <img src="../../site/shots/home-en.webp" width="880" alt="The home page">
 
 - **Current exit**: the node Other traffic leaves through now, its delay, its place, which provider it comes from, and whether it was picked by hand or is the auto-picked fastest. Opened, it has Change node and Auto-pick fastest. Its menu, Show another route group, shows another group's exit instead.
-- **The map**: a line from You to each route group's exit; thicker lines carry more traffic, and dots are data on the move. Opened, drag to pan, pinch to zoom, tap to close. Before takeover, or with no nodes yet, it says so.
+- **The map**: a line from You to each route group's exit; thicker lines carry more traffic, and dots are downloads flying from the exit to You: closer together the faster the download, quicker the lower the delay, and none without traffic. The darker side of the map is where it is night now. Opened, drag to pan, pinch to zoom, tap to close. Before takeover, or with no nodes yet, it says so.
 - **Mode**: rule, global or direct.
 - **Takeover**: whether the system proxy or TUN is in effect, the port, and whether the LAN may connect; see [Takeover, TUN and the exit lock](takeover.md).
 - **By rule**: the node each route group uses now.

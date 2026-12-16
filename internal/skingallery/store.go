@@ -64,7 +64,12 @@ type Pack struct {
 }
 
 // Name is the pack's name in lang, falling back to English.
-func (p Pack) Name(lang string) string { return pick(p.Names, lang) }
+func (p Pack) Name(lang string) string {
+	if s := pick(p.Names, lang); s != "" {
+		return s
+	}
+	return p.ID
+}
 
 // Errors that the interface tells apart.
 var (

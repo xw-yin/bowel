@@ -34,6 +34,9 @@ type Settings struct {
 	// Skin is the interface's look as a whole: its paper and ink, faces,
 	// corners and texture (Skins). "" is the first, paper.
 	Skin string `json:"skin"`
+	// LargeText enlarges this machine's text: to 125% on a desktop, to 大字
+	// on a TV.
+	LargeText bool `json:"largeText"`
 	// SkinStill holds what moves in a skin still: falling snow, lights
 	// that twinkle, a cursor that blinks. Moving, a skin paints the window
 	// again many times a second while it is in use, which some machines
@@ -80,6 +83,10 @@ type Settings struct {
 	// DownloadURL is the file a download test fetches through each node:
 	// a big one, since a test reads for a few seconds.
 	DownloadURL string `json:"downloadUrl,omitempty"`
+	// WebDAVKeepBackups is how many timestamped copies a WebDAV backup
+	// leaves in its folder, the newest: nil is the 20 every version before
+	// it kept, 0 keeps them all.
+	WebDAVKeepBackups *int `json:"webdavKeepBackups"`
 
 	// RouteTargets are the sites a route is tested against, where the user
 	// changed them from its defaults (TargetsOf).
@@ -119,6 +126,9 @@ type Settings struct {
 	// Reading is always allowed. "" is ask.
 	MCPPolicy string `json:"mcpPolicy"`
 
+	// SubscriptionUserAgent identifies the client when downloading providers.
+	SubscriptionUserAgent string `json:"subscriptionUserAgent,omitempty"`
+
 	// Tailnet is a tailnet the core joins itself, where the Tailscale app
 	// can't run beside bowel: Android lets one app at a time be the VPN.
 	Tailnet Tailnet `json:"tailnet,omitzero"`
@@ -137,6 +147,11 @@ type Settings struct {
 	HideFromRecents bool     `json:"hideFromRecents,omitempty"`
 	NoBootStart     bool     `json:"noBootStart,omitempty"`
 	NoNotifySpeed   bool     `json:"noNotifySpeed,omitempty"`
+
+	// iOS. VPNOnDemand has the system bring the VPN back by itself when the
+	// network returns or changes (断线后自动接管), from the next time the
+	// VPN is turned on.
+	VPNOnDemand bool `json:"vpnOnDemand,omitempty"`
 
 	// The core's options, the 设置 window's; their keys sit at this level.
 	core.Options
@@ -290,22 +305,23 @@ func PolicyLooser(from, to string) bool {
 var LogLevels = []string{"debug", "info", "warning", "error", "silent"}
 
 var Defaults = Settings{
-	Language:       "zh",
-	Accent:         "#DDFB4C",
-	Appearance:     "system",
-	Borders:        "straight",
-	Skin:           "paper",
-	MCPPolicy:      "ask",
-	ToggleShortcut: DefaultToggleShortcut(runtime.GOOS),
-	SystemProxy:    true,
-	Paused:         true,
-	Mode:           "rule",
-	MixedPort:      7899,
-	Bypass:         []string{"localhost", "127.0.0.1", "*.local", "169.254/16", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "timestamp.apple.com"},
-	LogLevel:       "info",
-	TestURL:        "http://cp.cloudflare.com/generate_204",
-	DownloadURL:    "https://speed.cloudflare.com/__down?bytes=50000000",
-	Options:        core.DefaultOptions,
+	Language:              "zh",
+	Accent:                "#DDFB4C",
+	Appearance:            "system",
+	Borders:               "straight",
+	Skin:                  "paper",
+	MCPPolicy:             "ask",
+	SubscriptionUserAgent: "clash.meta/v1.19.34",
+	ToggleShortcut:        DefaultToggleShortcut(runtime.GOOS),
+	SystemProxy:           true,
+	Paused:                true,
+	Mode:                  "rule",
+	MixedPort:             7899,
+	Bypass:                []string{"localhost", "127.0.0.1", "*.local", "169.254/16", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "timestamp.apple.com"},
+	LogLevel:              "info",
+	TestURL:               "http://cp.cloudflare.com/generate_204",
+	DownloadURL:           "https://speed.cloudflare.com/__down?bytes=50000000",
+	Options:               core.DefaultOptions,
 }
 
 // DefaultToggleShortcut is the shortcut that shows the window until one
@@ -383,6 +399,12 @@ func Decode(b []byte) (Settings, error) {
 	if s.DownloadURL == "" {
 		s.DownloadURL = Defaults.DownloadURL
 	}
+	if slices.Equal(s.Nameservers, []string{"https://cloudflare-dns.com/dns-query", "https://dns.google/dns-query"}) {
+		s.Nameservers = slices.Clone(core.DefaultNameservers)
+	}
+	if slices.Equal(s.DefaultNameservers, []string{"1.1.1.1", "8.8.8.8"}) {
+		s.DefaultNameservers = slices.Clone(core.DefaultOptions.DefaultNameservers)
+	}
 	if s.LogLevel == "" {
 		s.LogLevel = Defaults.LogLevel
 	}
@@ -402,6 +424,7 @@ func (s *Settings) takeMachine(from Settings) {
 	from = from.Clone()
 	s.SystemProxy, s.Tun, s.Paused, s.Gateway = from.SystemProxy, from.Tun, from.Paused, from.Gateway
 	s.GatewayAuto, s.GatewayAutoLAN, s.GatewayDevices = from.GatewayAuto, from.GatewayAutoLAN, from.GatewayDevices
+	s.WebDAVKeepBackups = from.WebDAVKeepBackups // goes with webdav.json, which stays on this machine
 	s.MixedPort, s.AllowLan = from.MixedPort, from.AllowLan
 	s.MCPPolicy = from.MCPPolicy
 	s.HTTPPort, s.SocksPort, s.ExtraPorts = from.HTTPPort, from.SocksPort, from.ExtraPorts
@@ -412,10 +435,12 @@ func (s *Settings) takeMachine(from Settings) {
 	s.Tailnet = from.Tailnet
 	s.Nearby = from.Nearby
 	s.ToggleShortcut = from.ToggleShortcut // the keyboard's and the system's: ⌘ is Win elsewhere
-	s.SkinStill = from.SkinStill           // what this machine's GPU and the user's patience bear
+	s.LargeText = from.LargeText
+	s.SkinStill = from.SkinStill // what this machine's GPU and the user's patience bear
 	// This phone's apps and its own choices.
 	s.VPNExcluded, s.HideFromRecents, s.NoBootStart = from.VPNExcluded, from.HideFromRecents, from.NoBootStart
 	s.NoNotifySpeed = from.NoNotifySpeed
+	s.VPNOnDemand = from.VPNOnDemand
 }
 
 // Portable is s as it is exported: the settings of the machine are the
@@ -461,7 +486,7 @@ func (st *Store) Get() Settings {
 	return st.s.Clone()
 }
 
-// Clone is a copy that shares no lists with s.
+// Clone is a copy that shares nothing with s.
 func (s Settings) Clone() Settings {
 	s.Bypass = slices.Clone(s.Bypass)
 	s.Rules = slices.Clone(s.Rules)
@@ -469,6 +494,14 @@ func (s Settings) Clone() Settings {
 	s.CommonRegions = slices.Clone(s.CommonRegions)
 	s.GatewayDevices = slices.Clone(s.GatewayDevices)
 	s.VPNExcluded = slices.Clone(s.VPNExcluded)
+	if s.WebDAVKeepBackups != nil {
+		n := *s.WebDAVKeepBackups
+		s.WebDAVKeepBackups = &n
+	}
+	if s.Tailnet.AutoLogin != nil {
+		on := *s.Tailnet.AutoLogin
+		s.Tailnet.AutoLogin = &on
+	}
 	s.Options = s.Options.Clone()
 	if s.RouteTargets != nil {
 		m := make(map[string][]routes.Target, len(s.RouteTargets))
@@ -562,6 +595,9 @@ func (s Settings) Validate() error {
 	}
 	if u, err := url.Parse(s.DownloadURL); s.DownloadURL != "" && (err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "") {
 		return errors.New(i18n.T("下载测速文件要是 http 或 https 链接", "The download test file must be an http or https link"))
+	}
+	if s.WebDAVKeepBackups != nil && *s.WebDAVKeepBackups < 0 {
+		return errors.New(i18n.T("保留备份数量需为 0 或更大", "Backups to keep must be 0 or more"))
 	}
 	if strings.ContainsAny(s.Tailnet.Hostname, " \t./\\:") {
 		return errors.New(i18n.T("设备名只能用字母、数字和连字符", "The device name may only have letters, digits and hyphens"))

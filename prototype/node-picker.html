@@ -1,0 +1,431 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>bowel · 节点选择器原型</title>
+<style>
+:root{color-scheme:light;
+--paper:#f6f4ef;--paper2:#efece5;--card:#fbfaf7;--sheet:#fdfcf9;--ink:#151413;--ink2:#3b3936;--mute:#77736a;--faint:#c2bdb2;
+--hair:rgba(21,20,19,.11);--hair2:rgba(21,20,19,.06);--hover:rgba(21,20,19,.04);
+--signal:#d13a20;--good:#238049;--warn:#a96d08;--accent:#7a9a01;--on-accent:#151413;--desk:#d9d5cb;--shadow:0 18px 50px rgba(30,26,18,.22),0 2px 8px rgba(30,26,18,.1);
+--default:#2f5bea;--ai:#7a4de0;--media:#e0457b;--dev:#0e9db1;--direct:#9a968c;--reject:#d13a20}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;
+--paper:#171615;--paper2:#1c1b1a;--card:#201f1d;--sheet:#242321;--ink:#f3f1ec;--ink2:#cfccc5;--mute:#98948b;--faint:#5a5650;
+--hair:rgba(244,243,238,.12);--hair2:rgba(244,243,238,.07);--hover:rgba(244,243,238,.05);
+--signal:#ff6b50;--good:#3fc07a;--warn:#f0a630;--accent:#ddfb4c;--desk:#0c0b0b;--shadow:0 18px 50px rgba(0,0,0,.6),0 0 0 1px rgba(244,243,238,.1);
+--default:#5b80ff;--ai:#9a74ff;--media:#ff5f93;--dev:#22c3d6;--direct:#77736b;--reject:#ff6b50}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--desk);color:var(--ink);font:13px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei",system-ui,sans-serif;overflow:hidden;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;text-align:inherit;cursor:pointer}
+button:disabled{cursor:default;opacity:.45}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.num{font-variant-numeric:tabular-nums}
+.mute{color:var(--mute)}.small{font-size:11.5px}.b{font-weight:600}
+.cut{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.row{display:flex;align-items:center;gap:10px}.grow{flex:1;min-width:0}
+#stage{position:absolute;left:0;top:0;width:1060px;transform-origin:0 0}
+#win{position:relative;width:1060px;height:760px;background:var(--paper);border-radius:12px;overflow:hidden;box-shadow:var(--shadow);display:flex;flex-direction:column}
+#bar{height:50px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 16px}
+.seg{display:inline-flex;gap:2px;padding:2px;border-radius:9px;background:var(--hair2)}
+.seg button{padding:4px 12px;border-radius:7px;font-weight:600;font-size:12px;color:var(--ink2);white-space:nowrap}
+.seg button.on{background:var(--card);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.14)}
+#bar .seg button{font-size:13px;padding:5px 17px}
+#bar .seg button.on{background:var(--accent);color:var(--on-accent);box-shadow:none}
+.pill{display:inline-flex;align-items:center;gap:7px;padding:4px 12px;border-radius:99px;background:var(--hair2);font-weight:600;font-size:12.5px}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--good);flex:none}
+.dot.off{background:var(--faint)}.dot.warn{background:var(--warn)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:5px 11px;border-radius:7px;border:1px solid var(--hair);font-weight:600;font-size:12px;white-space:nowrap}
+.btn:hover:not(:disabled),.link:hover{background:var(--hover)}
+.btn.main{background:var(--accent);color:var(--on-accent);border-color:transparent}
+.btn.round{border-radius:99px;padding:7px 15px;font-size:12.5px}.btn.sel{border:1.5px solid var(--ink)}
+.link{font-size:12px;font-weight:600;color:var(--ink2);border-radius:5px;padding:2px 5px;margin:-2px -5px;white-space:nowrap}
+.sw{width:8px;height:8px;border-radius:2px;flex:none}
+.flag{width:16px;height:16px;border-radius:50%;overflow:hidden;display:inline-flex;align-items:center;justify-content:center;flex:none;background:var(--hair2);font-size:25px;line-height:1}
+.flag.big{width:34px;height:34px;font-size:54px}.flag.none{font-size:10px;color:var(--mute)}
+.tog{width:34px;height:20px;border-radius:99px;background:var(--faint);position:relative;flex:none;transition:background .18s}
+.tog::after{content:"";position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .18s}
+.tog[aria-checked=true]{background:var(--accent)}.tog[aria-checked=true]::after{transform:translateX(14px)}
+/* home */
+#page{flex:1;min-height:0;display:flex;flex-direction:column}
+#board{flex:1;min-height:0;position:relative;border-top:1px solid var(--hair)}
+.c{position:absolute;overflow:hidden;border-right:1px solid var(--hair);border-bottom:1px solid var(--hair);transition:left .34s cubic-bezier(.3,.8,.3,1),top .34s cubic-bezier(.3,.8,.3,1),width .34s cubic-bezier(.3,.8,.3,1),height .34s cubic-bezier(.3,.8,.3,1),background .2s}
+.c.open{background:var(--sheet)}
+.in{padding:15px 24px;height:100%;display:flex;flex-direction:column}
+.kick{font-size:11px;font-weight:600;letter-spacing:.08em;color:var(--mute);display:flex;justify-content:space-between;align-items:center}
+.hero{font-size:36px;line-height:1.12;font-weight:700;letter-spacing:-.6px;display:flex;align-items:center;gap:12px;margin:10px 0 8px;border-radius:10px;max-width:100%}
+.hero:hover .cut,.nodebtn:hover .cut{text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:1.5px}
+.bars{display:inline-flex;gap:2px;align-items:flex-end;height:14px}.bars i{width:3px;background:var(--ink2);opacity:.75;border-radius:1px}.bars i.x{background:var(--signal);height:3px!important;opacity:1}
+.good{color:var(--good)}.okay{color:var(--warn)}.bad{color:var(--signal)}
+.rail{display:grid;grid-template-columns:repeat(3,1fr);margin:9px 0 11px}
+.rail button,.rail div{position:relative;padding-top:17px}
+.rail>*::before{content:"";position:absolute;left:0;top:2px;width:10px;height:10px;border-radius:50%;background:var(--paper);border:2px solid var(--faint);z-index:1}
+.rail>*::after{content:"";position:absolute;right:calc(100% - 1px);left:calc(-100% + 9px);top:6px;height:2px;background:var(--faint)}
+.rail>*:first-child::after{display:none}
+.rail .on::before{background:var(--accent);border-color:var(--accent)}.rail .cov::before{border-color:var(--accent)}.rail .on::after,.rail .cov::after{background:var(--accent)}
+.rail b{display:block;font-size:14px;line-height:1.3}.rail>*:not(.on):not(.cov) b{color:var(--mute)}.rail span{font-size:11px;color:var(--mute);white-space:nowrap}
+.rail button:hover b{text-decoration:underline;text-underline-offset:3px}
+.seg.full{display:flex}.seg.full button{flex:1;text-align:center}
+.lad{position:relative;margin-top:7px}
+.lad .st{position:relative;display:flex;align-items:center;gap:12px;min-height:50px;padding-left:24px}
+.lad .st::before{content:"";position:absolute;left:3px;top:50%;width:10px;height:10px;margin-top:-5px;border-radius:50%;background:var(--sheet);border:2px solid var(--faint);z-index:1}
+.lad .st::after{content:"";position:absolute;left:7px;top:-50%;height:100%;width:2px;background:var(--faint)}
+.lad .st:first-child::after{display:none}
+.lad .st.on::before{background:var(--accent);border-color:var(--accent)}.lad .st.on::after,.lad .st.cov::after{background:var(--accent)}
+.lad .st.cov::before{border-color:var(--accent)}
+.lad .t{font-size:16px;font-weight:650;line-height:1.3}.lad .st:not(.on):not(.cov) .t{color:var(--mute)}
+.lad .d{font-size:12px;color:var(--mute)}
+.grp{display:flex;align-items:center;gap:10px;height:36px;border-bottom:1px solid var(--hair2);font-size:14px}
+.grp{position:relative}.grp>*{position:relative;z-index:1}.grp>.pickg{position:absolute;inset:0 -10px;z-index:0;border-radius:8px}.grp>.pickg:hover{background:var(--hover)}.grp.on>.pickg{background:var(--hover);box-shadow:inset 2px 0 0 var(--ink)}.grp>.sw,.grp>.nm{pointer-events:none}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.card{display:grid;grid-template-columns:16px minmax(0,1fr);column-gap:9px;align-items:center;text-align:left;padding:8px 12px;border-radius:10px;border:1px solid var(--hair);background:transparent}
+.card:hover{background:var(--hover)}
+.card .rd{width:16px;height:16px;border-radius:50%;border:1.5px solid var(--mute);display:grid;place-items:center}
+.card b{font-size:14px;line-height:1.35}.card .ds{grid-column:2;font-size:12px;color:var(--mute);line-height:1.35}
+.card.on{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink);background:var(--sheet)}
+.card.on .rd{border-color:var(--ink)}.card.on .rd::after{content:"";width:8px;height:8px;border-radius:50%;background:var(--ink)}
+.cards.stack{grid-template-columns:1fr;gap:6px}.cards.stack .card{grid-template-columns:16px 44px minmax(0,1fr);padding:7px 12px}.cards.stack .card .ds{grid-column:3}
+.c.gone{visibility:hidden;opacity:0}
+.grp .nm{width:66px;font-weight:600;font-size:13px;flex:none}
+.nodebtn{display:inline-flex;max-width:100%;align-items:center;gap:7px;min-width:0;font-weight:600;border-radius:6px;padding:3px 6px;margin:-3px -6px}
+.nodebtn:hover{background:var(--hover)}
+.chev{color:var(--mute);font-size:12px;line-height:1;flex:none}
+.dim{opacity:.4}
+.spark{display:flex;align-items:flex-end;gap:1.5px;height:34px;margin:6px 0}.spark i{flex:1;display:flex;flex-direction:column-reverse}.spark b{display:block}
+.mono{display:flex;align-items:flex-end;gap:2px;flex:1;min-height:0;margin-top:8px}.mono i{flex:1;background:var(--bar);opacity:.85}
+.line{display:flex;gap:10px;align-items:center;font-size:12px;height:21px}
+.tabs2{display:flex;gap:22px;border-bottom:1px solid var(--hair);margin-top:12px}.tabs2 button{padding:6px 0 8px;font-weight:600;color:var(--mute);border-bottom:2px solid transparent;margin-bottom:-1px}.tabs2 button.on{color:var(--ink);border-color:var(--ink)}
+/* pages */
+.pg{padding:16px 26px 0;display:flex;flex-direction:column;flex:1;min-height:0;border-top:1px solid var(--hair)}
+h1{font-size:26px;line-height:1.2;margin:3px 0 0;letter-spacing:-.3px}h2{font-size:22px;margin:0}
+.scroll{overflow:auto;flex:1;min-height:0;scrollbar-width:thin}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:99px;font-size:12px;font-weight:500;color:var(--mute);white-space:nowrap}
+.chip:hover{background:var(--hover)}.chip.on{background:var(--hair2);color:var(--ink);font-weight:600}
+.lr{display:grid;grid-template-columns:52px 70px 1fr 88px 150px 78px;gap:12px;align-items:center;height:36px;border-bottom:1px solid var(--hair2);font-size:12.5px}
+.gitem{display:flex;width:100%;align-items:center;gap:9px;padding:8px 10px;border-radius:8px}.gitem:hover{background:var(--hover)}.gitem.on{background:var(--hair2)}
+.opt{flex:1;border:1px solid var(--hair);border-radius:8px;padding:8px 12px}.opt:hover:not(:disabled){background:var(--hover)}.opt.on{border:1.5px solid var(--ink)}
+.box{border:1px solid var(--hair);border-radius:10px;background:var(--card);margin:12px 0;padding:12px 14px}
+.sr{display:flex;gap:10px;align-items:center;min-height:32px}.sr>.l{width:40px;color:var(--mute);font-size:11.5px;flex:none}
+.svc{display:flex;gap:12px;padding:9px 2px;border-bottom:1px solid var(--hair2)}
+/* picker */
+#layer{position:absolute;inset:0;z-index:20;border-radius:12px;overflow:hidden;background:rgba(10,9,8,.26)}
+#layer[hidden]{display:none}
+#layer.enter{animation:fade .2s}
+@keyframes fade{from{background:rgba(10,9,8,0)}}
+.pick{position:absolute;left:50%;bottom:0;width:780px;height:536px;margin-left:-390px;background:var(--sheet);border-radius:16px 16px 0 0;box-shadow:var(--shadow);display:flex;flex-direction:column}
+.pick.enter{animation:rise .3s cubic-bezier(.2,.85,.25,1)}
+.grab{height:17px;flex:none;display:flex;align-items:center;justify-content:center;cursor:grab;touch-action:none}.grab i{width:38px;height:4px;border-radius:9px;background:var(--faint)}
+.dlg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:430px;background:var(--sheet);border-radius:14px;box-shadow:var(--shadow);padding:20px 22px}
+.dlg li{margin:5px 0}
+@keyframes rise{from{transform:translateY(100%)}}
+.ph{display:flex;align-items:center;gap:10px;padding:2px 16px 9px 18px}
+.tb{display:flex;align-items:center;gap:6px;padding:2px 12px 9px 14px;position:relative;border-bottom:1px solid var(--hair2)}
+.search{width:170px;border:1px solid var(--hair);border-radius:7px;background:var(--card);color:var(--ink);font:inherit;font-size:12px;padding:5px 9px}
+.f{display:inline-flex;gap:5px;align-items:center;padding:4px 9px;border-radius:99px;font-size:12px;color:var(--ink2);white-space:nowrap;border:1px solid transparent}
+.f:hover{background:var(--hover)}.f.on{background:var(--hair2);font-weight:600;color:var(--ink)}
+.mw{position:relative}
+.menu{position:absolute;top:calc(100% + 5px);left:0;z-index:5;min-width:176px;background:var(--sheet);border-radius:9px;box-shadow:var(--shadow);padding:5px;max-height:320px;overflow:auto}
+.menu.right{left:auto;right:0;width:270px}
+.mi{display:flex;width:100%;align-items:center;gap:8px;padding:6px 9px;border-radius:6px;font-size:12.5px}.mi:hover{background:var(--hover)}
+.mi .ck{width:12px;font-weight:700;flex:none}
+.sep{height:1px;background:var(--hair2);margin:4px 8px}
+.nh,.nr{display:grid;align-items:center;gap:10px;padding:0 18px}
+.nh{height:27px;font-size:11px;font-weight:600;color:var(--mute);flex:none}.nh button{font-weight:600;white-space:nowrap}.nh button:hover,.nh .on{color:var(--ink)}.nh .e,.nr .e{text-align:right;justify-self:end}
+.nr{width:100%;min-height:45px;border-bottom:1px solid var(--hair2);position:relative;font-size:12px}
+button.nr:hover,.nr.hi{background:var(--hover)}.nr.cur{background:var(--hair2)}.nr.cur::before{content:"";position:absolute;left:0;top:0;bottom:0;width:2px;background:var(--ink)}
+.gh{position:sticky;top:0;background:var(--sheet);z-index:1;display:flex;justify-content:space-between;padding:9px 18px 5px;font-size:11.5px;font-weight:700;color:var(--ink2)}
+.inl .gh{background:var(--paper)}
+.pf{padding:9px 18px;border-top:1px solid var(--hair2);display:flex;gap:12px;align-items:center;justify-content:space-between;font-size:11.5px;color:var(--mute)}
+.loc{font-size:10px;font-weight:600;padding:0 5px;border-radius:4px;background:color-mix(in srgb,var(--good) 14%,transparent);color:var(--good)}.loc.un{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn)}
+.dots{display:flex;gap:2px;justify-content:flex-end;margin-top:3px}.dots i{width:4px;height:4px;border-radius:50%;background:var(--good)}.dots i.o{background:var(--warn)}.dots i.x{background:var(--signal)}
+.note{padding:7px 18px;font-size:12px;color:var(--mute);border-bottom:1px solid var(--hair2)}
+.legend{position:absolute;right:20px;bottom:12px;font-size:11px;text-align:right;line-height:1.6;pointer-events:none}.legend i{display:inline-block;width:14px;height:2px;vertical-align:middle;margin-left:7px}
+.stats{position:absolute;right:20px;top:13px;display:flex;gap:17px;text-align:right;font-size:11px;color:var(--mute)}.stats b{display:block;font-size:15px;color:var(--ink)}
+.gitem[draggable=true]{cursor:grab}.gitem.over{box-shadow:0 -2px 0 var(--ink)}
+.skel{display:inline-block;width:40px;height:10px;border-radius:3px;background:linear-gradient(90deg,var(--hair2),var(--hair),var(--hair2)) 0 0/200% 100%;animation:sh 1s linear infinite}
+@keyframes sh{to{background-position:-200% 0}}
+.tag{width:17px;height:17px;border-radius:5px;border:1.5px solid var(--faint);display:inline-flex;align-items:center;justify-content:center;font-size:10.5px;font-weight:700;flex:none}.tag.on{background:var(--ink);border-color:var(--ink);color:var(--paper)}
+#toast{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);background:var(--ink);color:var(--paper);padding:8px 15px;border-radius:99px;font-size:12.5px;font-weight:600;opacity:0;pointer-events:none;transition:opacity .2s;z-index:40;white-space:nowrap}
+#toast.on{opacity:1}
+#ctl{display:flex;gap:16px;justify-content:center;align-items:center;height:50px;font-size:12px;color:var(--ink2)}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="win">
+    <div id="bar"></div>
+    <div id="page"></div>
+    <div id="layer" hidden></div>
+    <div id="toast" role="status"></div>
+  </div>
+  <div id="ctl"></div>
+</div>
+<script>
+const LAND="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgDwAAAD//w8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD4//8/PO///38AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOD////3////////AAAAAAAAAAAAAAAAABgAAAAAAAAAAAAAAAAAAAAAAAAAAPj///////////8/AAAA4H8AAHgAAAAAgP8AAAAAAAAAAAAAAAAAAAAAAAAAHPj//x////////8DAADA/38AAAAAAAAAAP4OAAAAAAAAAAAAAAAAAAAAAAA4+N7///3///////8BAACA/w8AAAAAAAAAAOA/AAAAAAAAAAAAAAAAAAAAAPg8ACD4P/D///////8DAAAAfB4AAAAAAAAAAAA+AAAAAAAAAAAAAAAAAAAAAP7v4P/9P+D///////8AAAAAGAAAAAAA/wEAAOD/PwAAAAAAAAAAAAAAAAAAAMD/5///DwAA//////8BAAAAAAAAAADwPwAA8P//PwAA4N8DAAAAAAAAAAAAgH98APj/DwAA/P////8BAAAAAAAAAAD8AQAA/P//DwAAwJ0DAAAAAAAAAAAAgP8Dz/e//wAA+P////8AAAAAAAAAAAA+AADw/////4cfAA8AAAAAAAAAAAAAwP//5//+/wEA8P///z8AAAAAAAAAAAAfAN/+//////8fgP8DAAAABwCAAQAAwO//j//8/x8A8P///z8AAAAAAAABAIAfgP////////+///8PAACAAAD+/wMAHOD/f/j9//8A4P///38AAAAAAP4HAAA+wN//////////////DwCAAAD////z/7//f//H7/8B4P///x8AAAAA4P//AAAAn////////////////9//B+D/////////P+7Ph/8DgP///wMAAAAA+P//j4f7////////////////////H4D/////////////x/kfwP//DwAAAAAA/P//n/f//////////////////////+P/////////////A/w/wP//A3A/AAAA//////////////////////////////P/////////////wP89wP9/APB/AACA//d/+P//////////////////////8OD/////////////5/8HgP8PAPA/AADA//v/////////////////////////AIf////////////jD/gPAP8HAMAHAAD4//////////////////////////9/AMD///////////8A2+cHAP4DAAAAAAD+P/7/////////////////////////AMD//////////38A2B8AAPwDAAAAAAD+P/7///////////////////////8HAPD//////////z8AwH8IAOABAAAAAAD+f/7/////////////////////8P8AACD/d8D//////z8AwH8cAAAAAAAAAAD+f/j///////////////////9/8AEAAAD8BwD+/////38A4P8/AAAAAAAAwAG+P/j//////////////////wMIfAAAAADgDwDA//////8DgP9/AAAAAAAAwAPgH/b//////////////////wEA/wAAAAB4BgCA//////8fgP9/AAAAAAAAwANwH/7/////////////////fwCAfwAAAAAfAAAA////////4///AQAAAAAA4AewB/7/////////////////HwCAPwAAAIADAAAA/v//////8///BwAAAAAA/A/w+///////////////////3wSAPwAAAAAAAADA/f//////4///HwAAAAAAvB/+/////////////////////weAHwAAAAAAAACA+f//////5///HwAAAAAAvD///////////////////////w8ABwAAAAAAAAAA8P//////////HwAAAAAAjP///////////////////////w8AAwAAAAAAAAAA+P//////////DQAAAAAAwP///////////////////////w0AAAAAAAAAAAAA4P////////99fgAAAAAAAPz//////////////////////x0AAAAAAAAAAAAAwP////////8PfwAAAAAAgP///////////////////////wUAAAAAAAAAAAAAgP////////8H/wAAAAAAAP///////////////////////wwAAAAAAAAAAAAAAP//////////YAAAAAAAAPz//////X//////////////fwwAAAAAAAAAAAAAAP//////////AAAAAAAAAPz////3/5//////////////PwYAAAAAAAAAAAAAAP////////89AAAAAAAAAPz/+f9j/sf/////////////Hy4AAAAAAAAAAAAAgP///////38EAAAAAAAA+P/P+/8B+I//////////////Dz8AAAAAAAAAAAAAgP///////z8AAAAAAAAA/H/w5/8A4B//////////////gg8AAAAAAAAAAAAAgP///////z8AAAAAAAAA+H8wn//78z/9//////////8/AAMAAAAAAAAAAAAAgP///////w8AAAAAAAAA+B8w/N///z////////////8/AAMAAAAAAAAAAAAAAP///////wMAAAAAAAAA/A8wGM///z/+/////////+8PAAMAAAAAAAAAAAAAAP///////wEAAAAAAAAA/A8AGM///x/+/////////wMfgAMAAAAAAAAAAAAAAP7//////wEAAAAAAAAA+A9gD87//3/+/////////38+0AEAAAAAAAAAAAAAAPz//////wEAAAAAAAAA4PN/DIb//////////////z888AEAAAAAAAAAAAAAAPz//////wEAAAAAAAAA4P9/AHhw/////////////w88/wEAAAAAAAAAAAAAAPj//////wAAAAAAAAAA4P9/AACw/////////////x/M/wAAAAAAAAAAAAAAAOD/////PwAAAAAAAAAA+P//AACA/////////////x/gHwAAAAAAAAAAAAAAAMD/////HwAAAAAAAAAA/P//Dw/A/////////////z/gAQAAAAAAAAAAAAAAAID/////BwAAAAAAAAAA/P//H//e/////////////z/AAAAAAAAAAAAAAAAAAID7////BwAAAAAAAAAA/P///////////////////z8AAAAAAAAAAAAAAAAAAAD////HBwAAAAAAAAAA/v///////9///////////z8AAAAAAAAAAAAAAAAAAAD2/x8ADgAAAAAAAAAA/////////5///////////z8AAAAAAAAAAAAAAAAAAADu/wcADgAAAAAAAADA//////+//7///////////x8AAAAAAAAAAAAAAAAAAADc/wcAbgAAAAAAAADg//////8//3/+/////////x8AAAAAAAAAAAAAAAAAAADY/wcALAAAAAAAAADg//////9////4/////////y8AAAAAAAAAAAAAAAAAAAA4/wcAYAAAAAAAAADw/////////v8dgP///////zcAAAAAAAAAAAAAAAAAAABg/gcAQgAAAAAAAAD4/////////P9/gP///////zMAAAAAAAAAAAAQAAAAAAAA/AeAPwAAAAAAAAD4////////+f//AP7//////zAAAAAAAAAAAADgAAAAAAAA/Ae8+AAAAAAAAAD4////////+f//AP7/H///HwAAAAAAAAAAAACAAQAAAAAA/A8e4AMAAAAAAAD4////////+f9/APz/B/9/BgAAAAAAAAAAAAAAAwAAAAAA/A8eAHwAAAAAAAD4////////8/8/APD/A/4/BwAAAAAAAAAAAAAAAAAAAAAA8P8f4P4HAAAAAAD4////////4/8fAOD/Afx/B3AAAAAAAAAAAAAAAAAAAAAAwP8PQBAAAAAAAAD4////////5/8PAOD/APx/AHAAAAAAAAAAAAAAAAAAAAAAAP8PAAAAAAAAAAD4////////z/8DAOB/APz/AHAAAAAAAAAAAAAAAAAAAAAAAMj/AQAAAAAAAAD4////////3/8BAOAfAOz/ATAAAAAAAAAAAAAAAAAAAAAAAID/AQAAAAAAAAD8////////vz8AAMAfAOD/AXAAAAAAAAAAAAAAAAAAAAAAAAD+AQAAAAAAAAD4/////////w8AAMAfAMD/A/AAAAAAAAAAAAAAAAAAAAAAAADwARAAAAAAAAD4/////////wEAAIAfAMD+A7ADAAAAAAAAAAAAAAAAAAAAAADgAf4AAAAAAAD4/////////3gAAIAPAMD8A0gDAAAAAAAAAAAAAAAAAAAAAADAAf9/AAAAAADg/////////38AAAAPAMD4AMwDAAAAAAAAAAAAAAAAAAAAAADAu///AAAAAADA/////////38AAAAXAMBgAMYGAAAAAAAAAAAAAAAAAAAAAAAA////AQAAAADA/////////38AAAA/AMAhAMAHAAAAAAAAAAAAAAAAAAAAAAAA7P//AwAAAACA/////////z8AAAA4AIABAMAHAAAAAAAAAAAAAAAAAAAAAAAAwP//BwAAAAAA/////////z8AAAAwAIAHAAMHAAAAAAAAAAAAAAAAAAAAAAAAwP///wAAAAAA/h///////x8AAAAAADgPgAcCAAAAAAAAAAAAAAAAAAAAAAAAwP///wEAAAAAOAb+/////x8AAAAAAHgPwAcAAAAAAAAAAAAAAAAAAAAAAAAAwP///wEAAAAAAADg/////w8AAAAAAPAP4AMAAAAAAAAAAAAAAAAAAAAAAAAA4P///wMAAAAAAADg/////wcAAAAAAOAP+AMAAAAAAAAAAAAAAAAAAAAAAAAA8P///wMAAAAAAADg/////wMAAAAAAMAf/jcbAAAAAAAAAAAAAAAAAAAAAAAA8P///wMAAAAAAADg/////wAAAAAAAIAP/v8ZAAAAAAAAAAAAAAAAAAAAAAAA+P///x8AAAAAAADw////fwAAAAAAAIAP/tuYAwAAAAAAAAAAAAAAAAAAAAAA+P////8AAAAAAADw////PwAAAAAAAAAf/nnAZwAAAAAAAAAAAAAAAAAAAAAA+P////8HAAAAAADg////HwAAAAAAAAA+/H0w9wMIAAAAAAAAAAAAAAAAAAAA+P////8/AAAAAADA////DwAAAAAAAAA++Hl8/x8YAAAAAAAAAAAAAAAAAAAA/P////9/AAAAAACA////DwAAAAAAAAA8APgA/D8YAAAAAAAAAAAAAAAAAAAA/P//////AQAAAAAA////BwAAAAAAAAAwAFgA5H/PAAAAAAAAAAAAAAAAAAAA/P//////AQAAAAAA////DwAAAAAAAADgHwAAxP+GAQAAAAAAAAAAAAAAAAAA8P//////AwAAAAAA////DwAAAAAAAADAfwAAwP8ADgAAAAAAAAAAAAAAAAAA8P//////AQAAAAAA/v//DwAAAAAAAAAA/HYO4M8BGAAAAAAAAAAAAAAAAAAA4P//////AQAAAAAA/v//DwAAAAAAAAAAAJgDAMQDOAAAAAAAAAAAAAAAAAAA4P//////AAAAAAAA/v//HwAAAAAAAAAAAJABAAQHIAAAAAAAAAAAAAAAAAAAwP////9/AAAAAAAA/v//HwAAAAAAAAAAAAAAAwQAAAAAAAAAAAAAAAAAAAAAgP////9/AAAAAAAA/v//HyAAAAAAAAAAAADAHw4AAAAAAAAAAAAAAAAAAAAAgP////8/AAAAAAAA////HzAAAAAAAAAAAADgHw4AAAAAAAAAAAAAAAAAAAAAgP////8fAAAAAAAA////H3gAAAAAAAAAAAD+Dz4AAAQAAAAAAAAAAAAAAAAAAP////8fAAAAAACA////H34AAAAAAAAAAAD/Hz4AAAwAAQAAAAAAAAAAAAAAAPz///8fAAAAAACA////Dz8AAAAAAAAAAMD/fz4AAAjAAAAAAAAAAAAAAAAAAPD///8fAAAAAACA////Bz8AAAAAAAAAAMD//z8AAABgAAAAAAAAAAAAAAAAAOD///8fAAAAAAAA////AT8AAAAAAAAAAOD//38AAABgAAAAAAAAAAAAAAAAAOD///8fAAAAAAAA////AB8AAAAAAAAAAPD///8AAAAAAAAAAAAAAAAAAAAAAMD///8PAAAAAAAA/v9/AB8AAAAAAAAAAP////8BAAMAAAAAAAAAAAAAAAAAAMD///8PAAAAAAAA/v//gB8AAAAAAAAAwP////8DAAYAAAAAAAAAAAAAAAAAAOD///8HAAAAAAAA/P//gA8AAAAAAAAA4P////8HAAQAAAAAAAAAAAAAAAAAAOD///8AAAAAAAAA/P//gA8AAAAAAAAA4P////8PAAAAAAAAAAAAAAAAAAAAAOD//z8AAAAAAAAA/P//gA8AAAAAAAAA4P////8fAAAAAAAAAAAAAAAAAAAAAOD//w8AAAAAAAAA/P8/AAcAAAAAAAAA4P////8fAAAAAAAAAAAAAAAAAAAAAOD//w8AAAAAAAAA+P8fAAAAAAAAAAAA4P////8fAAAAAAAAAAAAAAAAAAAAAOD//w8AAAAAAAAA+P8fAAAAAAAAAAAAwP////8/AAAAAAAAAAAAAAAAAAAAAPD//w8AAAAAAAAA8P8fAAAAAAAAAAAAwP////8/AAAAAAAAAAAAAAAAAAAAAPD//wcAAAAAAAAA8P8PAAAAAAAAAAAAgP////8/AAAAAAAAAAAAAAAAAAAAAPD//wMAAAAAAAAA4P8HAAAAAAAAAAAAgP////8fAAAAAAAAAAAAAAAAAAAAAPD//wEAAAAAAAAAwP8DAAAAAAAAAAAAgP////8fAAAAAAAAAAAAAAAAAAAAAPD//wAAAAAAAAAAwP8BAAAAAAAAAAAAgP8P/v8fAAAAAAAAAAAAAAAAAAAAAPD//wAAAAAAAAAAwP8AAAAAAAAAAAAAgP8A/P8PAAAAAAAAAAAAAAAAAAAAAPj/fwAAAAAAAAAAwAMAAAAAAAAAAAAAgA8A+P8HAAADAAAAAAAAAAAAAAAAAPj/BwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA4P8HAAAGAAAAAAAAAAAAAAAAAPj/DwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgP8DAAAMAAAAAAAAAAAAAAAAAPz/BwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP8DAAB8AAAAAAAAAAAAAAAAAPz/BwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP4AAAB8AAAAAAAAAAAAAAAAAPw/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA+AAAAAAAAAAAAAAAAAPw/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAALAAAAAZAAAAAAAAAAAAAAAAAPwHAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPABAIAPAAAAAAAAAAAAAAAAAP4fAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOABAMADAAAAAAAAAAAAAAAAAP4PAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOAAAOABAAAAAAAAAAAAAAAAAP4HAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPgAAAAAAAAAAAAAAAAAAP4DAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHwAAAAAAAAAAAAAAAAAAP8BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADwAAAAAAAAAAAAAAAAAAP8HAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP8DAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP8BAAAAAAAAAAAAAAAAAAAAAAcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/AAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP6AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP4BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPgHAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOAHAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADwAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8AAAAAAAAAAAAAAAAAAAEAAAAAAAMAAAACAAAAAAAAAAAAAAAAAAAAAAAAAA/AAAAAAAAAAAAAAAAAMA/AAAAGAA//uH/Hx8AAAAAAAAAAAAAAAAAAAAAAAAHAAAAAAAAAAAAAAAAAP7/eQDg/////////38AAAAAAAAAAAAAAAAAAAAAAAAPAAAAAAAAAAAAAABg4P///wP8//////////9/AAAAAAAAAAAAAAAAAAAAAPA/AAAAAAAAAAAAAAD8/////8P/////////////DwAAAAAAAAAAAAAAAAAAAPB/AAAAAAAAAAD//////////+H//////////////w8AAAAAAAAAAAAAwAAAAP5/AAAAAAAA//////////////n//////////////38AAAAAAAAAAAAA8A8MAP5/AAAAAADA/////////////////////////////38AAAAAAAAA4D4G8P////7/AAAAAAD4/////////////////////////////z8AAAAAAAD8//9/wP////9/AAAAAAD4/////////////////////////////w8AAAAAAP7///////////8PAAAAAID//////////////////////////////wEAAAAAgP///////////38AAAAAwP///////////////////////////////wAAAADg/////////////wcAAAAA/P///////////////////////////////wEAAADP/////////////wMAAPwB/////////////////////////////////wcAAAAe/P///////////wCAAP8B////////////////////////////////PwAAAAAAAP///////////z/8wf8A/P//////////////////////////////HwAAAACA//////////////8/AH7+////////////////////////////////PwAAAAAA+P//////////////+////////////////////////////////////wMAAAAA/P///////////////////////////////////////////////////z8A/x////////////////////////////////////////////////////////9/AAD8/A8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+const $=s=>document.querySelector(s);
+const PLACES={HK:['香港','🇭🇰',22.3,114.2],JP:['东京','🇯🇵',35.7,139.7],SG:['新加坡','🇸🇬',1.3,103.8],AU:['悉尼','🇦🇺',-33.9,151.2],KR:['首尔','🇰🇷',37.5,127],US:['洛杉矶','🇺🇸',34,241.8],DE:['法兰克福','🇩🇪',50,8.7],'?':['位置未知','',0,0]};
+const PROVS={a:'服务商 A',b:'服务商 B',c:'自建 VPS',d:'朋友的专线'};
+const TYPES=['Shadowsocks','Trojan','VMess','Hysteria2','VLESS'];
+let seed=7;const rnd=()=>(seed=seed*16807%2147483647)/2147483647;
+const NODES=[];
+function add(name,cc,prov,type,delay){const u=type!=='Trojan'||rnd()>.5;
+ NODES.push({i:NODES.length,probe:rnd()>.45,name,cc,prov,type,delay,udp:u,ping:delay?Math.round(delay*(.55+rnd()*.25)):0,site:null,down:null,speed:delay?Math.round((4+rnd()*60)*10)/10:0,hist:Array.from({length:10},()=>delay?(rnd()>.96?0:delay*(.8+rnd()*.5)):(rnd()>.7?120:0))})}
+add('香港 03 IPLC','HK','a','Shadowsocks',41);add('香港 02','HK','a','Trojan',64);add('香港 01','HK','b','Trojan',72);
+add('东京 01','JP','a','VMess',118);add('东京 02','JP','a','VMess',0);add('新加坡 01','SG','a','Shadowsocks',143);
+add('洛杉矶 VPS','US','c','Hysteria2',168);add('Relay-7 专线','?','d','VLESS',212);
+[['HK','香港',4,10,55],['JP','东京',3,8,95],['SG','新加坡',2,6,80],['AU','悉尼',1,4,150],['KR','首尔',1,3,85],['US','洛杉矶',2,6,165],['DE','法兰克福',1,3,230]].forEach(([cc,n,s,e,d])=>{for(let i=s;i<=e;i++)add(`${n} ${String(i).padStart(2,'0')}`,cc,i%3?'a':'b',TYPES[(i+n.length)%4],rnd()>.93?0:Math.round(d+rnd()*70))});
+const node=n=>NODES.find(x=>x.name===n);
+const G=[
+ {id:'reject',name:'拦截',share:0,conns:0,fixed:'reject',svc:[['广告与跟踪','出厂关闭']]},
+ {id:'ai',name:'AI 服务',share:8,conns:6,site:['Claude','OpenAI'],p:{mode:'fixed',fixed:'洛杉矶 VPS',order:[],regions:[],provs:[],nodes:[],by:'delay'},svc:[['OpenAI','openai.com · chatgpt.com 等 9 条'],['Claude','claude.ai · anthropic.com 等 4 条'],['Gemini','gemini.google.com 等 7 条'],['Perplexity','perplexity.ai 等 6 条']]},
+ {id:'media',name:'流媒体',share:52,conns:19,site:['Netflix','YouTube'],p:{mode:'order',fixed:'',order:['新加坡 01','香港 02','新加坡 旧线路','东京 01'],regions:[],provs:[],nodes:[],by:'delay'},svc:[['YouTube','youtube.com · googlevideo.com'],['Netflix','netflix.com 等 3 条'],['Spotify','spotify.com 等 2 条'],['Disney+','disneyplus.com 等 3 条']]},
+ {id:'dev',name:'开发',share:4,conns:7,site:['GitHub','npm'],p:{mode:'auto',fixed:'',order:[],regions:['JP'],provs:[],nodes:[],by:'delay'},svc:[['GitHub','github.com 等 8 条'],['npm','npmjs.org 等 3 条'],['Docker','docker.io 等 5 条'],['PyPI、Go 等','8 条']]},
+ {id:'direct',name:'直连',share:5,conns:11,fixed:'direct',svc:[['国内网站','GEOSITE CN · GEOIP CN'],['局域网','192.168.0.0/16 等']]},
+ {id:'default',name:'其他流量',share:31,conns:15,site:['Google','YouTube'],p:{mode:'auto',fixed:'',order:[],regions:[],provs:[],nodes:[],by:'delay'},svc:[]}];
+const grp=id=>G.find(g=>g.id===id);
+const APPS=[['Arc','youtube.com','media',100,'1.15 MB/s'],['Docker','docker.io','dev',18,'205 KB/s'],['Claude','api.anthropic.com','ai',8,'82.0 KB/s'],['Slack','slack.com','default',2,'11.7 KB/s']];
+const LOG=[['Arc','googlevideo.com','media','YouTube','1.15 MB/s'],['Claude','api.anthropic.com','ai','Claude','82.0 KB/s'],['git','github.com:22','dev','GitHub','—'],['Arc','x.com','default','没命中规则','失败'],['Docker','registry-1.docker.io','dev','Docker','205 KB/s'],['Slack','slack.com','default','没命中规则','11.7 KB/s'],['微信','szshort.weixin.qq.com','direct','国内网站','3.1 KB/s'],['Arc','chatgpt.com','ai','OpenAI','9.4 KB/s'],['Spotify','audio-fa.scdn.co','media','Spotify','38.0 KB/s'],['node','registry.npmjs.org','dev','npm','—'],['Arc','netflix.com','media','Netflix','21.8 KB/s'],['Finder','192.168.1.20','direct','局域网','—'],['Cursor','api.openai.com','ai','OpenAI','6.2 KB/s'],['Mail','imap.fastmail.com','default','没命中规则','—']];
+const newV=()=>({q:'',cc:[],prov:[],type:[],alive:false,udp:false,menu:'',hi:-1});
+const S={page:'home',x:'',mode:'rule',sys:true,tun:false,shape:'pop',group:'none',sort:'delay',site:'',gid:'ai',logG:'',prov:'a',pk:null,hero:'default',mn:'',pause:false,ev:0,dlg:null,test:'',only:'a',pv:newV(),busy:{}};
+const inScope=(p,n)=>(!p.regions.length||p.regions.includes(n.cc))&&(!p.provs.length||p.provs.includes(n.prov)!==!!p.exProv);
+const cand=p=>NODES.filter(n=>inScope(p,n)&&(!p.nodes.length||p.nodes.includes(n.name)!==!!p.exNode));
+const fastest=p=>cand(p).filter(n=>n.delay).sort((a,b)=>p.by==='down'&&(a.down||b.down)?(b.down||0)-(a.down||0):a.delay-b.delay)[0];
+function cur(g){if(!g.p||g.p.direct&&!(S.mode==='global'&&g.id==='default'))return null;const p=g.p;if(p.mode==='follow')return cur(grp('default'));if(p.mode==='fixed')return node(p.fixed);if(p.mode==='order')return p.order.map(node).find(n=>n&&n.delay)||p.order.map(node).find(Boolean);return fastest(p)}
+const MODE={auto:'自动最快',fixed:'选定节点',order:'顺序选择',follow:'跟随默认'};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const A=(a,v)=>`data-a="${a}" data-v="${esc(v??'')}" data-k="${a}:${esc(v??'')}"`;
+const flag=(n,c='')=>{const f=n&&PLACES[n.cc][1];return f?`<span class="flag ${c}" aria-hidden="true">${f}</span>`:`<span class="flag none ${c}" aria-hidden="true">?</span>`};
+const sw=id=>`<i class="sw" style="background:var(--${id})"></i>`;
+const dc=d=>!d?'bad':d<150?'good':d<300?'okay':'bad';
+const ms=d=>d?`<span class="num ${dc(d)}">${d} ms</span>`:'<span class="bad">超时</span>';
+const bars=n=>`<span class="bars" role="img" aria-label="最近 10 次测速">${n.hist.map(h=>h?`<i style="height:${Math.max(4,Math.min(14,15-h/32))}px"></i>`:'<i class="x"></i>').join('')}</span>`;
+const loc=n=>n.cc==='?'?'<span class="loc un">未知</span>':n.probe?'<span class="loc">实测</span>':'';
+const dots=n=>`<span class="dots" role="img" aria-label="最近 10 次测速">${n.hist.map(h=>`<i class="${!h?'x':h>300?'o':''}"></i>`).join('')}</span>`;
+const tog=(a,on,l,v='')=>`<button class="tog" role="switch" aria-checked="${on}" aria-label="${l}" ${A(a,v)}></button>`;
+const seg=(a,list,on)=>`<span class="seg">${list.map(([v,t])=>`<button class="${v===on?'on':''}" aria-pressed="${v===on}" ${A(a,v)}>${t}</button>`).join('')}</span>`;
+G.forEach(g=>{if(g.site){g.sites=['URL',...g.site];g.main='URL'}if(g.p)g.p.every=12});
+const lockI=g=>g.lock?'<span title="出口已锁定" aria-label="出口已锁定">🔒︎</span>':'';
+const how=g=>!g.p?'':g.p.direct?'':g.p.mode==='auto'?'自动':g.p.mode==='order'?'顺序':g.p.mode==='follow'?'跟随':'选定';
+
+/* ---- home ---- */
+function nodeBtn(g){const n=cur(g);
+ if(g.fixed==='reject')return'<span class="grow mute b">已拦截</span>';
+ if(g.fixed||g.p.direct)return'<span class="grow b">直接连接</span>';
+ return `<button class="nodebtn" ${A('pick',g.id)} aria-haspopup="dialog" aria-label="给${g.name}换节点，现在是${n?n.name:'没有可用节点'}">${flag(n)}<span class="cut">${n?n.name:'没有可用节点'}</span><span class="chev">▾</span></button>`}
+const locked=()=>S.mode==='rule'?[]:G.filter(g=>g.lock&&g.p&&!g.p.direct);
+function hero(small){const rule=S.mode==='rule',glob=S.mode==='global',g=grp(rule?S.hero:'default'),n=cur(g),rej=rule&&g.fixed==='reject',dir=S.mode==='direct'||!g.p||(g.p.direct&&!glob),on=S.sys||S.tun,lk=locked();
+ const title=rej?'已拦截':dir?'直接连接':n?n.name:'没有可用节点',who=rule?g.name:lk.length?'其余流量':'全部流量';
+ return`<div class="in"><div class="row"><span class="grow small">${on?'':'未接管 · '}<b>${who}</b> ${rej?'在这里被拦下':'从这里出去'} ${rule?lockI(g):''}</span></div>
+ ${dir?`<div class="hero"><span class="cut">${title}</span></div>`:`<button class="hero" ${A('pick',g.id)} aria-haspopup="dialog">${flag(n,'big')}<span class="cut">${title}</span></button>`}
+ <div class="mute">${rej?'命中的连接会被拒绝，没有出口。':dir||!n?'用本机网络，不经过任何节点。':`${PLACES[n.cc][0]} ${loc(n)} · ${n.type} · 来自 <b style="color:var(--ink)">${PROVS[n.prov]}</b>`}</div>${dir||!n||small?'':`<div class="small mute num">出口 IP 203.0.113.${n.i+8}</div>`}
+ ${small?'':`<div class="mute">${glob?'全局模式：不按规则分，都走这一个节点。':S.mode==='direct'?'直连模式：不按规则分，适合排查网络问题。':rej?'广告和跟踪，命中规则就断开。':`${g.id==='default'?'没命中规则的流量':g.name+'的流量'}从这里出去，约占 ${g.share}%。`}</div>
+ ${dir||!n?'':`<div class="row" style="gap:18px;margin:20px 0 14px"><span class="num ${dc(n.delay)}" style="font-size:30px;font-weight:700;line-height:1">${n.delay||'—'}<small style="font-size:13px;color:var(--mute);font-weight:500"> ms</small></span>${bars(n)}</div>`}
+ ${S.mode==='direct'||!g.p?'':`<div class="row" style="gap:10px;${dir?'margin-top:20px':''}"><button class="btn main" style="padding:7px 13px" ${A('pick',g.id)} aria-haspopup="dialog">换节点</button><button class="btn ${(glob||!g.p.direct)&&g.p.mode==='auto'?'sel':''}" style="padding:7px 13px" ${A('auto',g.id)}>自动选最快</button>${glob?'':`<button class="btn ${g.p.direct?'sel':''}" style="padding:7px 13px" ${A('direct',g.id)} ${g.lock?'disabled':''}>直接连接</button>`}</div>`}
+ <div class="row small mute num" style="margin-top:22px"><span class="grow">${who} · 最近 90 秒</span><span>↓ ${rule?(2.54*g.share/100).toFixed(2):'2.54'} MB/s${S.mode==='direct'?' · ↑ 212 KB/s · 今日 2.26 GB':''}</span></div>${rej?'<div class="mute" style="margin-top:10px">拦下的连接没有流量。</div>':`<div class="mono" style="--bar:var(--${S.mode==='direct'?'direct':g.id})" aria-hidden="true">${MONO}</div>`}`}</div>`}
+const MODES=[['rule','规则'],['global','全局'],['direct','直连']];
+function modeV(stack){const n=cur(grp('default')),D={rule:`${G.length} 个组，各走各的出口`,global:`全部走 ${S.mode==='global'||!grp('default').p.direct?n?n.name:'一个节点':'一个节点'}`,direct:'全部走本机网络'};
+ return`<div class="in" style="padding-top:13px"><div class="kick" id="mode-t" style="margin-bottom:9px">进来后往哪走</div><div class="cards ${stack?'stack':''}" role="radiogroup" aria-labelledby="mode-t">${MODES.map(([m,t])=>`<button class="card ${S.mode===m?'on':''}" role="radio" aria-checked="${S.mode===m}" tabindex="${S.mode===m?0:-1}" ${A('mode',m)}><span class="rd"></span><b>${t}</b><span class="ds cut">${D[m]}</span></button>`).join('')}</div></div>`}
+function takeV(open){const cov=S.tun&&!S.sys,on=S.sys||S.tun;
+ if(!open)return`<div class="in" style="padding-top:13px"><div class="kick"><button class="kick" style="gap:8px" ${A('x','take')} aria-label="展开接管范围">哪些流量进来 <span>›</span></button>${tog('take',on,'接管')}</div>
+ <div class="rail" style="margin:4px 0 0"><div class="on"><b>本地端口</b><span>手动设置的应用</span></div><button role="switch" aria-checked="${S.sys}" class="${S.sys?'on':cov?'cov':''}" ${A('sys')}><b>系统代理</b><span>${cov?'TUN 已覆盖':'＋ 跟随系统的'}</span></button><button role="switch" aria-checked="${S.tun}" class="${S.tun?'on':''}" ${A('tun')}><b>TUN</b><span>＋ 其余的应用</span></button></div></div>`;
+ const line=(t,d,x)=>`<div class="svc row"><div style="width:110px" class="b">${t}</div><div class="grow mute">${d}</div>${x}</div>`;
+ return`<div class="in"><div class="kick">哪些流量进来<button class="link" ${A('x','')} aria-label="收起">✕</button></div><div class="scroll">
+ <div class="lad"><div class="st on"><div class="grow"><div class="t">本地端口</div><div class="d">手动填了 127.0.0.1:7899 的应用</div></div><span class="small mute">一直开着</span></div>
+ <div class="st ${S.sys?'on':cov?'cov':''}"><div class="grow"><div class="t">系统代理</div><div class="d">${cov?'TUN 已覆盖，可以不开':'加上跟随系统设置的应用，比如浏览器'}</div></div>${tog('sys',S.sys,'系统代理')}</div>
+ <div class="st ${S.tun?'on':''}"><div class="grow"><div class="t">TUN</div><div class="d">加上不跟随系统设置的应用，第一次要管理员授权</div></div>${tog('tun',S.tun,'TUN')}</div></div>
+ <div class="kick" style="margin:14px 0 2px">逐个接进来</div>${line('开发工具','终端、Docker、Git 各自的代理设置',`<button class="btn" ${A('na','开发工具')}>2 个未接入 ›</button>`)}
+ <div class="kick" style="margin:14px 0 2px">不进来</div>${line('开发者网络','局域网、Tailscale、公司 VPN，走系统原来的路',`<button class="btn" ${A('na','开发者网络')}>设置 ›</button>`)}
+ <div class="kick" style="margin:14px 0 2px">扩到其他设备</div>${line('局域网共享','其他设备手动填这台 Mac 的地址',`<button class="btn" ${A('na','局域网共享')}>关闭 ›</button>`)}${line('网关','电视、游戏机把这台 Mac 当网关，需要 TUN',`<button class="btn" ${A('na','网关')}>关闭 ›</button>`)}</div></div>`}
+function routesV(small){const rule=S.mode==='rule',l=rule?G:locked();if(!l.length)return'';
+ return`<div class="in" style="overflow:auto;scrollbar-width:none"><div class="kick" style="margin-bottom:5px"><span>${rule?'分组策略 · 从上往下匹配':`锁定了出口的组 · 不跟随${S.mode==='global'?'全局':'直连'}`}</span>${small?'':`<button class="link" ${A('cfg',l[rule?1:0].id)}>管理路由组 ›</button>`}</div>${l.map(g=>{const n=cur(g),on=rule&&S.hero===g.id;return`<div class="grp ${on?'on':''}">${rule?`<button class="pickg" aria-pressed="${on}" ${A('herog',g.id)} aria-label="在主区域查看${g.name}"></button>`:''}${sw(g.id)}<span class="nm cut" style="width:84px">${g.name} ${lockI(g)}</span><span class="grow" style="pointer-events:none"><span style="pointer-events:auto">${nodeBtn(g)}</span></span><span class="small" style="width:52px;text-align:right;pointer-events:none">${n?ms(n.delay):''}</span>${small?'':`<span class="row num small mute" style="gap:7px;width:84px;pointer-events:none"><span style="width:44px;height:4px;border-radius:2px;background:var(--hair2);overflow:hidden"><i style="display:block;height:100%;width:${g.share}%;background:var(--${g.id})"></i></span>${g.share}%</span><button class="link num" style="width:66px" ${A('log',g.id)} ${g.conns?'':'disabled'} aria-label="看${g.name}的连接">${g.conns} 连接 ›</button><button class="link" ${A('cfg',g.id)} aria-label="${g.name}的规则">规则 ›</button>`}</div>`}).join('')}</div>`}
+const SPARK=Array.from({length:56},()=>`<i>${[['media',9+rnd()*10],['default',4+rnd()*6],['ai',1+rnd()*3],['dev',1+rnd()*2]].map(([r,h])=>`<b style="height:${h}px;background:var(--${r})"></b>`).join('')}</i>`).join('');
+const MONO=Array.from({length:60},(_,i)=>`<i style="height:${45+28*Math.sin(i/7)+rnd()*22}%"></i>`).join('');
+const SPARK1=Array.from({length:56},(_,i)=>`<i><b style="height:${16+9*Math.sin(i/6)+rnd()*8}px;background:var(--one)"></b></i>`).join('');
+const evs=()=>{const n=S.x==='conn'||S.mode==='direct'?(S.x==='take'?12:21):1;return Array.from({length:n},(_,i)=>LOG[(S.ev+i)%LOG.length]).map(l=>`<div class="line"><span class="num mute">18:32</span><span class="cut grow ${l[4]==='失败'?'bad':''}">${l[0]} → ${l[1]}</span>${S.mode==='rule'?`<span class="mute">${grp(l[2]).name}</span>`:''}</div>`).join('')};
+const closeX=t=>`<div class="kick">${t}<button class="link" ${A('x','')} aria-label="收起">✕</button></div>`;
+function trafficV(){const o=S.x==='traffic',k=o?closeX('流量分析'):`<button class="kick" ${A('x','traffic')}>流量 <span>›</span></button>`;
+ return`<div class="in">${k}<div class="row num" style="margin-top:5px;gap:${S.x==='conn'?8:18}px;white-space:nowrap"><span style="font-size:${S.x==='conn'?18:22}px;font-weight:700">↓ 2.54 <small class="mute" style="font-weight:500;font-size:12px">MB/s</small></span><span class="b">↑ 212 <small class="mute" style="font-weight:500">KB/s</small></span></div><div class="spark" aria-hidden="true" style="--one:var(--${S.mode==='direct'?'direct':'default'});${o||S.mode==='direct'?'height:34px;zoom:2':''}">${S.mode==='rule'?SPARK:SPARK1}</div><div class="small mute row" style="justify-content:space-between"><span>今日 2.26 GB${o?' · 本月 48.0 GB':''}</span><span>${S.mode==='rule'?'颜色 = 路由组':''}</span></div>
+ ${o?`<div class="row" style="margin:14px 0 4px"><span class="kick grow">${S.mode==='rule'?'按分组':'时间范围'}</span>${seg('range',[['1','1 分钟'],['10','10 分钟'],['60','1 小时'],['day','24 小时']],S.range||'1')}</div>${(S.mode==='rule'?G:[]).filter(g=>g.share).map(g=>`<button class="line" style="width:100%;height:27px" ${A('log',g.id)}>${sw(g.id)}<b style="width:64px">${g.name}</b><span class="grow" style="height:4px;background:var(--hair2)"><i style="display:block;height:4px;width:${g.share}%;background:var(--${g.id})"></i></span><span class="num" style="width:40px;text-align:right">${g.share}%</span></button>`).join('')}`:''}</div>`}
+function connV(){const o=S.x==='conn';return`<div class="in">${o?closeX('连接 · 谁在用'):S.mode==='direct'?'<div class="kick">连接</div>':`<button class="kick" ${A('x','conn')}>连接 <span>›</span></button>`}<div style="margin-top:5px">${APPS.slice(0,o||S.mode==='direct'?4:2).map(a=>`<div class="line"><b>${a[0]}</b><span class="mute cut grow">${a[1]}</span><span style="width:54px;height:3px;background:var(--hair2)"><i style="display:block;height:3px;width:${a[3]}%;background:var(--${S.mode==='rule'?a[2]:S.mode==='direct'?'direct':'default'})"></i></span><span class="num" style="width:66px;text-align:right">${a[4]}</span></div>`).join('')}</div><div id="evs" style="border-top:1px dashed var(--hair);margin-top:3px;padding-top:3px;flex:1;overflow:hidden">${evs()}</div><div class="row small mute" style="white-space:nowrap"><span class="grow">${S.x==='traffic'?'':'58 个连接 · '}${S.pause?'已暂停':'实时'}</span><button class="link" ${A('pause')}>${S.pause?'继续':'暂停'}</button><button class="link" ${A('log','')}>完整日志 →</button></div></div>`}
+setInterval(()=>{if(S.pause||!$('#evs'))return;S.ev=(S.ev+LOG.length-1)%LOG.length;$('#evs').innerHTML=evs()},2600);
+const BOX={'':{take:[0,0,400,106],mode:[400,0,660,106],hero:[0,106,400,604],map:[400,106,660,190],groups:[400,296,660,268],traffic:[400,564,330,146],conn:[730,564,330,146]}};
+BOX.map={...BOX[''],map:[400,106,660,354],groups:[400,460,660,104]};
+BOX.traffic={...BOX[''],map:[400,106,660,0],groups:[400,106,660,170],traffic:[400,276,430,434],conn:[830,276,230,434]};
+BOX.conn={...BOX.traffic,traffic:[400,276,230,434],conn:[630,276,430,434]};
+BOX.take={take:[0,0,680,710],mode:[680,0,380,172],hero:[680,172,380,124],map:[680,296,380,0],groups:[680,296,380,268],traffic:[680,564,380,0],conn:[680,564,380,146]};
+function layout(){const b=BOX[S.x]||BOX[''],m=S.mode;if(m==='rule')return b;
+ const L=locked().length?44+36*locked().length:0,o={...b},[gx,gy,gw,gh]=b.groups,[mx,my,mw,mh]=b.map;
+ if(m==='global'){const t=mh+gh;o.map=[mx,my,mw,t-L];o.groups=[gx,my+t-L,gw,L];return o}
+ const take=S.x==='take',left=take?680:400,top=take?296:106,w=1060-left;o.map=[mx,top,mw,0];o.groups=[left,top,w,L];o.traffic=[left,top+L,w,0];o.conn=[left,top+L,w,710-top-L];return o}
+function home(){
+ if(!$('#board'))$('#page').innerHTML=`<div id="board">${['take','mode','hero','map','groups','traffic','conn'].map(i=>`<div class="c" id="c-${i}">${i==='map'?`<canvas id="map" style="position:absolute;left:0;top:0" role="img" aria-label="各路由组出口的地图"></canvas><div id="mapui"></div>`:''}</div>`).join('')}</div>`;
+ const x=S.x==='take',B=layout();
+ for(const k in B){const e=$('#c-'+k).style;[e.left,e.top,e.width,e.height]=B[k].map(v=>v+'px');$('#c-'+k).classList.toggle('open',S.x===k);$('#c-'+k).classList.toggle('gone',!B[k][3])}
+ $('#c-hero').innerHTML=hero(x);$('#c-take').innerHTML=takeV(x);$('#c-mode').innerHTML=modeV(x);$('#c-groups').innerHTML=routesV(x);$('#c-traffic').innerHTML=trafficV();$('#c-conn').innerHTML=connV();
+ const g=G.filter(g=>g.p&&cur(g)),ex=S.mode==='rule'?g:S.mode==='global'?[grp('default'),...locked()]:[],avg=ex.length?Math.round(ex.reduce((a,g)=>a+cur(g).delay,0)/ex.length):0;
+ $('#mapui').innerHTML=B.map[3]>165?`<button style="position:absolute;inset:0" ${A('x',S.x==='map'?'':'map')} aria-label="${S.x==='map'?'收起':'展开'}地图"></button><div class="stats num" style="pointer-events:none;${B.map[3]<230?'top:auto;bottom:11px':''}"><span>平均延迟<b>${avg?avg+' ms':'—'}</b></span><span>出口<b>${new Set(ex.map(g=>cur(g).name)).size}</b></span><span>连接<b>58</b></span><span>失败<b>1</b></span></div><div class="legend">${(ex.length>1&&B.map[3]>=230?ex:[]).map(g=>`<div>${g.name}<i style="background:var(--${g.id})"></i></div>`).join('')}</div>`:'';
+ if(B.map[3])map(B.map[2],B.map[3])}
+const bits=Uint8Array.from(atob(LAND),c=>c.charCodeAt(0));
+const land=(lat,lon)=>{const r=Math.floor(90-lat),c=Math.floor(((lon+180)%360+360)%360),i=r*360+c;return bits[i>>3]>>(i&7)&1};
+function map(W,h){const cv=$('#map');if(!cv)return;const d=2;cv.style.width=W+'px';cv.style.height=h+'px';cv.width=W*d;cv.height=h*d;const c=cv.getContext('2d');c.scale(d,d);
+ const st=getComputedStyle(document.documentElement),col=v=>st.getPropertyValue('--'+v).trim();
+ const L0=68,L1=262,k=W/(L1-L0),cy=h<230?22:24,X=o=>(o-L0)*k,Y=a=>h/2-(a-cy)*k*1.08;
+ c.fillStyle=col('faint');for(let y=5;y<h;y+=7)for(let x=5;x<W;x+=7){const lat=cy-(y-h/2)/(k*1.08);if(lat<85&&lat>-60&&land(lat,x/k+L0)){c.beginPath();c.arc(x,y,1,0,7);c.fill()}}
+ const you=[X(121.5),Y(31.2)],seen={};
+ const list=S.mode==='direct'?[]:S.mode==='global'?[grp('default'),...locked()]:G;
+ list.forEach((g,i)=>{const n=cur(g);if(!n||n.cc==='?'||n.cc==='DE')return;const p=PLACES[n.cc],x=X(p[3]),y=Y(p[2]),mx=(you[0]+x)/2,my=Math.min(you[1],y)-Math.abs(x-you[0])*.2-14;
+  c.strokeStyle=col(g.id);c.lineWidth=1.2+g.share/22;c.globalAlpha=.8;c.beginPath();c.moveTo(...you);c.quadraticCurveTo(mx,my-i*3,x,y);c.stroke();c.globalAlpha=1;seen[n.cc]=[x,y,p[0]]});
+ c.font='600 12px -apple-system,"PingFang SC",sans-serif';
+ Object.entries(seen).forEach(([cc,[x,y,t]])=>{c.fillStyle=col('paper');c.strokeStyle=col('ink');c.lineWidth=2;c.beginPath();c.arc(x,y,4,0,7);c.fill();c.stroke();c.fillStyle=col('ink');const left=x>W-70;c.textAlign=left?'right':'left';c.fillText(t,x+(left?-9:9),y+(cc==='HK'?15:4))});
+ c.fillStyle=col('ink');c.beginPath();c.arc(...you,5,0,7);c.fill();c.textAlign='right';c.fillText('你',you[0]-4,you[1]-11);c.textAlign='left'}
+
+/* ---- other pages ---- */
+function logPage(){const rows=LOG.filter(l=>!S.logG||l[2]===S.logG);
+ return`<div class="pg"><div class="kick">活动</div><h1>${S.logG?grp(S.logG).name+'的连接':'正在进行的连接'}</h1><div class="row" style="gap:2px;margin:12px -8px 8px">${[['','全部'],...G.filter(g=>g.conns).map(g=>[g.id,g.name])].map(([v,t])=>`<button class="chip ${S.logG===v?'on':''}" aria-pressed="${S.logG===v}" ${A('log',v)}>${v?sw(v):''}${t}</button>`).join('')}</div>
+ <div class="lr small mute"><span>时间</span><span>应用</span><span>目标</span><span>路由组</span><span>命中</span><span style="text-align:right">速率</span></div><div class="scroll">${rows.map(l=>`<div class="lr"><span class="num mute">18:32</span><b class="cut">${l[0]}</b><span class="cut">${l[1]}</span><span class="row" style="gap:6px">${sw(l[2])}${grp(l[2]).name}</span><button class="link" style="justify-self:start" ${A('cfg',l[2])}>${l[3]} ›</button><span class="num ${l[4]==='失败'?'bad':''}" style="text-align:right">${l[4]}</span></div>`).join('')}</div></div>`}
+function provPage(){const meta={a:['订阅 · 10 分钟前更新','已用 31 / 100 GB'],b:['订阅 · 3 天前更新','已用 188 / 200 GB'],c:['节点链接','不限流量'],d:['节点链接','不限流量']};
+ return`<div class="pg"><div class="kick">提供商</div><div class="row"><h1 class="grow">4 个来源</h1><button class="btn" ${A('na','添加来源')}>添加…</button></div><div class="row" style="gap:8px;margin:12px 0 4px">${Object.keys(PROVS).map(k=>`<button class="opt ${S.prov===k?'on':''}" aria-pressed="${S.prov===k}" ${A('prov',k)}><div class="b">${PROVS[k]}</div><div class="small mute">${NODES.filter(n=>n.prov===k).length} 个节点 · ${meta[k][0]}</div><div class="small ${k==='b'?'okay b':'mute'}">${meta[k][1]}</div></button>`).join('')}</div>
+ <div class="inl" style="display:flex;flex-direction:column;flex:1;min-height:0;margin:0 -18px">${nodeUI(S.pv,{kind:'browse',base:NODES.filter(n=>n.prov===S.prov),hideProv:true,gid:'default'})}</div></div>`}
+const orderRows=g=>{const n=cur(g),o=g.p.order;return o.map((x,i)=>{const m=node(x);return`<div class="sr" style="border-bottom:1px solid var(--hair2);min-height:36px"><span class="num mute" style="width:14px">${i+1}</span>${flag(m)}<span class="b grow cut">${m?x:`<s class="mute">${x}</s> <span class="small mute">节点已不存在，会被跳过</span>`}</span>${n&&n.name===x?'<span class="small mute">正在用</span>':''}<span class="small" style="width:56px;text-align:right">${m?ms(m.delay):''}</span><button class="link" ${A('up',g.id+'|'+i)} ${i?'':'disabled'} aria-label="上移">↑</button><button class="link" ${A('dn',g.id+'|'+i)} ${i<o.length-1?'':'disabled'} aria-label="下移">↓</button><button class="link" ${A('rm',g.id+'|'+i)} aria-label="移除">✕</button></div>`}).join('')};
+function strat(g){const p=g.p,n=cur(g);let b='';
+ if(p.mode==='auto'){const cs=[...new Set(NODES.map(n=>n.cc))];
+  b=`<div class="sr"><span class="l">地区</span><span style="margin-left:-10px"><button class="chip ${p.regions.length?'':'on'}" ${A('scR','')}>全部</button>${cs.map(c=>`<button class="chip ${p.regions.includes(c)?'on':''}" aria-pressed="${p.regions.includes(c)}" ${A('scR',c)}>${c==='?'?'未知':PLACES[c][0]}</button>`).join('')}</span></div>
+  <div class="sr"><span class="l">来源</span><span style="margin-left:-10px"><button class="chip ${p.provs.length?'':'on'}" ${A('scP','')}>全部</button>${Object.keys(PROVS).map(c=>`<button class="chip ${p.provs.includes(c)?'on':''}" aria-pressed="${p.provs.includes(c)}" ${A('scP',c)}>${PROVS[c]}</button>`).join('')}</span>${p.provs.length?seg('exP',[['','只用所选'],['1','排除所选']],p.exProv?'1':''):''}</div>
+  <div class="sr"><span class="l">节点</span><span class="b">${p.nodes.length?`${p.exNode?'排除了':'只在挑选的'} ${p.nodes.length} 个${p.exNode?'':'里选'}`:`范围里的全部 ${cand(p).length} 个`}</span><button class="btn" ${A('many',g.id)} aria-haspopup="dialog">挑选…</button>${p.nodes.length?`<button class="link" ${A('clr',g.id)}>清空</button>`:''}</div>
+  <div class="sr"><span class="l">选法</span><span style="margin-left:-10px"><button class="chip ${p.by==='delay'?'on':''}" ${A('by','delay')}>延迟</button><button class="chip ${p.by==='down'?'on':''}" ${A('by','down')}>下载速度</button></span>${p.by==='down'?seg('every',[['6','每 6 小时'],['12','每 12 小时'],['24','每 24 小时']],String(p.every)):''}</div>${cand(p).some(n=>n.delay)?'':'<div class="bad small">这个范围里没有可用节点，放宽地区、来源或勾选的节点。范围不会被悄悄放宽。</div>'}`}
+ else if(p.mode==='order')b=`${orderRows(g)}<div class="sr" style="margin-top:8px"><button class="btn" ${A('order',g.id)} aria-haspopup="dialog">加节点…</button><span class="small mute">一直用排在最前的；不通就用下一个，恢复后回到第 1 位。</span></div>`;
+ else if(p.mode==='follow')b='<div class="mute">和「其他流量」用同一个出口，它换节点，这里也跟着换。</div>';
+ else b=`<div class="sr">${nodeBtn(g)}<span class="small">${n?ms(n.delay):''}</span><span class="small mute">不会自动切换，不通时会提示。</span></div>`;
+ return`<div class="box"><div class="row small mute" style="margin-bottom:8px">现在用 ${flag(n)}<b style="color:var(--ink)">${n?n.name:'没有可用节点'}</b>${n?ms(n.delay):''}</div>${b}</div>`}
+function routesPage(){const g=grp(S.gid),st=[...Object.entries(MODE).filter(([k])=>k!=='follow'||g.id!=='default'),['direct','直接连接']];
+ const hit=S.test&&(LOG.find(l=>S.test.length>3&&l[1].includes(S.test.trim()))||[,,'default','没命中规则']);
+ return`<div class="pg" style="padding:0">${S.mode==='rule'?'':`<div class="row small" style="padding:8px 26px;background:var(--hover);border-bottom:1px solid var(--hair)"><span class="grow">现在是${S.mode==='global'?'全局':'直连'}模式，规则暂停。这里的改动回到规则模式后生效，锁定了出口的组除外。</span><button class="btn" ${A('mode','rule')}>回到规则模式</button></div>`}<div class="row" style="padding:8px 26px;border-bottom:1px solid var(--hair)"><span class="grow small mute">${G.length} 个路由组 · 43 个服务 · 159 条规则，从上到下匹配</span><input class="search" style="width:230px" type="search" placeholder="测试一个地址会走哪里" aria-label="测试一个地址会走哪里" value="${esc(S.test)}" data-t="1" data-k="tester">${hit?`<button class="link row" style="gap:6px" ${A('gid',hit[2])}>${sw(hit[2])}${grp(hit[2]).name} · ${hit[3]} → ${cur(grp(hit[2]))?.name||'直接连接'}</button>`:''}</div><div style="display:flex;flex:1;min-height:0"><div style="width:226px;flex:none;border-right:1px solid var(--hair);padding:12px 8px"><div class="kick" style="padding:2px 10px 8px">路由组<button class="link" ${A('na','新建路由组')}>＋ 新建</button></div>${G.map(x=>`${x.id==='default'?'<div class="small mute b" style="padding:9px 10px 3px">以上规则都没命中</div>':''}<button class="gitem ${S.gid===x.id?'on':''}" draggable="${x.id!=='default'}" data-g="${x.id}" aria-pressed="${S.gid===x.id}" ${A('gid',x.id)}>${sw(x.id)}<span class="grow"><span class="b">${x.name} ${lockI(x)}</span><span class="small mute cut" style="display:block">${x.fixed==='reject'?'已拦截':!x.p||x.p.direct?'直接连接':`${how(x)} · ${cur(x)?.name||'没有节点'}`}</span></span></button>`).join('')}</div>
+ <div class="scroll" style="padding:18px 26px"><div class="row"><h2 class="grow row">${sw(g.id)}${g.name}</h2><button class="link num" ${A('log',g.id)} ${g.conns?'':'disabled'}>约占今日 ${g.share}% · ${g.conns} 个连接 ›</button><span class="mw"><button class="btn" aria-haspopup="menu" aria-expanded="${S.mn==='more'}" ${A('mn','more')}>更多 ▾</button>${S.mn==='more'?`<div class="menu" style="left:auto;right:0">${g.p?`<button class="mi" role="menuitemcheckbox" aria-checked="${!!g.lock}" ${A('lock',g.id)} ${g.p.direct?'disabled':''}><span class="ck">${g.lock?'✓':''}</span><span class="grow"><b>出口锁定</b><br><span class="small mute">走不了节点就断开</span></span></button>`:''}<button class="mi" ${A('mv',-1)} ${g.id==='default'||!G.indexOf(g)?'disabled':''}><span class="ck"></span>上移，先匹配</button><button class="mi" ${A('mv',1)} ${G.indexOf(g)>=G.length-2?'disabled':''}><span class="ck"></span>下移，后匹配</button>${g.fixed||g.id==='default'?'':`<div class="sep"></div><button class="mi bad" ${A('na','删除路由组')}><span class="ck"></span>删除路由组…</button>`}</div>`:''}</span></div>${g.lock?'<div class="small" style="margin-top:6px">🔒︎ 已锁定出口：节点不通时断开，不改走直连。</div>':''}
+ <div class="tabs2"><button class="${S.rt?'':'on'}" aria-pressed="${!S.rt}" ${A('rt','')}>当前分组的代理策略</button><button class="${S.rt?'on':''}" aria-pressed="${!!S.rt}" ${A('rt','1')}>分组规则 <span class="small">${g.svc.length}</span></button></div>
+ ${S.rt?`<div style="padding-top:8px">${g.svc.length?g.svc.map(s=>`<div class="svc"><b style="width:130px">${s[0]}</b><span class="mute">${s[1]}</span></div>`).join(''):'<div class="mute">上面的组都没认出来的流量，所以这里不加规则。</div>'}${g.id==='default'?'':`<button class="btn" style="margin-top:12px" ${A('na','加服务')}>加服务…</button>`}</div>`
+ :g.p?`<div class="seg full" style="margin-top:14px">${st.map(([k,t])=>{const on=k==='direct'?g.p.direct:!g.p.direct&&g.p.mode===k;return`<button class="${on?'on':''}" aria-pressed="${!!on}" ${A('strat',k)} ${k==='direct'&&g.lock?'disabled title="已锁定出口，先关掉出口锁定"':''}>${t}</button>`}).join('')}</div>${g.p.direct?'<div class="box mute">用本机网络，不经过节点。原来的策略会保留。</div>':strat(g)}`
+ :`<div class="box mute">${g.fixed==='reject'?'命中的连接会被拒绝，没有出口可选。':'这里的流量不经过节点，没有节点策略。'}</div>`}</div></div></div>`}
+
+/* ---- the node list: one component, used by the picker and the provider page ---- */
+function view(V,o){let l=o.base.filter(n=>(!V.q||(n.name+PLACES[n.cc][0]+PROVS[n.prov]+n.type).toLowerCase().includes(V.q.trim().toLowerCase()))&&(!V.cc.length||V.cc.includes(n.cc))&&(!V.prov.length||V.prov.includes(n.prov))&&(!V.type.length||V.type.includes(n.type))&&(!V.alive||n.delay)&&(!V.udp||n.udp));
+ const s=S.sort,big=1e9;l.sort((a,b)=>s==='name'?a.name.localeCompare(b.name,'zh'):s==='src'?a.i-b.i:s==='down'?(b.down||-1)-(a.down||-1):(a[s]||big)-(b[s]||big));
+ const key={cc:n=>n.cc,prov:n=>n.prov,type:n=>n.type}[S.group];if(!key)return[['',l]];
+ const m=new Map;l.forEach(n=>m.has(key(n))?m.get(key(n)).push(n):m.set(key(n),[n]));return[...m]}
+const gname=k=>S.group==='cc'?(PLACES[k][1]+' '+PLACES[k][0]):S.group==='prov'?PROVS[k]:k;
+const GROUPS={none:'不分组',cc:'按地区',prov:'按来源',type:'按协议'};
+function nodeUI(V,o){const vs=view(V,o),flat=vs.flatMap(g=>g[1]),g=grp(o.gid),W=o.kind==='browse'?'pv':'pk';
+ const opts=(f,name)=>{const c={};o.base.forEach(n=>c[n[f]]=(c[n[f]]||0)+1);return`<div class="menu" role="menu">${Object.keys(c).map(k=>`<button class="mi" role="menuitemcheckbox" aria-checked="${V[f].includes(k)}" ${A('flt',W+'|'+f+'|'+k)}><span class="ck">${V[f].includes(k)?'✓':''}</span><span class="grow">${f==='cc'?PLACES[k][1]+' '+PLACES[k][0]:f==='prov'?PROVS[k]:k}</span><span class="num mute small">${c[k]}</span></button>`).join('')}${V[f].length?`<div class="sep"></div><button class="mi" ${A('flt',W+'|'+f+'|')}><span class="ck"></span>清除</button>`:''}</div>`};
+ const fb=(f,t)=>{const s=V[f],lab=s.length?(s.length===1?(f==='cc'?PLACES[s[0]][0]:f==='prov'?PROVS[s[0]]:s[0]):`${t} ${s.length}`):t;return`<span class="mw"><button class="f ${s.length?'on':''}" aria-haspopup="menu" aria-expanded="${V.menu===f}" ${A('menu',W+'|'+f)}>${lab} <span class="chev">▾</span></button>${V.menu===f?opts(f,t):''}</span>`};
+ const up=flat.filter(n=>n.delay).length,dn=Math.min(5,up),any=Object.keys(S.busy).length;
+ const it=(a,t,d,x='')=>`<button class="mi" role="menuitem" ${a} ${x}><span class="grow"><b>${t}</b><br><span class="small mute">${d}</span></span></button>`;
+ const tm=`<div class="menu right" role="menu" style="max-height:380px"><div class="small mute" style="padding:5px 9px">测下面列出的 ${flat.length} 个节点</div>${it(A('test',W+'|delay'),'全部测速',`Ping 和延迟，延迟测「${g.main}」`)}${(g.sites||[]).filter(x=>x!==g.main).map(x=>it(A('test',W+'|site|'+x),x,`经每个节点打开 ${x}，看能不能用`)).join('')}${it(A('bw',W),'测下载…',`延迟最低的 ${dn} 个，先看会用多少流量`,dn?'':'disabled')}<div class="sep"></div>${it(A('sites',W),'测速站点…','换主站点，添加或移除')}</div>`;
+ const site=flat.some(n=>n.site!=null)||any&&Object.values(S.busy).includes('site'),down=flat.some(n=>n.down!=null)||Object.values(S.busy).includes('down');
+ const cols=`grid-template-columns:${o.kind==='many'||o.kind==='order'?'18px ':''}minmax(0,1fr) 62px 60px${site?' 66px':''}${down?' 72px':''} 14px`;
+ const h=(k,t,c='e')=>`<button class="${c} ${S.sort===k?'on':''}" ${A('sort',k)} aria-label="按${t}排序">${t}${S.sort===k?(k==='down'?' ↓':' ↑'):''}</button>`;
+ const val=(n,k,f)=>S.busy[n.name]===k?'<span class="skel"></span>':f;
+ const cr=o.kind==='one'&&cur(g);let i=-1;
+ const rowH=n=>{i++;const p=g.p,at=o.kind==='order'?p.order.indexOf(n.name):o.kind==='many'?p.nodes.indexOf(n.name):-1,on=cr&&cr.name===n.name;
+  const body=`${o.kind==='many'||o.kind==='order'?`<span class="tag ${at>=0?'on':''}">${at<0?'':o.kind==='order'?at+1:p.exNode?'✕':'✓'}</span>`:''}<span style="min-width:0"><span class="row" style="gap:7px">${flag(n)}<span class="b cut" style="font-size:13px;${o.kind==='many'&&p.exNode&&at>=0?'text-decoration:line-through':''}">${n.name}</span></span><span class="small mute cut" style="display:block;margin-top:1px">${loc(n)} ${[n.name.includes(PLACES[n.cc][0])||S.group==='cc'?'':PLACES[n.cc][0],n.type,o.hideProv||S.group==='prov'?'':PROVS[n.prov],n.udp?'':'不支持 UDP'].filter(Boolean).join(' · ')}</span></span><span class="num e ${n.ping?'':'mute'}">${val(n,'delay',n.ping?n.ping+' ms':'—')}${dots(n)}</span><span class="e">${val(n,'delay',ms(n.delay))}</span>${site?`<span class="e">${val(n,'site',n.site==null?'<span class="mute">—</span>':n.site?ms(n.site):'<span class="bad">打不开</span>')}</span>`:''}${down?`<span class="e num b">${val(n,'down',n.down==null?'<span class="mute">—</span>':n.down+' <small class="mute">MB/s</small>')}</span>`:''}<span>${on?(p.mode==='fixed'?'✓':'◆'):''}</span>`;
+  return o.kind==='browse'?`<div class="nr" style="${cols}">${body}</div>`:`<button class="nr ${on?'cur':''} ${V.hi===i?'hi':''}" style="${cols}" ${o.kind==='one'?(on?'aria-current="true"':''):`role="checkbox" aria-checked="${at>=0}"`} ${A('choose',n.name)}>${body}</button>`};
+ let top='';
+ if(o.kind==='one'&&!V.q){const a=fastest(g.p),ar=(m,t,d)=>`<button class="nr ${g.p.mode===m?'cur':''}" style="grid-template-columns:16px minmax(0,1fr) 14px" ${A('auto2',m)}><span style="text-align:center">${m==='auto'?'⚡︎':'≡'}</span><span class="cut"><b style="font-size:13px">${t}</b> <span class="mute">${d}</span></span><span>${g.p.mode===m?'✓':''}</span></button>`;
+  top=ar('auto','自动最快',a?`在 ${cand(g.p).length} 个里选，现在会用 ${a.name}`:'范围里没有可用节点')+(g.p.order.length?ar('order','顺序选择',g.p.order.join(' → ')):'')}
+ const dirty=V.q||V.cc.length||V.prov.length||V.type.length||V.alive||V.udp;
+ return`<div class="tb"><input class="search" type="search" placeholder="搜索节点" aria-label="搜索节点" value="${esc(V.q)}" data-i="${W}" data-k="q:${W}">${fb('cc','地区')}${o.hideProv?'':fb('prov','来源')}${fb('type','协议')}<button class="f ${V.alive?'on':''}" aria-pressed="${V.alive}" ${A('flag',W+'|alive')}>能用的</button><button class="f ${V.udp?'on':''}" aria-pressed="${V.udp}" ${A('flag',W+'|udp')}>UDP</button><span class="grow"></span><span class="mw"><button class="btn" aria-haspopup="menu" aria-expanded="${V.menu==='test'}" ${A('menu',W+'|test')} ${any?'disabled':''}>${any?'测速中…':'测速 ▾'}</button>${V.menu==='test'?tm:''}</span></div>
+ <div class="nh" style="${cols}">${o.kind==='many'||o.kind==='order'?'<span></span>':''}<span class="row" style="gap:14px">${h('name','名称','')}${h('src','来源顺序','')}<span class="mw"><button aria-haspopup="menu" aria-expanded="${V.menu==='group'}" ${A('menu',W+'|group')}>${GROUPS[S.group]} <span class="chev">▾</span></button>${V.menu==='group'?`<div class="menu" style="min-width:130px">${Object.entries(GROUPS).map(([k,t])=>`<button class="mi" role="menuitemradio" aria-checked="${S.group===k}" ${A('group',W+'|'+k)}><span class="ck">${S.group===k?'✓':''}</span>${t}</button>`).join('')}</div>`:''}</span><span class="num" style="font-weight:500">${flat.length} 个</span></span>${h('ping','Ping')}${h('delay',g.main==='URL'?'延迟':g.main)}${site?h('site',S.site||'站点'):''}${down?h('down','下载'):''}<span></span></div>
+ ${top}<div class="scroll" data-s="${W}">${o.kind==='order'&&g.p.order.length&&!V.q?`<div class="gh"><span>备用顺序 · ${g.p.order.length}</span></div><div style="padding:0 18px">${orderRows(g)}</div><div class="gh"><span>点击加入</span></div>`:''}${vs.map(([k,l])=>(k?`<div class="gh"><span>${gname(k)}</span><span class="num mute" style="font-weight:500">${l.length} 个 · 最快 ${Math.min(...l.filter(n=>n.delay).map(n=>n.delay))===Infinity?'—':Math.min(...l.filter(n=>n.delay).map(n=>n.delay))+' ms'}</span></div>`:'')+l.map(rowH).join('')).join('')}${flat.length?'':`<div class="mute" style="padding:34px;text-align:center">没有符合条件的节点${dirty?`<br><button class="btn" style="margin-top:10px" ${A('reset',W)}>清除筛选</button>`:''}</div>`}</div>`}
+const pkOpts=()=>{const k=S.pk,g=grp(k.gid);return{kind:k.kind,gid:k.gid,base:k.kind==='many'?NODES.filter(n=>inScope(g.p,n)):k.kind==='order'?NODES.filter(n=>!g.p.order.includes(n.name)):NODES}};
+function siteLine(g){const n=cur(g);if(!n)return'';return`<div class="note row" style="gap:14px"><span>经 ${n.name}</span>${g.sites.map((x,i)=>`<span class="num">${x===g.main?'<b style="color:var(--ink)">'+x+'</b>':x} ${ms(n.delay&&Math.round(n.delay*(1+i*.28)))}</span>`).join('')}<span class="grow"></span><button class="link" ${A('sites','pk')}>测速站点…</button></div>`}
+function bwView(k){const l=view(k.V,k.base).flatMap(x=>x[1]).filter(n=>n.delay).sort((a,b)=>a.delay-b.delay).slice(0,5),c=S.cap||20;
+ return`<div class="scroll" style="padding:6px 22px"><div class="mute">经延迟最低的 ${l.length} 个节点各下载一个测速文件，比较真实的下载速度。</div><div class="sr" style="margin:14px 0"><span style="width:110px">每个最多下载</span>${seg('cap',[['10','10 MB'],['20','20 MB'],['50','50 MB']],String(c))}<b class="num">最多用 ${l.length*c} MB 流量</b></div>${l.map(n=>`<div class="sr" style="border-bottom:1px solid var(--hair2)">${flag(n)}<b class="grow">${n.name}</b><span class="mute">${PROVS[n.prov]}</span>${ms(n.delay)}</div>`).join('')}</div><div class="pf"><span>流量算在各节点的套餐里。</span><button class="btn main" ${A('test','pk|down')}>开始测</button></div>`}
+function sitesView(g){return`<div class="scroll" style="padding:6px 22px"><div class="mute">节点的延迟按主站点测，自动最快也按它选。其余站点经当前节点测来参考，也可以单独测全部节点。</div><div style="margin-top:10px">${g.sites.map(x=>`<div class="sr" style="border-bottom:1px solid var(--hair2);min-height:40px"><button class="row grow" role="radio" aria-checked="${x===g.main}" ${A('smain',x)}><span class="tag ${x===g.main?'on':''}" style="border-radius:50%">${x===g.main?'✓':''}</span><b>${x==='URL'?'默认测速页':x}</b>${x===g.main?'<span class="small mute">主站点</span>':''}</button><button class="link" ${A('sdel',x)} ${x===g.main?'disabled':''}>移除</button></div>`).join('')}</div><div class="row" style="margin-top:14px"><input class="search" style="width:280px" id="newsite" placeholder="添加网址，比如 claude.ai" aria-label="添加测速站点" data-k="newsite"><button class="btn" ${A('sadd')}>添加</button><button class="link" ${A('sreset')}>恢复默认</button></div></div>`}
+function picker(enter){const L=$('#layer'),k=S.pk;
+ if(S.dlg){const g=grp(S.dlg);L.hidden=false;L.className=enter?'enter':'';L.innerHTML=`<div class="dlg" role="alertdialog" aria-modal="true" aria-label="锁定出口"><b style="font-size:16px">锁定「${g.name}」的出口</b><div class="mute" style="margin-top:8px">这个路由组的流量只走节点。下面这些时候，它的连接会断开，不会改走本机网络：</div><ul class="mute" style="padding-left:18px"><li>节点全部连不上时</li><li>关闭接管时：其他流量照常直连，只有它被拦下</li><li>全局或直连模式下，它仍走自己的节点</li></ul>${S.tun?'':'<div class="okay small">没开 TUN 时，只管得住跟随系统代理的应用。</div>'}<div class="row" style="justify-content:flex-end;margin-top:16px"><button class="btn" ${A('dlgno')}>取消</button><button class="btn main" ${A('dlgyes')}>锁定</button></div></div>`;return}
+ if(!k){L.hidden=true;L.innerHTML='';return}
+ L.hidden=false;L.className=enter?'enter':'';const g=grp(k.gid),b=k.kind==='browse';k.base=k.kind==='browse'?{kind:'browse',base:NODES.filter(n=>n.prov===S.prov)}:pkOpts();
+ const t=k.sub==='bw'?'测下载速度':k.sub==='sites'?`${b?'提供商':g.name} · 测速站点`:{one:`${g.id==='default'&&S.mode==='global'?'全部流量':g.name}走哪个节点`,many:`${g.name} · 自动最快在哪些节点里选`,order:`${g.name} · 顺序选择`}[k.kind];
+ const f=b?'':{one:g.lock?'<span>🔒︎ 出口已锁定：节点不通时断开，不改走直连。</span>':g.p.direct?'<span>现在直接连接。点一个节点就改为走它。</span>':g.p.mode==='fixed'?`<span>现在选定 ${g.p.fixed}。点「自动最快」恢复自动。</span>`:S.mode==='global'?'<span>全局模式用的就是「其他流量」的节点，回到规则模式后也是它。</span>':'<span>点一个节点就选定它，不再自动切换。</span>',many:`<span class="row">${seg('exN',[['','只用勾选的'],['1','排除勾选的']],g.p.exNode?'1':'')}<span>${g.p.nodes.length?`已勾 ${g.p.nodes.length} 个，订阅更新后按名字保留`:'一个都不勾，就是范围里的全部节点'}</span></span>`,order:'<span>一直用排在最前的；不通就用下一个，恢复后回到第 1 位。</span>'}[k.kind];
+ L.innerHTML=`<div class="pick ${enter?'enter':''}" role="dialog" aria-modal="true" aria-label="${t}"><div class="grab" aria-hidden="true"><i></i></div><div class="ph">${k.sub?`<button class="link" style="font-size:17px;line-height:1" ${A(b?'close':'back')} aria-label="返回">‹</button>`:sw(g.id)}<b class="grow cut" style="font-size:15px">${t}</b><button class="link" ${A('close')} aria-label="关闭">✕</button></div>${k.sub==='bw'?bwView(k):k.sub==='sites'?sitesView(g):`${nodeUI(k.V,k.base).replace('<div class="nh"',(k.kind==='one'?siteLine(g):'')+'<div class="nh"')}<div class="pf">${f}${k.kind==='one'?(S.page==='routes'?'':`<button class="link" ${A('cfg',k.gid)}>设置策略 ›</button>`):`<button class="btn main" ${A('close')}>完成</button>`}</div>`}</div>`}
+
+/* ---- render, events ---- */
+function bar(){const on=S.sys||S.tun;$('#bar').innerHTML=`<span class="seg" role="navigation" aria-label="页面">${[['home','代理'],['log','活动'],['prov','提供商'],['routes','路由组']].map(([v,t])=>`<button class="${S.page===v?'on':''}" ${S.page===v?'aria-current="page"':''} ${A('page',v)}>${t}</button>`).join('')}</span><span class="row"><span class="pill"><i class="dot ${on?S.mode==='rule'?'':'warn':'off'}"></i>${on?S.mode==='global'?'全局模式':S.mode==='direct'?'直连模式':'正常':'未接管'}</span><button class="link" ${A('na','设置')}>⚙︎ 设置</button></span>`}
+function render(enter){const a=document.activeElement,k=a?.dataset?.k,sel=a?.tagName==='INPUT'?[a.selectionStart,a.selectionEnd]:0,sc={};document.querySelectorAll('[data-s]').forEach(e=>sc[e.dataset.s]=e.scrollTop);
+ bar();if(S.page==='home')home();else $('#page').innerHTML={log:logPage,prov:provPage,routes:routesPage}[S.page]();
+ picker(enter);
+ $('#ctl').innerHTML=`<span>原型</span><span>看看这些状态</span><button class="btn" ${A('demo','tun')}>只开 TUN</button><button class="btn" ${A('demo','global')}>全局模式</button><button class="btn" ${A('demo','direct')}>直连模式</button><button class="btn" ${A('demo','lock')}>全局 + 锁定的组</button><button class="btn" ${A('demo','reset')}>复原</button>`;
+ document.querySelectorAll('[data-s]').forEach(e=>{if(!enter&&sc[e.dataset.s])e.scrollTop=sc[e.dataset.s]});
+ if(enter){($('#layer .search')||$('#layer .btn.main')||$('#layer button'))?.focus({preventScroll:true});const c=$('#layer .scroll .nr.cur');if(c){const b=c.closest('.scroll');b.scrollTop=Math.max(0,c.offsetTop-b.offsetTop-84)}}else if(k){const scope=S.pk||S.dlg?$('#layer'):document,e=[...scope.querySelectorAll('[data-k]')].find(x=>x.dataset.k===k);if(e){e.focus({preventScroll:true});if(sel)e.setSelectionRange(...sel)}}}
+let tt;function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),2200)}
+let scale=1;
+function openPick(kind,gid,el,sub){S.pk={kind,gid,sub,V:kind==='browse'?S.pv:newV(),from:el.dataset.k};render(true)}
+function closePick(){const f=S.pk?.from,el=$('.pick'),go=()=>{S.pk=null;render();[...document.querySelectorAll('[data-k]')].find(x=>x.dataset.k===f)?.focus({preventScroll:true})};
+ if(!el||matchMedia('(prefers-reduced-motion:reduce)').matches)return go();S.pk=null;render();const L=$('#layer');L.hidden=false;L.className='';L.style.pointerEvents='none';L.append(el);const an=el.animate([{transform:el.style.transform||'none'},{transform:'translateY(100%)'}],{duration:190,easing:'ease-in'});L.animate([{background:'rgba(10,9,8,.26)'},{background:'rgba(10,9,8,0)'}],190);
+ const end=()=>{L.style.pointerEvents='';if(!S.pk&&!S.dlg&&el.isConnected){L.innerHTML='';L.hidden=true}};an.onfinish=end;setTimeout(end,260);[...document.querySelectorAll('#page [data-k]')].find(x=>x.dataset.k===f)?.focus({preventScroll:true})}
+const flip=(l,v)=>{const i=l.indexOf(v);i<0?l.push(v):l.splice(i,1)};
+const VV=w=>w==='pv'?S.pv:S.pk.V;
+function test(w,kind,site){const V=VV(w),o=w==='pv'||S.pk?.kind==='browse'?{base:NODES.filter(n=>n.prov===S.prov)}:pkOpts();if(S.pk?.kind==='browse')S.pk=null;else if(S.pk)S.pk.sub='';let l=view(V,o).flatMap(x=>x[1]);V.menu='';
+ if(kind==='down')l=l.filter(n=>n.delay).sort((a,b)=>a.delay-b.delay).slice(0,5);
+ if(kind==='site'){S.site=site;NODES.forEach(n=>n.site=null)}
+ if(!l.length)return render();l.forEach(n=>S.busy[n.name]=kind);render();
+ l.forEach((n,i)=>setTimeout(()=>{delete S.busy[n.name];const j=.9+Math.random()*.2;
+  if(kind==='delay'&&n.delay){n.ping=Math.round(n.ping*j);n.delay=Math.round(n.delay*j);n.hist=[...n.hist.slice(1),n.delay]}
+  if(kind==='site')n.site=!n.delay||(n.cc==='HK'&&/Claude|OpenAI/.test(site))?0:Math.round(n.delay*(1.3+Math.random()*.4));
+  if(kind==='down')n.down=Math.round(n.speed*j*10)/10;
+  if(i===l.length-1){S.busy={};S.sort=kind}render()},kind==='down'?700*(i+1):350+i*45))}
+function set(gid,f,msg){const g=grp(gid);f(g.p);if(msg)toast(`${g.name}：${msg}`)}
+const ACT={
+ page(v){S.page=v;S.x='';S.logG='';S.pk=null;$('#page').innerHTML='';render()},
+ x(v){S.x=v;render()},mode(v){S.mode=v;if(v==='direct'&&S.x!=='take')S.x='';render()},sys(){S.sys=!S.sys;render()},tun(){S.tun=!S.tun;render()},
+ pick(v,e){openPick('one',v,e)},many(v,e){openPick('many',v,e)},order(v,e){openPick('order',v,e)},close(){closePick()},
+ auto(v){set(v,p=>{p.direct=false;p.mode='auto'},'自动选最快');render()},direct(v){set(v,p=>p.direct=!p.direct);render()},
+ auto2(m){set(S.pk.gid,p=>{p.mode=m;p.direct=false},m==='auto'?'自动选最快':'按顺序选择');closePick()},
+ choose(n){const k=S.pk,g=grp(k.gid);if(k.kind==='one'){set(k.gid,p=>{p.direct=false;p.mode='fixed';p.fixed=n},`选定 ${n}`);closePick()}else{flip(k.kind==='many'?g.p.nodes:g.p.order,n);render()}},
+ cfg(v){const l=S.page==='log'||!S.pk;S.page='routes';S.gid=v;S.rt=l?'1':'';S.x='';S.pk=null;$('#page').innerHTML='';render()},
+ log(v){S.page='log';S.logG=v;S.x='';S.pk=null;$('#page').innerHTML='';render()},
+ gid(v){S.gid=v;render()},prov(v){S.prov=v;S.pv=newV();render()},
+ rt(v){S.rt=v;render()},take(){if(S.sys||S.tun){S.was=[S.sys,S.tun];S.sys=S.tun=false}else[S.sys,S.tun]=S.was||[true,false];render()},
+ strat(m){const g=grp(S.gid),n=cur(g);g.p.direct=m==='direct';if(g.p.direct)return render();g.p.mode=m;if(m==='fixed'&&!node(g.p.fixed))g.p.fixed=n?.name||NODES[0].name;if(m==='order'&&!g.p.order.length&&n)g.p.order=[n.name];render()},
+ scR(v){const p=grp(S.gid).p;v?flip(p.regions,v):p.regions=[];render()},scP(v){const p=grp(S.gid).p;v?flip(p.provs,v):p.provs=[];render()},
+ by(v){grp(S.gid).p.by=v;render()},clr(v){grp(v).p.nodes=[];render()},
+ up(v){const[g,i]=v.split('|'),o=grp(g).p.order;[o[i-1],o[i]]=[o[i],o[i-1]];render()},dn(v){const[g,i]=v.split('|');ACT.up(g+'|'+(+i+1))},rm(v){const[g,i]=v.split('|');grp(g).p.order.splice(+i,1);render()},
+ mn(v){S.mn=S.mn===v?'':v;render()},herog(v){S.hero=v;S.mn='';render()},pause(){S.pause=!S.pause;render()},range(v){S.range=v;render()},
+ lock(v){const g=grp(v);S.mn='';if(g.lock){g.lock=false;render()}else{S.dlg=v;render(true)}},dlgno(){S.dlg=null;render()},dlgyes(){grp(S.dlg).lock=true;S.dlg=null;render()},
+ mv(d){const i=G.findIndex(g=>g.id===S.gid),j=i+ +d;[G[i],G[j]]=[G[j],G[i]];S.mn='';render()},
+ exP(v){grp(S.gid).p.exProv=!!v;render()},exN(v){grp(S.pk.gid).p.exNode=!!v;render()},every(v){grp(S.gid).p.every=+v;render()},cap(v){S.cap=+v;render()},
+ bw(w,e){if(w==='pv')openPick('browse','default',e,'bw');else{S.pk.sub='bw';S.pk.V.menu='';render()}S.pv.menu=''},sites(w,e){if(w==='pv')openPick('browse','default',e,'sites');else{S.pk.sub='sites';S.pk.V.menu='';render()}S.pv.menu=''},back(){S.pk.sub='';render()},
+ smain(x){grp(S.pk.gid).main=x;render()},sdel(x){const g=grp(S.pk.gid);g.sites=g.sites.filter(y=>y!==x);render()},sadd(){const v=$('#newsite').value.trim(),g=grp(S.pk.gid);if(v&&!g.sites.includes(v))g.sites.push(v);$('#newsite').value='';render()},sreset(){const g=grp(S.pk.gid);g.sites=['URL',...g.site];g.main='URL';render()},
+ menu(v){const[w,m]=v.split('|'),V=VV(w);V.menu=V.menu===m?'':m;render()},
+ flt(v){const[w,f,k]=v.split('|'),V=VV(w);k?flip(V[f],k):(V[f]=[],V.menu='');V.hi=-1;render()},
+ flag(v){const[w,f]=v.split('|');VV(w)[f]=!VV(w)[f];render()},
+ group(v){const[w,k]=v.split('|');S.group=k;VV(w).menu='';render()},sort(k){S.sort=k;render()},
+ reset(w){const n=newV();w==='pv'?S.pv=n:S.pk.V=n;render()},
+ test(v){const[w,k,s]=v.split('|');test(w,k,s)},
+ demo(v){S.pk=null;S.page='home';S.x='';if(!$('#board'))$('#page').innerHTML='';if(v==='tun'){S.sys=false;S.tun=true}else if(v==='global'||v==='direct'){S.mode=v;grp('ai').lock=false}else if(v==='lock'){S.mode='global';grp('ai').lock=true}else{grp('ai').lock=false;S.hero='default';S.sys=true;S.tun=false;S.mode='rule'}render()},
+ na(v){toast(v+'：原型里没有做')}};
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');const V=S.pk?S.pk.V:S.pv;
+ if(b){if(b.disabled)return;if(S.pk&&!$('#layer').contains(b))S.pk=null;if(S.mn&&!['mn','herog','mv','lock'].includes(b.dataset.a))S.mn='';ACT[b.dataset.a](b.dataset.v,b);return}
+ if(S.dlg&&e.target.id==='layer')return ACT.dlgno();if(S.pk&&e.target.id==='layer')return closePick();if(S.mn&&!e.target.closest('.menu')){S.mn='';return render()}
+ if(V.menu&&!e.target.closest('.menu')){V.menu='';render()}});
+document.addEventListener('input',e=>{const w=e.target.dataset.i;if(e.target.dataset.t){S.test=e.target.value;if(!e.isComposing)render();return}if(w){VV(w).q=e.target.value;VV(w).hi=-1;if(!e.isComposing)render()}});
+document.addEventListener('compositionend',e=>{if(e.target.dataset.i||e.target.dataset.t)render()});
+document.addEventListener('keydown',e=>{if(e.isComposing)return;
+ if(e.key==='Escape'){const V=S.pk?S.pk.V:S.pv;if(S.dlg)ACT.dlgno();else if(S.mn){S.mn='';render()}else if(V.menu){V.menu='';render()}else if(S.pk?.sub&&S.pk.kind!=='browse')ACT.back();else if(S.pk)closePick();else if(S.x){S.x='';render()}e.preventDefault();return}
+ if(e.key==='Enter'&&e.target.id==='newsite')return ACT.sadd();
+ const rd=e.target.closest?.('[role=radiogroup] .card');if(rd&&/^Arrow/.test(e.key)){e.preventDefault();const l=MODES.map(m=>m[0]),i=l.indexOf(rd.dataset.v)+(/Right|Down/.test(e.key)?1:2);ACT.mode(l[i%3]);$('.card.on').focus();return}
+ if(!S.pk&&!S.dlg)return;
+ if(e.key==='Tab'){const f=[...$('#layer').querySelectorAll('button:not(:disabled),input')],a=document.activeElement;if(e.shiftKey&&a===f[0]){f.at(-1).focus();e.preventDefault()}else if(!e.shiftKey&&a===f.at(-1)){f[0].focus();e.preventDefault()}return}
+ if(e.target.dataset?.i!=='pk')return;const l=view(S.pk.V,pkOpts()).flatMap(x=>x[1]),V=S.pk.V;
+ if(e.key==='ArrowDown'||e.key==='ArrowUp'){V.hi=Math.max(0,Math.min(l.length-1,V.hi+(e.key==='ArrowDown'?1:-1)));render();$('.nr.hi')?.scrollIntoView({block:'nearest'});e.preventDefault()}
+ if(e.key==='Enter'&&l[V.hi])ACT.choose(l[V.hi].name)});
+let dr;document.addEventListener('pointerdown',e=>{const g=e.target.closest('.grab');if(g){dr={y:e.clientY,el:$('.pick'),d:0};g.setPointerCapture(e.pointerId)}});
+document.addEventListener('pointermove',e=>{if(dr){dr.d=Math.max(0,(e.clientY-dr.y)/scale);dr.el.style.transform=`translateY(${dr.d}px)`}});
+document.addEventListener('pointerup',()=>{if(!dr)return;const x=dr;dr=null;if(x.d>110)closePick();else x.el.style.transform=''});
+let dg='';document.addEventListener('dragstart',e=>{dg=e.target.dataset?.g||''});document.addEventListener('dragover',e=>{const t=e.target.closest?.('.gitem[draggable=true]');document.querySelectorAll('.over').forEach(x=>x.classList.remove('over'));if(dg&&t){t.classList.add('over');e.preventDefault()}});
+document.addEventListener('drop',e=>{const t=e.target.closest?.('.gitem[draggable=true]');if(dg&&t&&t.dataset.g!==dg){const g=grp(dg);G.splice(G.indexOf(g),1);G.splice(G.indexOf(grp(t.dataset.g)),0,g)}dg='';render()});
+function fit(){scale=Math.min(1.25,(innerWidth-24)/1060,(innerHeight-20)/812);const s=$('#stage');s.style.transform=`scale(${scale})`;s.style.left=(innerWidth-1060*scale)/2+'px';s.style.top=Math.max(8,(innerHeight-812*scale)/2)+'px'}
+addEventListener('resize',fit);matchMedia('(prefers-color-scheme:dark)').addEventListener('change',()=>render());fit();render();
+</script>
+</body>
+</html>

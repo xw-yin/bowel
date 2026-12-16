@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -344,7 +345,7 @@ func (c *checker) palette(key string, v any) {
 }
 
 // Contrast is WCAG's contrast ratio of a and b.
-func Contrast(a, b ui.Color) float64 {
+func Contrast(a, b style.Color) float64 {
 	la, lb := luminance(a), luminance(b)
 	if la < lb {
 		la, lb = lb, la
@@ -352,7 +353,7 @@ func Contrast(a, b ui.Color) float64 {
 	return (la + .05) / (lb + .05)
 }
 
-func luminance(c ui.Color) float64 {
+func luminance(c style.Color) float64 {
 	ch := func(v uint8) float64 {
 		s := float64(v) / 255
 		if s <= .03928 {
@@ -607,7 +608,10 @@ func (c *checker) layerScale(path string, v any) {
 	}
 }
 
-var whenKeys = []string{"dark", "minWidth", "maxWidth", "minHeight", "platform", "tabBar", "motion"}
+var whenKeys = []string{"dark", "minWidth", "maxWidth", "minHeight", "maxHeight", "platform", "tabBar", "motion", "on", "cell"}
+
+// cellNames are the board's cells, for when.cell.
+var cellNames = []string{"hero", "map", "mode", "takeover", "groups", "traffic", "apps", "events"}
 
 func (c *checker) when(path string, v any) {
 	o, ok := v.(*Obj)
@@ -619,13 +623,17 @@ func (c *checker) when(path string, v any) {
 		val := o.M[k]
 		p := join(path, k)
 		switch k {
-		case "dark", "tabBar", "motion":
+		case "dark", "tabBar", "motion", "on":
 			if _, ok := val.(bool); !ok {
 				c.err(p, "must be true or false")
 			}
-		case "minWidth", "maxWidth", "minHeight":
+		case "minWidth", "maxWidth", "minHeight", "maxHeight":
 			if _, ok := val.(float64); !ok {
 				c.err(p, "must be a number of DIPs")
+			}
+		case "cell":
+			if s, ok := val.(string); !ok || !slices.Contains(cellNames, s) {
+				c.err(p, "must be one of %q", cellNames)
 			}
 		case "platform":
 			if s, ok := val.(string); !ok || (s != "desktop" && s != "mobile") {
@@ -639,7 +647,8 @@ func (c *checker) when(path string, v any) {
 
 // adornTargets are the controls a pack may adorn. The desktop has no
 // tab-bar (Android's bottom tab bar); it checks it and draws nothing there.
-var adornTargets = []string{"tab-track", "status-pill", "round-button", "primary-button", "tab-bar"}
+var adornTargets = []string{"tab-track", "status-pill", "round-button", "primary-button", "tab-bar",
+	"cell", "button", "picked", "exit", "pill", "switch-track", "switch-knob"}
 
 func (c *checker) adorn() {
 	v := c.p.raw.Get("adorn")
@@ -718,7 +727,7 @@ const (
 
 // kindFields are each kind's own fields.
 var kindFields = map[string][]string{
-	"rect":      {"size", "radius", "fill", "stroke", "width", "origin"},
+	"rect":      {"size", "radius", "cut", "fill", "stroke", "width", "origin"},
 	"circle":    {"r", "fill", "stroke", "width"},
 	"path":      {"d", "fill", "stroke", "width", "cap", "join", "dash"},
 	"line":      {"to", "width", "color", "cap"},
@@ -801,6 +810,19 @@ func (c *checker) item(path string, v any, cx ctx) {
 		f("fill", tPaint)
 		f("stroke", tPaint)
 		f("width", tLength)
+		if a, ok := o.Get("cut").([]any); ok {
+			if len(a) != 4 {
+				c.err(join(path, "cut"), "must be a length, or four: top left, top right, bottom right, bottom left")
+			}
+			for i, v := range a {
+				c.value(idx(join(path, "cut"), i), v, tLength, cx)
+			}
+		} else {
+			f("cut", tLength)
+		}
+		if fo, ok := o.Get("fill").(*Obj); ok && o.Has("cut") && fo.Has("radial") {
+			c.err(join(path, "fill"), "a rect with cut corners takes a color or a linear gradient")
+		}
 		enum("origin", "center", "top-left")
 	case "circle":
 		f("r", tLength)

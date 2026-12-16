@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -323,21 +324,21 @@ func (d *drawer) boolean(v any) bool {
 
 // color is v as a color: fixed, a palette token, a skin color or a
 // parameter, each with an optional alpha.
-func (d *drawer) color(v any) ui.Color {
+func (d *drawer) color(v any) style.Color {
 	c, _ := d.colorErr(v, 0)
 	return c
 }
 
 var errNoColor = errors.New("no color")
 
-func (d *drawer) colorErr(v any, depth int) (ui.Color, error) {
+func (d *drawer) colorErr(v any, depth int) (style.Color, error) {
 	v = d.res(v)
-	if c, ok := v.(ui.Color); ok {
+	if c, ok := v.(style.Color); ok {
 		return c, nil
 	}
 	s, ok := v.(string)
 	if !ok {
-		return ui.Color{}, errNoColor
+		return style.Color{}, errNoColor
 	}
 	if !strings.HasPrefix(s, "$") {
 		return fixedColor(s)
@@ -345,12 +346,12 @@ func (d *drawer) colorErr(v any, depth int) (ui.Color, error) {
 	name, alpha, hasAlpha := strings.Cut(s[1:], "@")
 	c, err := d.named(name, depth)
 	if err != nil {
-		return ui.Color{}, err
+		return style.Color{}, err
 	}
 	if hasAlpha {
 		a, err := parseAlpha(alpha)
 		if err != nil {
-			return ui.Color{}, err
+			return style.Color{}, err
 		}
 		c = c.Alpha(a)
 	}
@@ -359,14 +360,14 @@ func (d *drawer) colorErr(v any, depth int) (ui.Color, error) {
 
 // named is the color called name: a parameter, the app's, the palette's,
 // or the skin's own.
-func (d *drawer) named(name string, depth int) (ui.Color, error) {
+func (d *drawer) named(name string, depth int) (style.Color, error) {
 	if depth > 8 {
-		return ui.Color{}, fmt.Errorf("$%s refers back to itself", name)
+		return style.Color{}, fmt.Errorf("$%s refers back to itself", name)
 	}
 	if pname, ok := strings.CutPrefix(name, "param."); ok {
 		pv, ok := d.param(pname)
 		if !ok {
-			return ui.Color{}, fmt.Errorf("$param.%s: no such parameter", pname)
+			return style.Color{}, fmt.Errorf("$param.%s: no such parameter", pname)
 		}
 		return d.colorErr(pv, depth+1)
 	}
@@ -391,13 +392,13 @@ func (d *drawer) named(name string, depth int) (ui.Color, error) {
 	if name == "onAccent" && d.pal != nil {
 		return d.pal.Paper, nil
 	}
-	return ui.Color{}, fmt.Errorf("$%s: no such color", name)
+	return style.Color{}, fmt.Errorf("$%s: no such color", name)
 }
 
 // paint is a fill or a stroke: a color or a gradient.
 type paint struct {
 	ok     bool
-	c      ui.Color
+	c      style.Color
 	linear *ui.LinearGradient
 	radial *radial
 }
@@ -478,12 +479,24 @@ func (d *drawer) cond(v any) bool {
 			if f, _ := val.(float64); d.H < float32(f) {
 				return false
 			}
+		case "maxHeight":
+			if f, _ := val.(float64); d.H >= float32(f) {
+				return false
+			}
 		case "platform":
 			plat := d.env.Platform
 			if plat == "" {
 				plat = "desktop"
 			}
 			if s, _ := val.(string); s != plat {
+				return false
+			}
+		case "on":
+			if b, _ := val.(bool); b != d.env.On {
+				return false
+			}
+		case "cell":
+			if s, _ := val.(string); s != d.env.Cell {
 				return false
 			}
 		case "tabBar":

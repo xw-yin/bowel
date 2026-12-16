@@ -15,8 +15,10 @@ import (
 // submenu, and, for a connection a rule of the user's matched, taking it
 // out.
 func TestActivityRouteMenu(t *testing.T) {
-	u := actUI()
-	u.snap.Settings.Rules = []routes.UserRule{{Kind: routes.KindSuffix, Value: "anthropic.com", Route: "ai"}}
+	u := actUI(t)
+	u.snap.Update(func(s *Snapshot) {
+		s.Settings.Rules = []routes.UserRule{{Kind: routes.KindSuffix, Value: "anthropic.com", Route: "ai"}}
+	})
 	tt := ui.NewTester(u.view, 1060, 760)
 	tt.Advance(time.Second)
 	if err := tt.Click("api.anthropic.com:443"); err != nil {
@@ -45,26 +47,27 @@ func TestActivityRouteMenu(t *testing.T) {
 // TestRoutesShowMine: a group's detail counts the user's rules in, and
 // the list offers to manage them, at the group open.
 func TestRoutesShowMine(t *testing.T) {
-	u := fixtureUI()
-	for i := range u.snap.Routes {
-		if u.snap.Routes[i].ID == "ai" {
-			u.snap.Routes[i].Mine = 2
-			u.snap.Routes[i].Rules += 2
+	u := windowFixture(t)
+	for i := range u.snap.Peek().Routes {
+		if u.snap.Peek().Routes[i].ID == "ai" {
+			u.snap.Update(func(s *Snapshot) { s.Routes[i].Mine = 2 })
+			u.snap.Peek().Routes[i].Rules += 2
 		}
 	}
-	u.home.x, u.home.sub = "routes", "ai"
+	u.cellX().Set("routes")
+	u.cellSub().Set("ai")
 	tt := ui.NewTester(u.view, 1180, 760)
 	tt.Advance(2 * time.Second)
 	if !hasTextPart(tt, "含你加的 2 条") {
 		t.Errorf("no count of the user's rules: %q", tt.Texts())
 	}
 	shot(t, tt, "home-routes-mine")
-	// 路由组, the tab, is gone: what led there opens the group here.
-	u.page = "activity"
+	// 路由组 is a top-level tab on desktop: openRoutes goes straight there.
+	u.page.Set("activity")
 	u.openRoutes("ai", "")
 	tt.Advance(time.Second)
-	if u.page != "home" || u.home.x != "routes" || u.home.sub != "ai" || u.routes.group != "ai" {
-		t.Errorf("openRoutes went to %q, %q/%q", u.page, u.home.x, u.home.sub)
+	if u.page.Peek() != "routes" || u.cellSub().Peek() != "ai" || u.routes.group.Peek() != "ai" {
+		t.Errorf("openRoutes went to %q, %q/%q", u.page.Peek(), u.cellX().Peek(), u.cellSub().Peek())
 	}
 }
 
@@ -107,7 +110,7 @@ func TestActivityAppMenu(t *testing.T) {
 	app := routes.AppOf("/Applications/Claude.app/Contents/MacOS/Claude")
 	item := "让 " + app + " 的所有连接走…"
 	open := func(t *testing.T) *ui.Tester {
-		u := actUI()
+		u := actUI(t)
 		tt := ui.NewTester(u.view, 1060, 760)
 		tt.Advance(time.Second)
 		if err := tt.Click("api.anthropic.com:443"); err != nil {
@@ -146,10 +149,10 @@ func TestRoutesAddAppRule(t *testing.T) {
 	if !slices.Contains(routeKindLabels(), "应用") {
 		t.Fatalf("the editor's kinds: %q", routeKindLabels())
 	}
-	u := routesFixture()
+	u := routesFixture(t)
 	u.selectGroup("ai")
-	u.routes.svc = routes.MineID("ai")
-	u.routes.kind = routes.KindApp
+	u.routes.svc.Set(routes.MineID("ai"))
+	u.routes.kind.Set(routes.KindApp)
 	tt := ui.NewTester(u.view, 1060, 2000) // 我添加的 is the last of the group's services
 	tt.Advance(time.Second)
 	if !hasTextPart(tt, "只管这台电脑上的应用") {
@@ -198,8 +201,8 @@ func TestAppsUnknownSaysSo(t *testing.T) {
 	withAppRules(t, true)
 	note := appsUnknownNote()
 	for _, unknown := range []bool{false, true} {
-		u := actUI()
-		u.tick.AppsUnknown = unknown
+		u := actUI(t)
+		u.tick.Update(func(t *Tick) { t.AppsUnknown = unknown })
 		tt := ui.NewTester(u.view, 1060, 760)
 		tt.Advance(time.Second)
 		if tt.HasText(note) != unknown {
@@ -220,11 +223,11 @@ func TestAppsUnknownSaysSo(t *testing.T) {
 			shot(t, tt, "activity-apps-unknown")
 		}
 
-		r := routesFixture()
-		r.tick.AppsUnknown = unknown
+		r := routesFixture(t)
+		r.tick.Update(func(t *Tick) { t.AppsUnknown = unknown })
 		r.selectGroup("ai")
-		r.routes.svc = routes.MineID("ai")
-		r.routes.kind = routes.KindApp
+		r.routes.svc.Set(routes.MineID("ai"))
+		r.routes.kind.Set(routes.KindApp)
 		tt = ui.NewTester(r.view, 1060, 2000)
 		tt.Advance(time.Second)
 		if tt.HasText(note) != unknown || hasTextPart(tt, "只管这台电脑上的应用") == unknown {

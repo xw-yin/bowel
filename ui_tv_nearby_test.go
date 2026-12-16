@@ -14,13 +14,24 @@ import (
 // tvNearbyUI is the fixture on 设置 with two Bowels found nearby.
 func tvNearbyUI() *UI {
 	u := fixtureUI()
-	u.page = "settings"
-	u.near.searched = true
-	u.near.found = []nearby.Device{
+	u.page.Set("settings")
+	tvNearFake(u, []nearby.Device{
 		{ID: "mac", Name: "oboo 的 MacBook", Kind: nearby.KindMac, Addr: "192.168.1.23:7901"},
 		{ID: "ph", Name: "Pixel 9", Kind: nearby.KindAndroid, Addr: "192.168.1.31:7901"},
-	}
+	})
 	return u
+}
+
+// tvNearFake has u's search over, having found found: the state is
+// ui_nearby.go's, written only here (tvNearFound reads it).
+func tvNearFake(u *UI, found []nearby.Device) {
+	u.near.searched = true
+	u.near.found.Set(found)
+}
+
+// tvNearOffer has k waiting here, as an offer sent by another Bowel.
+func tvNearOffer(u *UI, k nearbyAsk) {
+	u.near.ask.Set(&k)
 }
 
 // TestTVNearby: 设置 lists the Bowels found, each a row to send to, and
@@ -28,8 +39,8 @@ func tvNearbyUI() *UI {
 // its row.
 func TestTVNearby(t *testing.T) {
 	asTV(t)
-	ui.SpatialFocus = true
-	t.Cleanup(func() { ui.SpatialFocus = false })
+	tvRemote.Store(true)
+	t.Cleanup(func() { tvRemote.Store(false) })
 	u := tvNearbyUI()
 	tt := ui.NewTester(u.view, 960, 540)
 	tt.Advance(time.Second)
@@ -49,18 +60,19 @@ func TestTVNearby(t *testing.T) {
 	shot(t, tt, "tvn-nearby")
 	tt.Key(0, ui.KeyEnter)
 	tvSettle(tt)
-	if !u.tvs().nearCode || tvFocused(tt) != "关闭" {
-		t.Fatalf("code not open with the focus on 关闭: open %v, on %q", u.tvs().nearCode, tvFocused(tt))
+	if !u.tvs().nearCode.Peek() || tvFocused(tt) != "关闭" {
+		t.Fatalf("code not open with the focus on 关闭: open %v, on %q", u.tvs().nearCode.Peek(), tvFocused(tt))
 	}
 	shot(t, tt, "tvn-nearby-code")
 	tt.Key(0, ui.KeyEscape)
 	tvSettle(tt)
-	if u.tvs().nearCode {
+	if u.tvs().nearCode.Peek() {
 		t.Fatal("back left the code open")
 	}
 	if got := tvFocused(tt); !strings.HasPrefix(got, "扫码发给这台电视") {
 		t.Fatalf("closed with the focus on %q, want its row", got)
 	}
+	noUntracked(t, tt)
 }
 
 // TestTVNearbyAsk: an offer sent here asks on the TV's own dialog, with
@@ -69,8 +81,8 @@ func TestTVNearby(t *testing.T) {
 // declines, and back declines.
 func TestTVNearbyAsk(t *testing.T) {
 	asTV(t)
-	ui.SpatialFocus = true
-	t.Cleanup(func() { ui.SpatialFocus = false })
+	tvRemote.Store(true)
+	t.Cleanup(func() { tvRemote.Store(false) })
 	for _, c := range []struct {
 		name string
 		keys []ui.Key
@@ -85,11 +97,11 @@ func TestTVNearbyAsk(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			u := fixtureUI()
 			reply := make(chan nearby.Answer, 1)
-			u.near.ask = nearbyAsk{
-				open: true, via: nearby.ViaQR, mode: configmerge.Compatible, reply: reply,
+			tvNearOffer(u, nearbyAsk{
+				via: nearby.ViaQR, mode: configmerge.Compatible, reply: reply,
 				from: nearby.Device{Name: "oboo 的 iPhone", Kind: nearby.KindIOS, Addr: "192.168.1.31"},
 				sum:  nearby.Summary{Providers: []string{"服务商 A", "服务商 B"}, New: 1, Rules: 79, RuleSets: 12},
-			}
+			})
 			tt := ui.NewTester(u.view, 960, 540)
 			tt.Advance(time.Second)
 			if got := tvFocused(tt); got != "拒绝" {
@@ -110,9 +122,10 @@ func TestTVNearbyAsk(t *testing.T) {
 			default:
 				t.Fatalf("no answer after %v (focus on %q)", c.keys, tvFocused(tt))
 			}
-			if u.near.ask.reply != nil {
+			if u.tvNearAsk() != nil {
 				t.Error("the dialog stayed")
 			}
+			noUntracked(t, tt)
 		})
 	}
 }

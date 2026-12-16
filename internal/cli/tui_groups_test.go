@@ -37,7 +37,11 @@ func groupScreen(t *testing.T) (*tui, *[]string) {
 			if a["route"] == "direct" {
 				return map[string]any{"groups": []any{map[string]any{"id": "direct", "name": "Direct", "direct": true}}}, nil
 			}
-			return aiGroup(order...), nil
+			out := aiGroup(order...)
+			if a["route"] == nil { // all of them: 流媒体 was deleted
+				out["restorable"] = []any{map[string]any{"id": "media", "name": "Streaming"}}
+			}
+			return out, nil
 		},
 		"set_route_strategy": func(a map[string]any) (any, error) {
 			if l, ok := a["order"].([]any); ok {
@@ -59,7 +63,7 @@ func groupScreen(t *testing.T) (*tui, *[]string) {
 			status["routes"] = rs
 			return map[string]any{"changed": true}, nil
 		},
-		"create_route_group": ok, "set_route_sites": ok, "rename_route_group": ok, "delete_route_group": ok,
+		"create_route_group": ok, "set_route_sites": ok, "rename_route_group": ok, "delete_route_group": ok, "restore_route_group": ok,
 		"list_connections": func(map[string]any) (any, error) { return map[string]any{"connections": []any{}}, nil },
 		"tail_logs":        func(map[string]any) (any, error) { return map[string]any{"logs": []any{}}, nil },
 		"list_rules":       func(map[string]any) (any, error) { return map[string]any{"rules": []any{}}, nil },
@@ -113,6 +117,8 @@ func TestTUIGroups(t *testing.T) {
 	keys(ui, "jj\r")
 	called(`set_route_strategy {"mode":"fixed","route":"ai"}`)
 	keys(ui, "sjjj\r")
+	called(`set_route_strategy {"follow":true,"route":"ai"}`)
+	keys(ui, "sjjjj\r")
 	called(`set_route_strategy {"direct":true,"route":"ai"}`)
 
 	// Moved down, the row going with it; the default route stays last.
@@ -178,5 +184,23 @@ func TestTUIGroups(t *testing.T) {
 		if !strings.Contains(text(ui), want) {
 			t.Errorf("the help lacks %q:\n%s", want, text(ui))
 		}
+	}
+}
+
+// TestTUIRestoreGroup: u on the overview lists the built-in groups that
+// were deleted, and the one chosen comes back.
+func TestTUIRestoreGroup(t *testing.T) {
+	ui, calls := groupScreen(t)
+	keys(ui, "u")
+	if ui.choose == nil || !strings.Contains(text(ui), "Restore a built-in group") || !strings.Contains(text(ui), "Streaming") {
+		t.Fatalf("u did not list the deleted groups:\n%s", text(ui))
+	}
+	keys(ui, "\r")
+	if want := `restore_route_group {"route":"media"}`; !slices.Contains(*calls, want) {
+		t.Errorf("not called: %s\nin %v", want, *calls)
+	}
+	keys(ui, "?")
+	if !strings.Contains(text(ui), "[u] Restore group") {
+		t.Errorf("the help lacks u:\n%s", text(ui))
 	}
 }

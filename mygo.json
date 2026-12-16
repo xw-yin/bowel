@@ -1,7 +1,7 @@
 {
   "name": "bowel",
   "identifier": "dev.moho.app",
-  "version": "0.4.13",
+  "version": "0.5.7",
   "out": "build",
   "urlSchemes": [
     "bowel"
@@ -11,7 +11,8 @@
     "github": "21stware/bowel"
   },
   "linux": {
-    "comment": "A desktop client for mihomo"
+    "comment": "A desktop client for mihomo",
+    "webview": false
   },
   "macos": {
     "icon": "assets/icon/AppIcon.icon",
@@ -21,6 +22,16 @@
       "NSCameraUsageDescription": "bowel 用摄像头扫描订阅或节点的二维码。"
     }
   },
+  "ios": {
+    "identifier": "com.oboo.bowel",
+    "infoPlist": {
+      "NSCameraUsageDescription": "bowel 用摄像头扫描订阅或节点的二维码。",
+      "NSLocalNetworkUsageDescription": "找到同一网络里的 Bowel，互相发送配置。",
+      "NSBonjourServices": [
+        "_bowel._tcp"
+      ]
+    }
+  },
   "android": {
     "adaptiveIcon": {
       "foreground": "assets/icon/android-foreground.png",
@@ -28,6 +39,7 @@
     },
     "extractNativeLibs": true,
     "v1Signing": true,
+    "hideSplashIcon": true,
     "tvBanner": "assets/android/tv_banner.xml",
     "appLinks": [
       "bowel.dev/s"
@@ -40,7 +52,8 @@
     "permissions": [
       "FOREGROUND_SERVICE",
       "FOREGROUND_SERVICE_SPECIAL_USE",
-      "POST_NOTIFICATIONS"
+      "POST_NOTIFICATIONS",
+      "REQUEST_INSTALL_PACKAGES"
     ]
   }
 }

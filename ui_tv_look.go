@@ -4,61 +4,57 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/oboo/moho/internal/i18n"
 	"github.com/oboo/moho/internal/settings"
 )
 
-// 外观 on a TV: the skin, light or dark, and the theme color, each by
-// remote, in the TV's own settings rather than only in the desktop's page
-// (全部设置). The same settings as the desktop's general section keeps.
+// 外观 on a TV: the skin, light or dark, the text's size and the theme
+// color, each by remote, in the TV's own settings rather than only in the
+// desktop's page (全部设置). The same settings as the desktop's general section keeps.
 
-// tvLook is the settings' 外观 section.
-func (u *UI) tvLook(c *ui.Context, p *pal) {
-	s := u.shownSettings()
+// tvLook is the settings' 外观 section. A skin or theme color picked
+// makes the window anew (UI.view), so what they show is read once; light
+// or dark may leave the window as it is, and is followed.
+func (u *UI) tvLook(p *pal) {
+	s := ui.Untrack(u.shownSettings)
 	cur := skinByID(s.Skin)
-	tvSection(c, p, i18n.T("外观", "Appearance"))
-	u.tvSkins(c, p, cur)
-	u.tvAppearance(c, p, s, cur)
-	u.tvAccents(c, p, s, cur)
+	tvSection(p, i18n.T("外观", "Appearance"))
+	u.tvSkins(p, cur)
+	u.tvAppearance(p, cur)
+	u.tvWords(p, "tv-text", i18n.T("字号", "Text size"), []string{"tv-text:standard", "tv-text:large"}, textSizes(), u.textSize, u.setTextSize)
+	u.tvAccents(p, s, cur)
 }
 
 // tvSkins is a row of the skins, each a card of its colors, sideways: OK
 // wears it, with its own theme color (skinPick). Down into the row lands
-// on the skin worn.
-func (u *UI) tvSkins(c *ui.Context, p *pal, cur *skin) {
-	cards := map[string]ui.Element{}
-	sc := ui.ScrollHorizontal(c.Key("tv-skins")).Gap(14).FillWidth().Shrink(0).Margin(-16, -40, -36, -40).Padding(24, 40, 48, 40) // room for the focus's shadow (tvFocusRoom)
-	defer func() {
-		if e, ok := cards[cur.id]; ok {
-			sc.FocusEntry(e)
-		}
-	}()
+// on the skin worn (the radio group's checked one).
+func (u *UI) tvSkins(p *pal, cur *skin) {
+	sc := ui.ScrollView().Key("tv-skins").Role(ui.RoleRadioGroup).Label(i18n.T("皮肤", "Skin")).FocusGroup(ui.Horizontal).
+		Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Gap(14), style.Width(style.Fill), style.NoShrink(true), style.Margin(-16, -40, -36, -40), style.Padding(24, 40, 48, 40)) // room for the focus's shadow (tvFocusRoom)
 	sc.Children(func() {
-		{
-			for i := range skins {
-				k := &skins[i]
-				on := k.id == cur.id
-				key := "tv-skin:" + k.id
-				b := ui.ButtonBase(c.Key(key)).Column().Width(148).Gap(8).Padding(6).Radius(p.r(tvCardR)).
-					Role(ui.RoleRadio).Checked(on).Label(k.name())
-				if !on {
-					b.OnClick(func() { u.setOpt(func(s *settings.Settings) { skinPick(s, k.id) }) })
-				}
-				u.tvRefocus(b, key)
-				cards[k.id] = b
-				tvFocusRoom(b, p)
-				b.Children(func() {
-					tvSkinSwatch(c, p, k, on).Height(80).FillWidth()
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(0, 4).Children(func() {
-						if on {
-							tvDot(c, p.accentLine, 8)
-						}
-						ui.Text(c, k.name()).FontSize(tvSmall).FontWeight(600).TextColor(p.ink).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
-					})
-				})
+		for i := range skins {
+			k := &skins[i]
+			on := k.id == cur.id
+			key := "tv-skin:" + k.id
+			b := ui.ButtonBase().Key(key).Style(style.Direction(style.Vertical), style.Width(148), style.Gap(8), style.Padding(6), style.Radius(p.r(tvCardR))).
+				Role(ui.RoleRadio).Checked(on).Label(k.name())
+			if !on {
+				b.OnClick(func() { u.setOpt(func(s *settings.Settings) { skinPick(s, k.id) }) })
 			}
+			u.tvRefocus(b, key)
+			tvFocusRoom(b, p)
+			b.Children(func() {
+				tvSkinSwatch(p, k).Style(style.Height(80), style.Width(style.Fill))
+				ui.Row().Style(style.Gap(6), style.Align(style.Center), style.Padding(0, 4)).Children(func() {
+					if on {
+						tvDot(p.accentLine, 8)
+					}
+					ui.Text(k.name()).Style(style.FontSize(tvSmall), style.FontWeight(600), tvInk(p, p.ink), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.MinWidth(0))
+				})
+			})
 		}
 	})
 }
@@ -67,15 +63,14 @@ func (u *UI) tvSkins(c *ui.Context, p *pal, cur *skin) {
 // with a title and a line of text in its ink, its theme color as a switch,
 // and its route colors as a little traffic. Painted, not boxes, so a focus
 // laid under the card leaves it as it is.
-func tvSkinSwatch(c *ui.Context, p *pal, k *skin, on bool) ui.Element {
+func tvSkinSwatch(p *pal, k *skin) ui.Element {
 	sp := *k.pal(p.dark)
 	sp.setAccent(k.accent)
+	// The skin worn is told by its dot (tvSkins), not by an edge here: an
+	// ink one reads as the focus's rim.
 	edge := p.hair2
-	if on {
-		edge = p.ink
-	}
 	round := p.r(10)
-	return ui.Box(c).Shrink(0).AccessHidden(true).Draw(func(pt *ui.Painter, r ui.Rect) {
+	return ui.Box().Style(style.NoShrink(true)).AccessHidden(true).Draw(func(pt *ui.Painter, r ui.Rect) {
 		pt.Fill(r, edge, round)
 		in := ui.Rect{X: r.X + 2, Y: r.Y + 2, W: r.W - 4, H: r.H - 4}
 		pt.Fill(in, sp.paper, max(0, round-2))
@@ -100,55 +95,32 @@ func tvSkinSwatch(c *ui.Context, p *pal, k *skin, on bool) ui.Element {
 
 // tvAppearance is light, dark, or as the system is set, as words the
 // remote moves along; a skin with only one says so instead.
-func (u *UI) tvAppearance(c *ui.Context, p *pal, s settings.Settings, cur *skin) {
+func (u *UI) tvAppearance(p *pal, cur *skin) {
 	if f := cur.fixed(); f != "" {
 		word := i18n.T("这款皮肤只有深色", "This skin is dark only")
 		if f == "light" {
 			word = i18n.T("这款皮肤只有浅色", "This skin is light only")
 		}
-		tvLine(c, p).Children(func() {
-			ui.Text(c, i18n.T("深浅色", "Light and dark")).FontSize(tvBody).TextColor(p.ink2).Grow(1)
-			ui.Text(c, word).FontSize(tvSmall).TextColor(p.mute).NoWrap()
+		tvLine(p).Children(func() {
+			ui.Text(i18n.T("深浅色", "Light and dark")).Style(style.FontSize(tvBody), tvInk(p, p.ink2), style.Grow(1))
+			ui.Text(word).Style(style.FontSize(tvSmall), tvInk(p, p.mute), style.NoWrap(true))
 		})
 		return
 	}
 	names := []string{i18n.T("跟随系统", "System"), i18n.T("浅色", "Light"), i18n.T("深色", "Dark")}
-	sel := max(0, slices.Index(settings.Appearances, s.Appearance))
-	words := map[int]ui.Element{}
-	row := ui.Row(c.Key("tv-looks")).Gap(10).Margin(6, 0, 6, 0).AlignItems(ui.Center)
-	defer func() { row.FocusEntry(words[sel]) }()
-	row.Children(func() {
-		ui.Text(c, i18n.T("深浅色", "Light and dark")).FontSize(tvBody).TextColor(p.ink2).Width(110).Shrink(0).Padding(0, 0, 0, 2)
-		for i, a := range settings.Appearances {
-			on := i == sel
-			key := "tv-look:" + a
-			b := ui.ButtonBase(c.Key(key)).Column().Height(46).Padding(0, 20).Radius(23).AlignItems(ui.Center).Justify(ui.Center).
-				Role(ui.RoleRadio).Checked(on).Label(names[i])
-			if on {
-				b.Background(p.card)
-			} else {
-				b.OnClick(func() { u.setOpt(func(s *settings.Settings) { s.Appearance = a }) })
-			}
-			u.tvRefocus(b, key)
-			words[i] = b
-			tvFocusRoom(b, p)
-			if p.brackets() {
-				picked(b, p, on)
-			}
-			b.Children(func() {
-				col := p.ink2
-				if on {
-					col = p.ink
-				}
-				ui.Text(c, names[i]).FontSize(tvBody).FontWeight(600).TextColor(col).NoWrap()
-			})
-		}
+	sel := func() int { return max(0, slices.Index(settings.Appearances, u.shownSettings().Appearance)) }
+	keys := make([]string, len(names))
+	for i, a := range settings.Appearances {
+		keys[i] = "tv-look:" + a
+	}
+	u.tvWords(p, "tv-looks", i18n.T("深浅色", "Light and dark"), keys, names, sel, func(i int) {
+		u.setOpt(func(s *settings.Settings) { s.Appearance = settings.Appearances[i] })
 	})
 }
 
 // tvAccents are the theme colors as swatches: the presets the desktop
 // offers, and the skin's own when it is none of them. OK picks one.
-func (u *UI) tvAccents(c *ui.Context, p *pal, s settings.Settings, cur *skin) {
+func (u *UI) tvAccents(p *pal, s settings.Settings, cur *skin) {
 	type swatch struct{ hex, name string }
 	var list []swatch
 	own := true
@@ -167,62 +139,69 @@ func (u *UI) tvAccents(c *ui.Context, p *pal, s settings.Settings, cur *skin) {
 			sel = i
 		}
 	}
-	dots := map[int]ui.Element{}
-	row := ui.Row(c.Key("tv-accents")).Gap(4).Margin(6, 0, 6, 0).AlignItems(ui.Center)
-	defer func() {
-		if e, ok := dots[sel]; ok {
-			row.FocusEntry(e)
+	// focus is each swatch's focus, for the name beside them: the one OK
+	// would pick, else the one picked.
+	focus := make([]func() bool, len(list))
+	name := func() string {
+		for i, f := range focus {
+			if f != nil && f() {
+				return list[i].name
+			}
 		}
-	}()
-	name := i18n.T("自定", "Custom")
-	if sel >= 0 {
-		name = list[sel].name
+		if sel >= 0 {
+			return list[sel].name
+		}
+		return i18n.T("自定", "Custom")
 	}
-	row.Children(func() {
-		ui.Text(c, i18n.T("主题色", "Theme color")).FontSize(tvBody).TextColor(p.ink2).Width(110).Shrink(0).Padding(0, 0, 0, 2)
-		for i, w := range list {
-			on := i == sel
-			key := "tv-accent:" + strings.ToLower(w.hex)
-			q := *p
-			q.setAccent(w.hex)
-			fill, mark := q.accent, q.onAccent
-			if w.hex == "ink" {
-				fill, mark = p.ink, p.paper
-			}
-			// Past a small control's size: the focus lays its capsule
-			// under the swatch, as under a card, rather than a thin ring.
-			b := ui.ButtonBase(c.Key(key)).Size(54, 54).Radius(27).Role(ui.RoleRadio).Checked(on).Label(w.name)
-			if !on {
-				b.OnClick(func() { u.setOpt(func(s *settings.Settings) { s.Accent = w.hex }) })
-			}
-			u.tvRefocus(b, key)
-			dots[i] = b
-			tvFocusRoom(b, p)
-			focused := b.Focused()
-			if focused {
-				name = w.name // the one OK would pick
-			}
-			b.Draw(func(pt *ui.Painter, r ui.Rect) {
-				if focused {
-					// A ring of paper between the capsule and the
-					// color, so a color as dark as the capsule, 墨色
-					// on a light skin, still shows as itself.
-					g := ui.Rect{X: r.X + 5, Y: r.Y + 5, W: r.W - 10, H: r.H - 10}
-					pt.Fill(g, p.paper, g.W/2)
+	ui.Row().Key("tv-accents").Style(style.Gap(4), style.Margin(6, 0, 6, 0), style.Align(style.Center)).Children(func() {
+		ui.Text(i18n.T("主题色", "Theme color")).Style(style.FontSize(tvBody), tvInk(p, p.ink2), style.Width(110), style.NoShrink(true), style.Padding(0, 0, 0, 2))
+		// Down into the row lands on the color picked (the radio group's
+		// checked one).
+		ui.Row().Role(ui.RoleRadioGroup).Label(i18n.T("主题色", "Theme color")).FocusGroup(ui.Horizontal).Style(style.Gap(4), style.Align(style.Center)).Children(func() {
+			for i, w := range list {
+				on := i == sel
+				key := "tv-accent:" + strings.ToLower(w.hex)
+				q := *p
+				q.setAccent(w.hex)
+				fill, mark := q.accent, q.onAccent
+				if w.hex == "ink" {
+					fill, mark = p.ink, p.paper
 				}
-				r = ui.Rect{X: r.X + 8, Y: r.Y + 8, W: r.W - 16, H: r.H - 16}
-				pt.Fill(r, fill, r.W/2)
-				if on {
-					d := r.W * 0.3
-					pt.Fill(ui.Rect{X: r.X + (r.W-d)/2, Y: r.Y + (r.H-d)/2, W: d, H: d}, mark, d/2)
+				// Past a small control's size: the focus lays its capsule
+				// under the swatch, as under a card, rather than a thin ring.
+				b := ui.ButtonBase().Key(key).Style(style.Width(54), style.Height(54), style.Radius(radiusPill)).Role(ui.RoleRadio).Checked(on).Label(w.name)
+				if !on {
+					b.OnClick(func() { u.setOpt(func(s *settings.Settings) { s.Accent = w.hex }) })
 				}
-			})
-		}
-		ui.Text(c, name).FontSize(tvSmall).TextColor(p.mute).Margin(0, 0, 0, 6).NoWrap()
+				u.tvRefocus(b, key)
+				tvFocusRoom(b, p)
+				focus[i] = b.Focused
+				ui.Effect(func() {
+					b.Focused()
+					b.Repaint()
+				})
+				b.Draw(func(pt *ui.Painter, r ui.Rect) {
+					if ui.Untrack(b.Focused) {
+						// A ring of paper between the capsule and the
+						// color, so a color as dark as the capsule, 墨色
+						// on a light skin, still shows as itself.
+						g := ui.Rect{X: r.X + 5, Y: r.Y + 5, W: r.W - 10, H: r.H - 10}
+						pt.Fill(g, p.paper, g.W/2)
+					}
+					r = ui.Rect{X: r.X + 8, Y: r.Y + 8, W: r.W - 16, H: r.H - 16}
+					pt.Fill(r, fill, r.W/2)
+					if on {
+						d := r.W * 0.3
+						pt.Fill(ui.Rect{X: r.X + (r.W-d)/2, Y: r.Y + (r.H-d)/2, W: d, H: d}, mark, d/2)
+					}
+				})
+			}
+		})
+		ui.Text(name).Style(style.FontSize(tvSmall), tvInk(p, p.mute), style.Margin(0, 0, 0, 6), style.NoWrap(true))
 	})
 }
 
 // tvDot is a small round mark of col.
-func tvDot(c *ui.Context, col ui.Color, d float32) ui.Element {
-	return ui.Box(c).Size(d, d).Shrink(0).AccessHidden(true).Draw(func(pt *ui.Painter, r ui.Rect) { pt.Fill(r, col, r.W/2) })
+func tvDot(col style.Color, d float32) ui.Element {
+	return ui.Box().Style(style.Width(d), style.Height(d), style.NoShrink(true)).AccessHidden(true).Draw(func(pt *ui.Painter, r ui.Rect) { pt.Fill(r, col, r.W/2) })
 }

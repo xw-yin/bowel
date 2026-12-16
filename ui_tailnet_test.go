@@ -16,10 +16,7 @@ func onTailnetPage(t *testing.T) {
 	groups := slices.Clone(settingsGroups)
 	tailnetRegister()
 	settingsGroups[1].ids = append(slices.Clone(settingsGroups[1].ids), "tailnet")
-	t.Cleanup(func() {
-		settingsSections, settingsGroups = secs, groups
-		tnUI.busy, tnUI.copy, tnUI.confirm, tnUI.logOpen = false, "", false, false
-	})
+	t.Cleanup(func() { settingsSections, settingsGroups = secs, groups })
 }
 
 // 设置 › Tailscale on a phone: the switch, then the node's settings, the
@@ -27,8 +24,8 @@ func onTailnetPage(t *testing.T) {
 func TestPhoneTailnetPage(t *testing.T) {
 	onTailnetPage(t)
 	u := fixtureUI()
-	u.page = "settings"
-	u.snap.Core.State = "running"
+	u.page.Set("settings")
+	u.editSnap(func(s *Snapshot) { s.Core.State = "running" })
 	tt := ui.NewTester(u.view, phoneW, phoneH)
 	tt.Advance(time.Second)
 	if err := tt.Click("Tailscale"); err != nil {
@@ -65,6 +62,7 @@ func TestPhoneTailnetPage(t *testing.T) {
 	// The node waits for its login: the link, and the buttons for it.
 	tnet.take(`level=info msg="[Tailscale](Tailscale-net) tsnet starting with hostname bowel-android"`)
 	tnet.take(`level=info msg="[Tailscale](Tailscale-net) To start this tsnet server, restart with TS_AUTHKEY set, or go to: https://login.tailscale.com/a/abc"`)
+	u.set.outside.Update(func(n int) int { return n + 1 }) // as settingsRedraw, after the lines the core says (tailnetApplied)
 	tt.Frame()
 	tt.Advance(time.Second)
 	shot(t, tt, "phone-tailnet-login")
@@ -80,7 +78,7 @@ func TestPhoneTailnetPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
-	if !tnUI.confirm || !tt.HasText("退出 Tailscale 登录") {
+	if !u.set.tn.confirm.Peek() || !tt.HasText("退出 Tailscale 登录") {
 		t.Fatalf("logging out did not ask: %q", tt.Texts())
 	}
 	shot(t, tt, "phone-tailnet-logout")
@@ -91,6 +89,7 @@ func TestPhoneTailnetPage(t *testing.T) {
 	if tn := u.shownSettings().Tailnet; tn.StateID == "" || tn.AuthKey != "" {
 		t.Errorf("logging out kept the node: %+v", tn)
 	}
+	noUntracked(t, tt)
 }
 
 // A self-hosted control server asks for its MagicDNS domain; the page is
@@ -98,10 +97,12 @@ func TestPhoneTailnetPage(t *testing.T) {
 func TestPhoneTailnetHeadscale(t *testing.T) {
 	onTailnetPage(t)
 	u := fixtureUI()
-	u.page = "settings"
-	u.snap.Settings.Tailnet.On = true
-	u.snap.Settings.Tailnet.ControlURL = "https://hs.example.com"
-	u.snap.Core.State = "stopped"
+	u.page.Set("settings")
+	u.editSnap(func(s *Snapshot) {
+		s.Settings.Tailnet.On = true
+		s.Settings.Tailnet.ControlURL = "https://hs.example.com"
+		s.Core.State = "stopped"
+	})
 	tt := ui.NewTester(u.view, phoneW, phoneH)
 	tt.Advance(time.Second)
 	u.phonePush("/settings/tailnet")
@@ -112,4 +113,5 @@ func TestPhoneTailnetHeadscale(t *testing.T) {
 		}
 	}
 	shot(t, tt, "phone-tailnet-headscale")
+	noUntracked(t, tt)
 }

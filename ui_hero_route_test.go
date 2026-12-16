@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/oboo/moho/internal/i18n"
 	"github.com/oboo/moho/internal/routes"
 )
 
@@ -14,8 +15,9 @@ import (
 // that group's: its name, its node in use, its share; and 换节点 opens
 // 主控 at the group's own nodes and strategy.
 func TestHeroShowsChosenRoute(t *testing.T) {
+	onTablet(t)
 	u := fixtureUI()
-	u.snap.Settings.HeroRoute = "ai"
+	u.editSnap(func(s *Snapshot) { s.Settings.HeroRoute = "ai" })
 	tt := ui.NewTester(u.view, 1060, 760)
 	tt.Advance(time.Second)
 	shot(t, tt, "hero-route-ai")
@@ -34,19 +36,24 @@ func TestHeroShowsChosenRoute(t *testing.T) {
 	}
 	tt.Advance(2 * time.Second)
 	shot(t, tt, "hero-route-ai-expanded")
-	if u.home.x != "hero" {
-		t.Fatalf("换节点 opened %q %q", u.home.x, u.home.sub)
+	if u.home.x.Peek() != "hero" {
+		t.Fatalf("换节点 opened %q %q", u.home.x.Peek(), u.home.sub.Peek())
 	}
-	for _, want := range []string{"洛杉矶 VPS", "约占今日 8% 的流量", "AI 服务", "自动最快", "选定节点", "搜索节点"} {
+	for _, want := range []string{"洛杉矶 VPS", "约占今日 8% 的流量", "AI 服务", "自动最快", "用延迟最低的节点"} {
 		if !hasTextPart(tt, want) {
 			t.Errorf("expanded hero lacks %q: %q", want, tt.Texts())
 		}
 	}
+	if _, ok := tt.AccessByRole(ui.RoleTextField, "搜索节点"); !ok { // its placeholder is no text of the window's
+		t.Errorf("expanded hero lacks 搜索节点: %q", tt.Texts())
+	}
+	noUntracked(t, tt)
 }
 
 // TestHeroStrategyMenu: the board's 主控 has the buttons that change the
 // exit: another node, the fastest, or none.
 func TestHeroStrategyMenu(t *testing.T) {
+	onTablet(t)
 	u := fixtureUI()
 	tt := ui.NewTester(u.view, 1060, 760)
 	tt.Advance(time.Second)
@@ -55,15 +62,19 @@ func TestHeroStrategyMenu(t *testing.T) {
 			t.Errorf("no %q among %q", w, tt.Texts())
 		}
 	}
+	noUntracked(t, tt)
 }
 
 // TestHeroDirectRoute: a group chosen for the hero that goes without a
 // node says so, and offers to go by a node again.
 func TestHeroDirectRoute(t *testing.T) {
+	onTablet(t)
 	u := fixtureUI()
-	i := slices.IndexFunc(u.snap.Routes, func(r RouteView) bool { return r.ID == "media" })
-	u.snap.Routes[i].Direct, u.snap.Routes[i].Node = true, ""
-	u.snap.Settings.HeroRoute = "media"
+	u.editSnap(func(s *Snapshot) {
+		i := slices.IndexFunc(s.Routes, func(r RouteView) bool { return r.ID == "media" })
+		s.Routes[i].Direct, s.Routes[i].Node = true, ""
+		s.Settings.HeroRoute = "media"
+	})
 	tt := ui.NewTester(u.view, 1060, 760)
 	tt.Advance(time.Second)
 	for _, want := range []string{"流媒体", "直接连接", "流媒体 的流量不经过节点，约占 52%。"} {
@@ -71,12 +82,13 @@ func TestHeroDirectRoute(t *testing.T) {
 			t.Errorf("hero lacks %q: %q", want, tt.Texts())
 		}
 	}
-	u.home.x = "hero"
+	u.home.x.Set("hero")
 	tt.Frame()
 	tt.Advance(2 * time.Second)
 	if !hasTextPart(tt, "改为走节点") {
 		t.Errorf("expanded hero lacks 改为走节点: %q", tt.Texts())
 	}
+	noUntracked(t, tt)
 }
 
 // TestHeroRouteFallsBack: a group chosen for the hero that is gone, or
@@ -84,7 +96,7 @@ func TestHeroDirectRoute(t *testing.T) {
 func TestHeroRouteFallsBack(t *testing.T) {
 	for _, chosen := range []string{"", "g9", "direct", "reject"} {
 		u := fixtureUI()
-		u.snap.Settings.HeroRoute = chosen
+		u.editSnap(func(s *Snapshot) { s.Settings.HeroRoute = chosen })
 		tt := ui.NewTester(u.view, 1060, 760)
 		tt.Advance(time.Second)
 		if got := u.heroRoute(); got != routes.Default {
@@ -93,6 +105,7 @@ func TestHeroRouteFallsBack(t *testing.T) {
 		if !hasTextPart(tt, "其他流量") || !hasTextPart(tt, "香港 03 IPLC") {
 			t.Errorf("%q: not the default route's hero: %q", chosen, tt.Texts())
 		}
+		noUntracked(t, tt)
 	}
 }
 
@@ -100,6 +113,7 @@ func TestHeroRouteFallsBack(t *testing.T) {
 // choosing one shows it from then on; choosing the default route clears
 // the choice.
 func TestHeroRoutePicker(t *testing.T) {
+	onTablet(t)
 	u := fixtureUI()
 	tt := ui.NewTester(u.view, 1060, 760)
 	tt.Advance(time.Second)
@@ -141,20 +155,41 @@ func TestHeroRoutePicker(t *testing.T) {
 	if got := u.shownSettings().HeroRoute; got != "" {
 		t.Errorf("default route chosen as %q, want none", got)
 	}
+	noUntracked(t, tt)
 }
 
 // TestFixOpensTheGroup: a broken group's notice opens that group, the
 // one the hero shows or another.
 func TestFixOpensTheGroup(t *testing.T) {
 	u := fixtureUI()
-	u.page = "home"
-	u.snap.Settings.HeroRoute = "ai"
+	u.page.Set("home")
+	u.editSnap(func(s *Snapshot) { s.Settings.HeroRoute = "ai" })
 	u.issueAction("fix:ai")
-	if u.home.x != "routes" || u.home.sub != "ai" {
-		t.Errorf("fix:ai: %q %q", u.home.x, u.home.sub)
+	if !u.drawer.open.Peek() || u.drawer.rid.Peek() != "ai" {
+		t.Errorf("fix:ai: the drawer on %q", u.drawer.rid.Peek())
 	}
 	u.issueAction("fix:default")
-	if u.home.x != "routes" || u.home.sub != routes.Default {
-		t.Errorf("fix:default: %q %q", u.home.x, u.home.sub)
+	if u.drawer.rid.Peek() != routes.Default {
+		t.Errorf("fix:default: the drawer on %q", u.drawer.rid.Peek())
 	}
+}
+
+// TestPhoneVPNFollowsTakeover: the phone's VPN line says whether it is up
+// as taking over turns.
+func TestPhoneVPNFollowsTakeover(t *testing.T) {
+	defer i18n.Set(i18n.Lang())
+	i18n.Set("zh-CN")
+	u := snapUI()
+	u.editSnap(func(s *Snapshot) { s.Takeover.On = false })
+	tt := ui.NewTester(func() { u.phoneVPNSection(palette()) }, 400, 200)
+	tt.Advance(time.Second)
+	if !tt.HasText("未连接") {
+		t.Fatalf("off: %q", tt.Texts())
+	}
+	u.editSnap(func(s *Snapshot) { s.Takeover.On = true })
+	tt.Advance(time.Second)
+	if !tt.HasText("已连接") || tt.HasText("未连接") {
+		t.Errorf("on: %q", tt.Texts())
+	}
+	noUntracked(t, tt)
 }

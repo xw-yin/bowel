@@ -66,6 +66,18 @@ func mygo_event(msg *C.uint8_t, n C.size_t, onMain C.int, reply **C.uint8_t, rep
 	}
 }
 
+// mygo_tick is the display's refresh for the surface of the window id, from
+// the main thread: it has Go's main thread draw the frame it asked for, and
+// reports whether there was one (tick).
+//
+//export mygo_tick
+func mygo_tick(id C.int64_t) C.int {
+	if tick(int(id)) {
+		return 1
+	}
+	return 0
+}
+
 //export mygo_drain
 func mygo_drain() { drain() }
 

@@ -19,10 +19,19 @@ import (
 // releaseWorkflow is what the tests read of release.yml.
 type releaseWorkflow struct {
 	Jobs map[string]struct {
-		If    string
+		If       string
+		Strategy struct {
+			Matrix struct {
+				Arch []string `yaml:"arch"`
+			} `yaml:"matrix"`
+		} `yaml:"strategy"`
 		Steps []struct {
+			Name string
 			Uses string
-			With struct{ Path string }
+			With struct {
+				Name string
+				Path string
+			}
 		}
 	}
 }
@@ -329,4 +338,303 @@ func TestWindowsPackageManifests(t *testing.T) {
 			t.Errorf("checkver looks at %q", m.Checkver.Github)
 		}
 	})
+}
+
+func TestMacOSParallelMatrixAndReleaseScript(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("release.sh runs on macOS")
+	}
+	workflow := readReleaseWorkflow(t)
+	macos, ok := workflow.Jobs["macos"]
+	if !ok {
+		t.Fatal("release.yml has no macos job")
+	}
+	if want := []string{"arm64", "amd64"}; !slices.Equal(macos.Strategy.Matrix.Arch, want) {
+		t.Fatalf("macos matrix arch is %v, want %v", macos.Strategy.Matrix.Arch, want)
+	}
+	var uploadName string
+	var uploadPaths []string
+	for _, step := range macos.Steps {
+		if strings.HasPrefix(step.Uses, "actions/upload-artifact@") {
+			uploadName = step.With.Name
+			for _, line := range strings.Split(step.With.Path, "\n") {
+				if p := strings.TrimSpace(line); p != "" {
+					uploadPaths = append(uploadPaths, p)
+				}
+			}
+		}
+	}
+	if uploadName != "macos-${{ matrix.arch }}" {
+		t.Errorf("macos upload artifact name is %q, want macos-${{ matrix.arch }}", uploadName)
+	}
+	for _, want := range []string{
+		"build/darwin-${{ matrix.arch }}/bowel-*.dmg",
+		"build/darwin-${{ matrix.arch }}/bowel-*-darwin-*.tar.gz",
+		"build/darwin-${{ matrix.arch }}/bowel-*.delta",
+		"build/darwin-${{ matrix.arch }}/update-darwin-*.json",
+		"dist/mihomo-*-source.tar.gz",
+	} {
+		if !slices.Contains(uploadPaths, want) {
+			t.Errorf("macos upload paths %v missing %q", uploadPaths, want)
+		}
+	}
+
+	if runtime.GOOS == "linux" {
+		t.Run("prepare-release-merges-matrix", func(t *testing.T) {
+			root := t.TempDir()
+			write := func(rel, content string, perm os.FileMode) {
+				t.Helper()
+				p := filepath.Join(root, rel)
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte(content), perm); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, arch := range []string{"arm64", "amd64"} {
+				job := filepath.Join(root, "job-"+arch)
+				build := filepath.Join(job, "build", "darwin-"+arch)
+				write(filepath.Join("job-"+arch, "build", "darwin-"+arch, "bowel-0.4.13-"+arch+".dmg"), "dmg-"+arch, 0o644)
+				write(filepath.Join("job-"+arch, "build", "darwin-"+arch, "bowel-0.4.13-darwin-"+arch+".tar.gz"), "tgz-"+arch, 0o644)
+				write(filepath.Join("job-"+arch, "build", "darwin-"+arch, "bowel-0.4.12-to-0.4.13-darwin-"+arch+".delta"), "delta-"+arch, 0o644)
+				write(filepath.Join("job-"+arch, "build", "darwin-"+arch, "update-darwin-"+arch+".json"), "update-"+arch, 0o644)
+				if arch == "arm64" {
+					write(filepath.Join("job-"+arch, "dist", "mihomo-v1.19.33-source.tar.gz"), "mihomo-src", 0o644)
+				}
+				_ = build
+				for _, pat := range uploadPaths {
+					expanded := strings.ReplaceAll(pat, "${{ matrix.arch }}", arch)
+					matches, err := filepath.Glob(filepath.Join(job, expanded))
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, m := range matches {
+						data, err := os.ReadFile(m)
+						if err != nil {
+							t.Fatal(err)
+						}
+						write(filepath.Join("release", "macos-"+arch, filepath.Base(m)), string(data), 0o644)
+					}
+				}
+			}
+			write(filepath.Join("release", "linux-amd64", "bowel-0.4.13-1.x86_64.rpm"), "rpm", 0o644)
+			write("bin/gpg", "#!/bin/sh\ncase \"$*\" in *--list-secret-keys*) printf 'fpr:::::::::TESTKEY:\\n';; *) cat >/dev/null;; esac\n", 0o755)
+			write("bin/gpgconf", "#!/bin/sh\nexit 0\n", 0o755)
+			write("bin/rpmsign", "#!/bin/sh\nexit 0\n", 0o755)
+			out := filepath.Join(root, "dist")
+			cmd := exec.Command("bash", "scripts/prepare-release.sh", filepath.Join(root, "release"), out)
+			cmd.Env = append(os.Environ(), "PATH="+filepath.Join(root, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"), "PACKAGES_GPG_PRIVATE_KEY=test-only")
+			if output, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("prepare-release: %v\n%s", err, output)
+			}
+			for _, name := range []string{
+				"bowel-0.4.13-arm64.dmg",
+				"bowel-0.4.13-amd64.dmg",
+				"bowel-0.4.13-darwin-arm64.tar.gz",
+				"bowel-0.4.13-darwin-amd64.tar.gz",
+				"bowel-0.4.12-to-0.4.13-darwin-arm64.delta",
+				"bowel-0.4.12-to-0.4.13-darwin-amd64.delta",
+				"update-darwin-arm64.json",
+				"update-darwin-amd64.json",
+				"mihomo-v1.19.33-source.tar.gz",
+				"SHA256SUMS",
+			} {
+				if _, err := os.Stat(filepath.Join(out, name)); err != nil {
+					t.Errorf("merged release dist missing %s: %v", name, err)
+				}
+			}
+		})
+	}
+
+	scriptSrc, err := os.ReadFile("scripts/release.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name         string
+		args         []string
+		wantPlatform string
+		wantArches   []string
+	}{
+		{name: "arm64", args: []string{"arm64"}, wantPlatform: "darwin/arm64", wantArches: []string{"arm64"}},
+		{name: "amd64", args: []string{"amd64"}, wantPlatform: "darwin/amd64", wantArches: []string{"amd64"}},
+		{name: "default-both", args: nil, wantPlatform: "darwin/arm64,darwin/amd64", wantArches: []string{"arm64", "amd64"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			write := func(rel, content string, perm os.FileMode) {
+				t.Helper()
+				p := filepath.Join(root, rel)
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte(content), perm); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write("scripts/release.sh", string(scriptSrc), 0o755)
+			logFile := filepath.Join(root, "calls.log")
+			summaryFile := filepath.Join(root, "summary.md")
+
+			// Stub go, codesign, lipo, xcrun and spctl to verify platform and per-arch notarization.
+			write("bin/go", fmt.Sprintf(`#!/bin/sh
+echo "go $*" >> %q
+for p in arm64 amd64; do
+  case "$*" in
+    *"darwin/$p"*)
+      mkdir -p "build/darwin-$p/bowel.app/Contents/Resources/bin"
+      printf "bin" > "build/darwin-$p/bowel.app/Contents/Resources/bin/dev.moho.app.core.bin"
+      printf "dmg" > "build/darwin-$p/bowel-0.4.13-$p.dmg"
+      ;;
+  esac
+done
+`, logFile), 0o755)
+			write("bin/codesign", "#!/bin/sh\necho 'Identifier=dev.moho.app.core' >&2\n", 0o755)
+			write("bin/lipo", `#!/bin/sh
+case "$2" in
+  *darwin-amd64*) echo x86_64 ;;
+  *darwin-arm64*) echo arm64 ;;
+  *) echo unknown; exit 1 ;;
+esac
+`, 0o755)
+			write("bin/xcrun", fmt.Sprintf(`#!/bin/sh
+echo "xcrun $*" >> %q
+if [ "$1" = notarytool ]; then
+  echo "  status: Accepted"
+fi
+`, logFile), 0o755)
+			write("bin/spctl", fmt.Sprintf("#!/bin/sh\necho \"spctl $*\" >> %q\n", logFile), 0o755)
+
+			args := append([]string{filepath.Join(root, "scripts/release.sh")}, tc.args...)
+			cmd := exec.Command("bash", args...)
+			cmd.Env = append(os.Environ(),
+				"PATH="+filepath.Join(root, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"NOTARY_KEY="+filepath.Join(root, "fake.p8"),
+				"NOTARY_KEY_ID=KID",
+				"NOTARY_ISSUER=ISS",
+				"GITHUB_STEP_SUMMARY="+summaryFile,
+			)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("release.sh %v: %v\n%s", tc.args, err, out)
+			}
+			callsBytes, err := os.ReadFile(logFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := string(callsBytes)
+			if !strings.Contains(calls, "go tool mygo build -platform "+tc.wantPlatform+" -skip-notarize .") {
+				t.Errorf("unexpected go invocation:\n%s", calls)
+			}
+			for _, arch := range tc.wantArches {
+				if !strings.Contains(calls, "xcrun notarytool submit") || !strings.Contains(calls, "-"+arch+".dmg") {
+					t.Errorf("missing notarytool submit for %s:\n%s", arch, calls)
+				}
+				if !strings.Contains(string(out), "timing: macos "+arch+" verify ") {
+					t.Errorf("missing timing line for %s:\n%s", arch, out)
+				}
+			}
+			summary, err := os.ReadFile(summaryFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(summary), "mygo build") || !strings.Contains(string(summary), "notarize") {
+				t.Errorf("step summary missing build/notarize breakdown:\n%s", summary)
+			}
+		})
+	}
+}
+
+func TestReleaseTimingScript(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("release-timing.sh runs in bash on Linux/macOS")
+	}
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("jq not installed")
+	}
+	fixture := `{
+  "jobs": [
+    {
+      "name": "check",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-12-06T00:00:00Z",
+      "completed_at": "2026-12-06T00:00:08Z",
+      "steps": [
+        {"number": 1, "name": "Checkout", "conclusion": "success", "started_at": "2026-12-06T00:00:01Z", "completed_at": "2026-12-06T00:00:04Z"}
+      ]
+    },
+    {
+      "name": "macos arm64",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-12-06T00:00:10Z",
+      "completed_at": "2026-12-06T00:04:10Z",
+      "steps": [
+        {"number": 5, "name": "Build, sign and notarize", "conclusion": "success", "started_at": "2026-12-06T00:00:40Z", "completed_at": "2026-12-06T00:04:00Z"}
+      ]
+    },
+    {
+      "name": "android",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-12-06T00:00:10Z",
+      "completed_at": "2026-12-06T00:03:20Z",
+      "steps": [
+        {"number": 7, "name": "Build the app", "conclusion": "success", "started_at": "2026-12-06T00:01:00Z", "completed_at": "2026-12-06T00:03:15Z"}
+      ]
+    },
+    {
+      "name": "publish",
+      "status": "completed",
+      "conclusion": "skipped",
+      "started_at": "2026-12-06T00:04:10Z",
+      "completed_at": "2026-12-06T00:04:10Z",
+      "steps": []
+    },
+    {
+      "name": "timing",
+      "status": "in_progress",
+      "conclusion": null,
+      "started_at": "2026-12-06T00:04:12Z",
+      "completed_at": null,
+      "steps": []
+    }
+  ]
+}`
+	dir := t.TempDir()
+	in := filepath.Join(dir, "jobs.json")
+	summary := filepath.Join(dir, "summary.md")
+	if err := os.WriteFile(in, []byte(fixture), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", "scripts/release-timing.sh", in)
+	cmd.Env = append(os.Environ(), "GITHUB_STEP_SUMMARY="+summary)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("release-timing.sh: %v\n%s", err, out)
+	}
+	s := string(out)
+	for _, want := range []string{
+		"End-to-end wall time** (excluding timing job): **250s**",
+		"Build-stage critical path**: **macos arm64** (**240s**)",
+		"| macos arm64 | success | +10s | 240s |",
+		"| publish | skipped | - | - |",
+		"| 5 | Build, sign and notarize | success | 200s |",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("timing output missing %q:\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, "| timing |") {
+		t.Errorf("timing output should exclude the timing job itself:\n%s", s)
+	}
+	sumBytes, err := os.ReadFile(summary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(sumBytes) != s {
+		t.Errorf("summary file differs from stdout")
+	}
 }

@@ -24,16 +24,16 @@ curl -fsSL https://21stware.github.io/packages/install.sh | sh
 
 | 平台 | 文件 | 要求 |
 | --- | --- | --- |
-| macOS | `bowel-<版本>-arm64.dmg`，Intel 用 `-amd64.dmg` | macOS 12 或更新版本，Apple 芯片或 Intel |
+| macOS | `bowel-<版本>-arm64.dmg`，Intel 用 `-amd64.dmg` | macOS 13 或更新版本，Apple 芯片或 Intel |
 | Windows | `bowel-setup-<版本>-amd64.exe` 或 `-arm64.exe` | x64 或 Arm64 |
-| Linux | `bowel_<版本>_<架构>.deb`、`bowel-<版本>-1.<rpm 架构>.rpm` 或 `bowel-<版本>-linux-<架构>.tar.gz` | amd64 或 arm64 |
+| Linux | `bowel_<版本>_<架构>.deb`、`bowel-<版本>-1.<rpm 架构>.rpm` 或 `bowel-<版本>-linux-<架构>.tar.gz` | amd64 或 arm64，GTK 4.14 或更高（Ubuntu 24.04、Debian 13、Fedora 40 及之后的系统自带） |
 | Android | `bowel-<版本>-android-arm64.apk`，32 位电视盒子用 `-armv7.apk` | Android 8.0 或更新版本，arm64 或 armv7 |
 
 - **macOS**：把 Bowel 拖进「应用程序」。安装包用 Developer ID 签名，并经过 Apple 公证。
 - **Windows**：运行安装程序。安装包没有代码签名，运行前 Windows 可能会弹出提示。
-- **Linux**：安装 `.deb` 或 `.rpm`。要安装到当前用户的 `~/.local`，从同一个 Release 下载 `install.sh` 和 `.tar.gz`，不用解压，运行 `sh install.sh bowel-<版本>-linux-<架构>.tar.gz`。这个脚本与上面添加软件源的脚本不同。
+- **Linux**：安装 `.deb` 或 `.rpm`。要安装到当前用户的 `~/.local`，从同一个 Release 下载 `install.sh` 和 `.tar.gz`，不用解压，运行 `sh install.sh bowel-<版本>-linux-<架构>.tar.gz`。系统的 GTK 低于 4.14 时脚本不会安装，并写明这台电脑是哪个版本。这个脚本与上面添加软件源的脚本不同。窗口用 Vulkan 画，没有可用的显卡时用 CPU 画。系统的 GTK 不够新时，软件包会被依赖挡住、留在原来的版本；装在 `~/.local` 的不会自己更新，并写明新版本需要哪个 GTK。0.4.x 装在 `~/.local` 的还不会先看，GTK 不够新时请不要从 0.4.x 更新；已经更新、打不开了，用同样的方法装回 0.4.13，设置和数据都还在：从 [v0.4.13](https://github.com/21stware/bowel/releases/tag/v0.4.13) 下载 `install.sh` 和 `bowel-0.4.13-linux-<架构>.tar.gz`，运行 `sh install.sh bowel-0.4.13-linux-<架构>.tar.gz`。
 - **Android**：安装 APK，如有提示请允许浏览器安装应用。首次连接时系统会请求 VPN 权限。
-- **iOS**：暂未发布。
+- **iOS**：暂未发布。发布流程构建的未签名 `.ipa`（自己签名安装用）需要 iOS 17 或更高。
 
 ## 开始使用
 

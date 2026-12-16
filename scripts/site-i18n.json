@@ -47,9 +47,9 @@
     "zh-Hant": "拷貝",
     "ja": "コピー"
   },
-  "macOS 12 或更新版本，Apple 芯片或 Intel。安装包用 Developer ID 签名，并经过 Apple 公证。": {
-    "zh-Hant": "macOS 12 或以上版本，Apple 晶片或 Intel。安裝檔以 Developer ID 簽署，並經過 Apple 公證。",
-    "ja": "macOS 12 以降、Apple シリコンまたは Intel。Developer ID で署名し、Apple の公証を受けています。"
+  "macOS 13 或更新版本，Apple 芯片或 Intel。安装包用 Developer ID 签名，并经过 Apple 公证。": {
+    "zh-Hant": "macOS 13 或以上版本，Apple 晶片或 Intel。安裝檔以 Developer ID 簽署，並經過 Apple 公證。",
+    "ja": "macOS 13 以降、Apple シリコンまたは Intel。Developer ID で署名し、Apple の公証を受けています。"
   },
   "下载 x64 版": {
     "zh-Hant": "下載 x64 版",

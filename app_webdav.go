@@ -34,6 +34,7 @@ import (
 	"github.com/oboo/moho/internal/backup"
 	"github.com/oboo/moho/internal/configmerge"
 	"github.com/oboo/moho/internal/i18n"
+	"github.com/oboo/moho/internal/settings"
 	"github.com/oboo/moho/internal/webdav"
 )
 
@@ -45,6 +46,7 @@ type webdavConfig struct {
 	Dir            string `json:"dir"`
 	BackupPassword string `json:"backupPassword"` // seals the uploaded file; "" leaves it plain
 	AutoMinutes    int    `json:"autoMinutes"`    // 0: only when the user asks
+	KeepBackups    *int   `json:"-"`              // settings' webdavKeepBackups: nil, defaultKeepBackups; 0, all
 	// CredPair binds Password to the URL+user it was saved for, so a saved
 	// secret is never silently reused against a different server.
 	CredPair string `json:"credPair"`
@@ -67,6 +69,9 @@ func (a *App) webdavPath() string { return filepath.Join(a.dataDir, webdavFile) 
 // file that is there but unreadable is logged and treated as unset.
 func (a *App) webdavConfig() webdavConfig {
 	var c webdavConfig
+	if a.settings != nil {
+		c.KeepBackups = a.settings.Get().WebDAVKeepBackups // also before a server is saved
+	}
 	b, err := os.ReadFile(a.webdavPath())
 	if err != nil {
 		if !os.IsNotExist(err) {
@@ -76,7 +81,7 @@ func (a *App) webdavConfig() webdavConfig {
 	}
 	if err := json.Unmarshal(b, &c); err != nil {
 		log.Println("webdav: parsing config:", err)
-		return webdavConfig{}
+		return webdavConfig{KeepBackups: c.KeepBackups}
 	}
 	return c
 }
@@ -163,6 +168,11 @@ func (a *App) saveWebDAV(c webdavConfig) error {
 		os.Remove(tmp)
 		return err
 	}
+	if a.settings != nil {
+		if err := a.updateSettings(func(st *settings.Settings) { st.WebDAVKeepBackups = c.KeepBackups }); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -214,8 +224,7 @@ func (a *App) webdavBackupWith(c webdavConfig) (string, error) {
 	if old, err := webdavGet(cl, c, webdavLatest); err == nil && backup.Holds(old, c.BackupPassword, b) {
 		return i18n.T("配置没有变化，服务器上已经是最新的", "Nothing changed: the server already holds this configuration"), nil
 	}
-	// Nanoseconds keep two runs in the same second apart.
-	name := "bowel-" + time.Now().Format("20060102-150405.000000000") + "." + backup.Ext
+	name := stampName(time.Now())
 	if err := webdavPut(cl, c, name, data); err != nil {
 		return "", err
 	}
@@ -227,30 +236,69 @@ func (a *App) webdavBackupWith(c webdavConfig) (string, error) {
 	return fmt.Sprintf(i18n.T("已备份到 WebDAV（%s，%d 字节）", "Backed up to WebDAV (%s, %d bytes)"), name, len(data)), nil
 }
 
-// keepBackups is how many timestamped copies stay in the folder.
-const keepBackups = 20
+// stampLayout is the time in a timestamped copy's name. Nanoseconds keep
+// two runs in the same second apart.
+const stampLayout = "20060102-150405.000000000"
 
-// pruneRemote drops the oldest timestamped copies beyond keepBackups. A
-// server that will not list or delete is not a failed backup: the copy just
+// stampName is the name of the timestamped copy made at t.
+func stampName(t time.Time) string { return "bowel-" + t.Format(stampLayout) + "." + backup.Ext }
+
+// isStampName says n is a timestamped copy's name, exactly as stampName
+// writes it: other files in the folder, even ones named a little like it,
+// are the user's and never deleted.
+func isStampName(n string) bool {
+	mid, ok := strings.CutPrefix(n, "bowel-")
+	if !ok {
+		return false
+	}
+	mid, ok = strings.CutSuffix(mid, "."+backup.Ext)
+	if !ok {
+		return false
+	}
+	t, err := time.Parse(stampLayout, mid)
+	return err == nil && t.Format(stampLayout) == mid
+}
+
+// defaultKeepBackups is how many timestamped copies stay when the user has
+// not chosen: what every version before the setting kept.
+const defaultKeepBackups = 20
+
+// keepBackups is how many timestamped copies stay; 0 keeps them all.
+func (c webdavConfig) keepBackups() int {
+	if c.KeepBackups == nil {
+		return defaultKeepBackups
+	}
+	return *c.KeepBackups
+}
+
+// pruneRemote drops the oldest timestamped copies beyond the configured limit.
+// A server that will not list or delete is not a failed backup: the copy just
 // uploaded is up, and the folder can be tidied by hand.
 func pruneRemote(cl *http.Client, c webdavConfig) {
+	keep := c.keepBackups()
+	if keep <= 0 {
+		return
+	}
 	names, err := webdav.List(cl, c.shared())
 	if err != nil {
+		log.Println("webdav: listing the folder to drop old backups:", err)
 		return
 	}
 	var stamps []string
 	for _, n := range names {
-		if strings.HasPrefix(n, "bowel-") && strings.HasSuffix(n, "."+backup.Ext) {
+		if isStampName(n) {
 			stamps = append(stamps, n)
 		}
 	}
-	if len(stamps) <= keepBackups {
+	if len(stamps) <= keep {
 		return
 	}
 	// The names carry the time, so sorting them by name is sorting by age.
 	sort.Strings(stamps)
-	for _, n := range stamps[:len(stamps)-keepBackups] {
-		_ = webdav.Delete(cl, c.shared(), n)
+	for _, n := range stamps[:len(stamps)-keep] {
+		if err := webdav.Delete(cl, c.shared(), n); err != nil {
+			log.Println("webdav: deleting old backup", n+":", err)
+		}
 	}
 }
 

@@ -17,6 +17,8 @@ Bowel sorts traffic by purpose into route groups, and each group has its own nod
 
 Groups are matched in order, top to bottom, and only Other stays last. Drag a group's handle in the route group list to move it (on a phone, Reorder at the bottom of the list, then the up and down arrows; [without the window](#without-the-window), `bowel route move`): with Block at the top, for instance, its rules win over equally specific rules in other groups. You can add groups of your own.
 
+On a phone, open a group, tap **Rename**, enter the new name and tap **Done** above the keyboard.
+
 Addresses on the LAN, Tailscale and company VPNs go direct whatever the groups say, in global mode too; [developer networks](../dev-network.md) says which and why.
 
 ## Choosing a node
@@ -26,6 +28,11 @@ Click a group on the home page and choose its exit. Its node strategy is one of:
 - **Fixed node**: the node you picked, and no other. If it stops working, the group can't connect until you pick another.
 - **Fastest**: Bowel tests the nodes and uses the one with the lowest delay on the group's main test site. You can narrow the candidates by region, source, and individual node. In the node picker, **Only these** keeps just the picked nodes and **All but these** excludes the picked nodes. Both modes apply the region and source filters. Existing picks still use **Only these**. **All** clears the node picks and resets the node filter to **Only these**.
 - **Fallback**: the nodes in the order you set, the first that works.
+
+Two more choices use none of the group's own nodes. Its node strategy is kept and comes back when you switch back:
+
+- **Same as Other**: the exit Other uses now. When Other changes node, so does this group; when Other goes direct, so does this group. Other itself doesn't have this choice, and neither does a group whose exit is locked.
+- **Direct**: no node, through this machine's network.
 
 Test all, in the node list, measures every node again.
 
@@ -74,13 +81,13 @@ Every command is in [the command line page](../cli.md#route-groups). While a Pro
 
 ## Rules
 
-A rule sends matching connections to a route group: by a domain, a keyword, an IP range, a GeoSite / GeoIP list, or an app. Rules live on the Routes page (on a phone, open a group from the Route groups cell on the Control tab): each route group holds **services**, such as OpenAI and Claude in the AI group, and a service is a set of rules. Open a service to add a rule (choosing its Match), or to edit, turn off or delete one.
+A rule sends matching connections to a route group: by a domain, a keyword, an IP range, a GeoSite / GeoIP list, or an app. Rules live on the Routes page (on a phone, open a group from the Route groups cell on the Control tab): each route group holds **services**, such as OpenAI and Claude in the AI group, and a service is a set of rules. Open a service to add a rule (choosing its Match), or to edit, turn off or delete one. Deleting a rule, or a service of your own (from More, which names it), asks first and shows what goes: the whole rule, or how many rules the service takes with it; Cancel leaves everything as it was.
 
 Rules made with Send via… on the Log page go into that group's Added by me service; see [Sending a site by another route group](activity.md#sending-a-site-by-another-route-group).
 
 ### Testing an address
 
-Test an address, at the top of the Routes page: type a domain or an IP, and Bowel says which route group, service and rule it meets and where it leaves now; View goes to that rule. When no domain rule matches, mainland sites and the LAN go Direct by GeoSite / GeoIP, and the rest is Other. On a phone, tap Test at the bottom of the Activity tab.
+Test an address, at the top of the Routes page: type a domain or an IP, and Bowel says which route group, service and rule it meets and where it leaves now; View goes to that rule. In rule mode, if the tester cannot determine the route, it shows the fallback. GeoSite, GeoIP or another rule can still select a different route when the connection opens. On a phone, tap Test at the bottom of the Activity tab.
 
 From the command line:
 
@@ -120,10 +127,14 @@ Other is last and only takes what no rule matched, so it has no rules or service
 
 ### Common regions
 
-A route group on Fastest has a Where row in its range: click All or some regions, and Fastest picks only among their nodes. The row lists the 6 regions with the most nodes, the rest behind More. Edit common lets you choose your own: click a region to add or drop it, use the arrow to move it earlier, Reset to go back to counting nodes, Done to finish. Common regions only decide what the row shows, not the range. Desktop only for now.
+The region menu shows the code and the name in your interface language, for example `NG · Nigeria`.
+
+A route group on Fastest has a Where row in its range: click All or some regions, and Fastest picks only among their nodes. By default, the menu lists the six regions with the most nodes first, then the remaining codes in alphabetical order. Edit common lets you choose your own: click a region to add or drop it, use the arrow to move it earlier, Reset to go back to counting nodes, Done to finish. Common regions only decide what the row shows, not the range. Desktop only for now.
 
 ### Routing by app
 
 An App rule hands all of one app's connections to a group, and pinning that group to a fixed node sends the app through one node. It works on macOS, Windows, Linux and Android 10 or later. On macOS, a rule for Safari misses its pages: they are loaded by the system's WebKit network process, and Bowel offers to use that process instead.
+
+On Android, search by app name or package name. Bowel saves the package name, so the rule still matches if the app changes its display name.
 
 On Android, Settings › Background & VPN › Apps that skip Bowel is something else: an app on that list stays outside the VPN and connects directly, where no rule reaches it. Bowel has no mode that proxies only the apps you select.

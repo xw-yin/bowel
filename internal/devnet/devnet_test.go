@@ -438,6 +438,26 @@ func TestParseDefaultDNS(t *testing.T) {
 	if got := parseDefaultDNS(scutilSample); !slices.Equal(got, []string{"198.18.0.2"}) {
 		t.Errorf("sample: %v", got)
 	}
+	// The Tailscale resolver in #467 lists its servers before its flags.
+	tailscale := `resolver #1
+  search domain[0] : example.ts.net
+  nameserver[0] : 100.100.100.100
+  nameserver[1] : fd7a:115c:a1e0::53
+  if_index : 24 (utun4)
+  flags    : Supplemental, Request A records, Request AAAA records
+
+resolver #2
+  nameserver[0] : 223.5.5.5
+  nameserver[1] : 119.29.29.29
+  order    : 200000
+`
+	if got := parseDefaultDNS(tailscale); !slices.Equal(got, []string{"223.5.5.5", "119.29.29.29"}) {
+		t.Errorf("supplemental: %v", got)
+	}
+	supplemental, _, _ := strings.Cut(tailscale, "\n\nresolver #2")
+	if got := parseDefaultDNS(supplemental); got != nil {
+		t.Errorf("supplemental only: %v", got)
+	}
 	lan := `DNS configuration
 
 resolver #1
@@ -445,6 +465,7 @@ resolver #1
   nameserver[0] : 10.9.0.53
 
 resolver #2
+  search domain[0] : lan
   nameserver[0] : 192.168.50.1
   nameserver[1] : fe80::1%en1
   if_index : 16 (en1)

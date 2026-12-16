@@ -40,33 +40,42 @@ On a phone held upright, paste a subscription or node link into the field at the
 
 Update all, at the top right of the tab, updates every subscription.
 
-## What a row shows
+## The list and the details
 
-On a computer, each provider is a row:
+On a computer the page has two columns: the list of providers on the left, and the one selected on the right, or the first in the list when none is.
 
-- **Its name**, under it the kind and source (a subscription shows only its scheme and host, never its token), how many nodes and when it was updated; a disabled one says "disabled" and the row is faded.
-- **Usage and expiry**: "Used x / total" with a bar, and "Expires in N days" or the date. A subscription that sends neither says "Unlimited · never expires".
-- **Node health**: one bar per node, fastest first, taller is faster, over "N/M up". Before a test it says "Not tested".
-- **Auto-update**: subscriptions only.
-- **Test, Update or Reload**, and the chevron.
+The list on the left:
 
-Click a row to open its nodes: node, exit location, protocol, "Used by routes" (the route groups using that node now), ping and delay. At the bottom of the open row are the source and the buttons Copy link, QR code, Rename, Disable and Delete. Escape closes it.
+- At the top, Update all, with the number of enabled subscriptions.
+- One item per provider: a dot, **its name** and **its usage**, the data left first, then the days, as "69.0 GB · 48 days"; a subscription whose server sends no usage says "Usage unknown". Under them, how many nodes are up as "N/M", and a bar of the nodes' states; before a test it says "Not tested". The dot is green when all is well, amber when the plan is about to expire or run out of data, and red for an error, an expired plan, no data left or no node up.
+- Node links and composite nodes are listed under LOCAL NODES, disabled providers under DISABLED, their names greyed.
 
-On a phone, tap a provider to open its page: its usage and when it was updated, Update (Reload for a file), Test, More and the Enabled switch, then its nodes, with a keyword filter, status, region, grouping and sort.
+At the top on the right, the provider selected:
+
+- **Its name**, with a pencil beside it: click it to rename the provider, see Rename under Managing them below.
+- **Its usage**: a ring with the data left and the days; click it for the total, the data used, the expiry date and the time left. When the subscription's server sends no usage, there is no ring and "Usage unknown" follows the update time; when it sends usage with neither a total nor an expiry, it says "Unlimited · never expires". Node links and local files have no usage.
+- **When it was updated**, and Auto-update for a subscription.
+- The buttons: Update (Reload for a local file), Test, Copy link (Copy links for node links), Change entry and landing for a composite node, More, and last the Enabled switch.
+- When there is something to say, a line under them: an error, the routing a config brings (see below), nodes that can't connect, node names that didn't resolve.
+
+Under that are its nodes. Above them: a keyword filter (several keywords separated by commas), filters by state and region, and Group by: No groups, By exit location, By protocol or By delay. The columns are node, exit location, protocol, last 12 tests, ping, delay and "In use by" (the route groups using that node now). Click a column's name to sort by it, again to reverse it, and a third time to go back to the provider's own order.
+
+On a phone, tap a provider to open its page: its data left and days, when it was updated, Update (Reload for a file), Test, the copy icon (Copy link), More and the Enabled switch, then its nodes, with a keyword filter, status, region, grouping and sort.
 
 ## Managing them
 
 | Action | On a computer | On a phone (the provider's page) |
 | --- | --- | --- |
-| Rename | Rename in the open row; Enter saves, Escape cancels | More › Rename |
-| Disable / enable | Disable in the open row; a disabled row has Enable on it | The Enabled switch |
-| Reorder | Drag the row (with two providers or more) | More › Move up, Move down |
-| Auto-update interval | Auto-update on the row: off, every 6, 12 or 24 h | Auto-update on a subscription's page, with the same choices |
-| Update | Update on a subscription's row; Update all in the page head updates every enabled subscription | Update; Update all at the top of the Provider tab |
-| Reload | Reload on a local file's row | Reload |
-| Test | Test on the row: the ping and delay of every node of this source | Test |
-| Share | Copy link (Copy links for node links) and QR code in the open row | More › Share: the same QR code and copy button |
-| Delete | Delete in the open row, then Confirm delete | More › Delete, confirmed |
+| Rename | Select it in the list, then click its name or the pencil beside it at the top on the right, or choose More › Rename: the name becomes a field; Enter saves, Escape cancels | More › Rename |
+| Change a subscription's link | More › Change link…: its name, hidden nodes, auto-update and the route groups using it stay. The new link is downloaded and checked first; if it won't do, the old one stays in use | More › Change link…, the same |
+| Disable / enable | The Enabled switch at the top on the right | The Enabled switch |
+| Reorder | In the list, drag an item by its left edge, where the dot is (with two providers or more) | More › Move up, Move down |
+| Auto-update interval | Auto-update next to the name: off, every 30 min, every 1, 6, 12 or 24 h | Auto-update on a subscription's page, with the same choices |
+| Update | Update; Update all at the top of the list updates every enabled subscription | Update; Update all at the top of the Provider tab |
+| Reload | Reload, for a local file | Reload |
+| Test | Test: choose what to test on (Check connectivity, or a route group's availability), then the ping and delay of every node of this source are tested | Test |
+| Share | Copy link (Copy links for node links) next to Test, or the source line under More; More › Share for the QR code | The copy icon next to Test; More › Share: the QR code and copy button |
+| Delete | More › Delete, then Delete in the dialog that asks | More › Delete, confirmed |
 
 The menu of the menu bar icon (right-click it on macOS and Windows; on Linux, the tray icon's menu) has a Provider submenu, one item per provider: untick one to disable it, tick it to enable it again.
 
@@ -79,11 +88,12 @@ Some notes:
 
 ## Removing a single node
 
-For a node you don't want, click × at the end of its row in the open provider (Remove this node) on a computer, or, on a phone, untick the box at the start of the node's row (tick it again to bring it back). It doesn't ask first:
+For a node you don't want, untick the box at the start of its row (Take out of use), on a computer as on a phone. It doesn't ask first:
 
 - It stays removed when the subscription updates.
 - Route groups that picked it by hand are named in the message, and need another node.
-- Removed nodes are listed under Removed nodes, each with Restore to bring it back.
+- It stays in the list of nodes, greyed; tick it again (Bring back into use) to bring it back.
+- On a computer, the box in the table's head does this for every node listed, and with the nodes grouped, the box before a group's name for that group.
 
 ## Usage, expiry and renewal reminders
 
@@ -99,12 +109,12 @@ The reminder shows in the window's title bar after the tabs and at the top of th
 
 When a subscription or file is a complete config with route groups and rules of its own, Bowel can route by them, or take only its nodes and keep using its own route groups.
 
-- Just after adding it, the open row asks once: "This config has N route groups and M rules of its own. Route by them, or only use its nodes?" Click Route by this config or Nodes only. Left unanswered, nothing changes and only its nodes are used.
-- After that the row keeps saying "This config has N route groups and M rules" with Use them. When you have rules or rule sets of your own, the button becomes "Confirm (pauses N rules and M rule sets)" and takes a second click.
-- While it is in use, the row says "Using its N route groups", with Back to Bowel's routing. The Routes page shows this config's groups instead, in the config's order; new route groups, rule changes and testing an address aren't available, and your rules and rule sets are paused until you go back. DNS, TUN and local ports keep following Bowel's own settings; the config's DNS can be copied into Settings › DNS once, with Copy its DNS into settings… on the Routes page.
+- Just after adding it, a line under its name asks once: "This config has N route groups and M rules of its own. Route by them, or only use its nodes?" Click Route by this config or Nodes only. Left unanswered, nothing changes and only its nodes are used.
+- You can change it at any time: select the provider, click More, then Use its config or Use its nodes only; the one in use is ticked. When you have rules or rule sets of your own, Bowel first says they will pause, and changes over once you click Use it. While the provider is turned off, More doesn't have the two.
+- While it is in use, the top of the Routes page says which config the routing is from, with Back to Bowel's routing. The page shows this config's groups instead, in the config's order; new route groups, rule changes and testing an address aren't available, and your rules and rule sets are paused until you go back. DNS, TUN and local ports keep following Bowel's own settings; the config's DNS can be copied into Settings › DNS once, with Copy its DNS into settings… on the Routes page.
 - Updates of the subscription keep its routing in use. Deleting the provider goes back to Bowel's routing.
-- When a config has route groups that can't be used, the row says why; if what it lacks is a local file it refers to, Choose file… there adds it.
+- When a config has route groups that can't be used, a line under its name says why; if what it lacks is a local file it refers to, Choose file… there adds it.
 
-On a phone, a provider with routing of its own has Use its nodes only and Use its config under More, the one in use ticked; when you have rules or rule sets of your own, Bowel asks first.
+On a phone, the two are under the provider's More as well.
 
 From the command line, `bowel routing <provider>` uses a config's routing and `bowel routing bowel` goes back; see [the command line page](../cli.md#route-groups).

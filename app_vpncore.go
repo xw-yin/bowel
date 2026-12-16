@@ -5,10 +5,11 @@ import (
 
 	"github.com/oboo/moho/internal/core"
 	"github.com/oboo/moho/internal/settings"
+	"gopkg.in/yaml.v3"
 )
 
-// What Android's VPN core (app_android.go) decides, in plain Go so that the
-// desktop's tests run it.
+// What the VPN cores of Android (app_android.go) and iOS (app_ios.go)
+// decide, in plain Go so that the desktop's tests run it.
 
 // renewVPNCore is Android's core.Manager.Renew: whether a running core must
 // start anew to take cfg in. started is the TunKey of the config it started
@@ -19,6 +20,26 @@ import (
 // a fresh descriptor or none, gives the core the TUN cfg says.
 func renewVPNCore(started *string, cfg []byte) bool {
 	return started == nil || *started != core.TunKey(cfg)
+}
+
+// tunKeyAnyFD is core.TunKey without the TUN's descriptor: iOS's tunnel
+// starts the core on the descriptor it finds (mobile/ios/PacketTunnel), and
+// the app learns its number only once the tunnel is up (tunFD in
+// app_ios.go), so the config the core started with and the next one name
+// different numbers for the same device.
+func tunKeyAnyFD(cfg []byte) string {
+	var c map[string]any
+	if yaml.Unmarshal(cfg, &c) != nil {
+		return core.TunKey(cfg)
+	}
+	if t, ok := c["tun"].(map[string]any); ok {
+		delete(t, "file-descriptor")
+	}
+	b, err := yaml.Marshal(c)
+	if err != nil {
+		return core.TunKey(cfg)
+	}
+	return core.TunKey(b)
 }
 
 // vpnSpawnPlan is how a core starts from a config with the VPN in it or

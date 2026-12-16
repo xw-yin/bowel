@@ -7,9 +7,3 @@ mygo_windows_*.syso
 /resources/geo/
 /resources/licenses/
 /moho
-# What mobile/bridge/build.sh and mobile/android/build.sh make. Tunnel.xcframework
-# alone is over GitHub's size limit; the release workflow builds them all.
-/mobile/flutter/ios/Frameworks/
-/mobile/flutter/ios/Runner/geo/
-/mobile/flutter/android/app/libs/
-/mobile/flutter/android/app/src/main/jniLibs/

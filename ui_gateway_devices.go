@@ -6,6 +6,7 @@ package main
 import (
 	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/oboo/moho/internal/i18n"
@@ -36,13 +37,13 @@ func deviceRouteWord(d DeviceView) string {
 }
 
 // actDevRouteTag is the route beside the device's name in its row.
-func actDevRouteTag(c *ui.Context, p *pal, d DeviceView) {
-	if w := deviceRouteWord(d); w != "" {
+func actDevRouteTag(p *pal, d DeviceView) {
+	if w := deviceRouteWord(d); w != "" { // d is the row's, made anew as it changes
 		col := p.ink2
 		if d.Away {
 			col = p.faint
 		}
-		p.lab(ui.Text(c, w)).FontSize(11.5).FontWeight(600).TextColor(col).NoWrap().Shrink(0)
+		p.lab(ui.Text(w)).Style(s.FontSize(textMeta), s.FontWeight(600), s.TextColor(col), s.NoWrap(true), s.NoShrink(true))
 	}
 }
 
@@ -64,9 +65,11 @@ func deviceRouteChoices(all []RouteView, imported bool) (labels, ids []string) {
 	return append(labels, i18n.T("不经过网关", "Leave out of the gateway")), append(ids, deviceBypass)
 }
 
-// actDevRoute chooses the device's route, in its detail.
-func (u *UI) actDevRoute(c *ui.Context, p *pal, d DeviceView) {
-	labels, ids := deviceRouteChoices(u.snap.Routes, u.snap.Imported != nil)
+// actDevRoute chooses the device's route, in its detail: d as the detail
+// is made, which is made anew as the device changes.
+func (u *UI) actDevRoute(p *pal, d DeviceView) {
+	snap := ui.Untrack(u.snap.Get)
+	labels, ids := deviceRouteChoices(snap.Routes, snap.Imported != nil)
 	at := 0
 	switch {
 	case d.Bypass:
@@ -74,19 +77,20 @@ func (u *UI) actDevRoute(c *ui.Context, p *pal, d DeviceView) {
 	case d.Route != "":
 		at = max(0, slices.Index(ids, d.Route))
 	}
-	cur := labels[at]
 	who := d.IP
 	if who == "" || d.MAC != "" {
 		who = d.MAC
 	}
-	ui.Row(c.Key("dev-route-"+who)).Gap(10).AlignItems(ui.Center).Margin(0, 0, 6, 0).Children(func() {
-		ui.Text(c, i18n.T("路由", "Route")).FontSize(11.5).FontWeight(600).TextColor(p.mute).Shrink(0)
-		sel, changed := selectMenu(c.Key("pick"), p, &cur, labels, nil)
-		sel.Label(i18n.T("这台设备的路由", "This device's route")).Width(230)
-		if u.pending("gateway:device") {
-			sel.Opacity(.45)
-		} else if changed {
-			id := ids[max(0, slices.Index(labels, cur))]
+	busy := func() bool { return u.pending("gateway:device") }
+	ui.Row().Key("dev-route-"+who).Style(s.Gap(10), s.Align(s.Center), s.Margin(0, 0, 6, 0)).Children(func() {
+		ui.Text(i18n.T("路由", "Route")).Style(s.FontSize(textMeta), s.FontWeight(600), s.TextColor(p.mute), s.NoShrink(true))
+		// Read with busy: a change the app refused ends with the route as
+		// it was, which only the end of the change tells.
+		cur := mirror(func() string { busy(); return labels[at] }, func(l string) {
+			if ui.Untrack(busy) {
+				return
+			}
+			id := ids[max(0, slices.Index(labels, l))]
 			u.do(func() error {
 				ch, err := u.app.planDevice(who, id)
 				if err != nil {
@@ -95,12 +99,19 @@ func (u *UI) actDevRoute(c *ui.Context, p *pal, d DeviceView) {
 				_, _, err = u.app.setDeviceRoute(ch)
 				return err
 			})
-		}
+		})
+		selectMenu(p, cur, labels, nil).Key("dev-route").Label(i18n.T("这台设备的路由", "This device's route")).
+			Style(s.Width(230), s.Opacity(func() float32 {
+				if busy() {
+					return .45
+				}
+				return 1
+			}))
 	})
 	if d.Note != "" {
-		ui.Text(c, d.Note).FontSize(11.5).TextColor(p.mute).Margin(0, 0, 6, 0)
+		ui.Text(d.Note).Style(s.FontSize(textMeta), s.TextColor(p.mute), s.Margin(0, 0, 6, 0))
 	} else if d.Route == "" && !d.Bypass {
-		ui.Text(c, i18n.T("选一个路由组，这台设备的全部流量就都走它；拦截和锁定出口的路由组仍然对它生效。", "Pick a route group and all of this device's traffic goes there; Block and groups with the exit lock still hold for it.")).
-			FontSize(11.5).TextColor(p.faint).Margin(0, 0, 6, 0)
+		ui.Text(i18n.T("选一个路由组，这台设备的全部流量就都走它；拦截和锁定出口的路由组仍然对它生效。", "Pick a route group and all of this device's traffic goes there; Block and groups with the exit lock still hold for it.")).
+			Style(s.FontSize(textMeta), s.TextColor(p.faint), s.Margin(0, 0, 6, 0))
 	}
 }

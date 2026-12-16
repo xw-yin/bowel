@@ -49,6 +49,8 @@ When the entry or the landing can't be used, the composite node's row says in re
 
 Until then it takes no traffic; the other nodes and route groups go on as they were. Fix the segment (restore the node, turn the provider back on, or pick another with 「Change entry and landing」) and it comes back.
 
+While the entry's subscription hasn't loaded yet (just after a start or a reload), connections through the composite node are refused: this computer never connects to the landing directly.
+
 ## Limits
 
 - Two segments: one entry, one landing. Longer chains aren't supported.

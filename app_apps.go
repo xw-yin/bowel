@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"image"
 	"os"
 	"path"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/oboo/moho/internal/droidvpn"
 	"github.com/oboo/moho/internal/procinfo"
 	"github.com/oboo/moho/internal/routes"
 )
@@ -16,6 +18,7 @@ import (
 // appChoice is an application the rule editor offers for a rule of kind
 // 应用: one running now, or with connections through bowel lately.
 type appChoice struct {
+	Label  string // Android launcher label, for display and search only
 	Name   string // as a rule names it (routes.AppOf)
 	Bundle string // its bundle's folder on macOS, where its icon is; else ""
 	Conns  int    // its connections in the Log: open, or closed lately
@@ -28,16 +31,37 @@ func (a *App) runningApps() []appChoice {
 	for _, c := range a.connections() {
 		conns = append(conns, c.Process)
 	}
-	running := procinfo.Running()
-	if platformApps != nil {
-		running = append(running, platformApps()...)
+	var launcher []droidvpn.App
+	if androidApps != nil {
+		launcher = androidApps()
 	}
-	return appChoices(running, conns)
+	return appChoices(procinfo.Running(), conns, launcher...)
 }
 
-// platformApps adds the apps a platform knows without running programs to
-// read: Android's packages on the launcher (app_android_system.go).
-var platformApps func() []string
+// androidApps lists launcher apps for both app rules and VPN exclusions.
+var androidApps func() []droidvpn.App
+
+// androidAppIcon is the icon of an Android package, a PNG of px by px
+// pixels, nil where there are no Android apps.
+var androidAppIcon func(pkg string, px int) []byte
+
+// iconKey is what a's icon is kept by: its bundle's folder on macOS, its
+// package on Android for an app on the launcher; "" when it has none.
+func (a appChoice) iconKey() string {
+	if a.Bundle == "" && a.Label != "" && androidAppIcon != nil {
+		return a.Name
+	}
+	return a.Bundle
+}
+
+// icon reads a's icon, nil when it has none that can be read.
+func (a appChoice) icon() image.Image {
+	if a.Bundle == "" && androidAppIcon != nil {
+		const px = 54 // 18 dp on a phone's screen of density 3
+		return iconImage(androidAppIcon(a.Name, px), px)
+	}
+	return iconImage(bundleIcon(a.Bundle, 36), 36)
+}
 
 // appChoices are the applications of the running programs and of the
 // connections' (their paths, or names), each once: those with connections
@@ -46,15 +70,15 @@ var platformApps func() []string
 // is what was asked for. bowel itself is never offered. Of two bundles of
 // the same name, one where apps are installed is shown, by its spelling:
 // Claude Code keeps a claude.app of its own beside /Applications/Claude.app.
-func appChoices(running, connected []string) []appChoice {
+func appChoices(running, connected []string, launcher ...droidvpn.App) []appChoice {
 	var out []appChoice
-	add := func(p string, conn bool) {
+	add := func(p string, conn bool, label string) {
 		name := routes.AppOf(p)
 		if name == "" || strings.EqualFold(name, ownApp) {
 			return
 		}
 		bundle := bundleOf(p, name)
-		if !conn && !offered(p, bundle) {
+		if !conn && label == "" && !offered(p, bundle) {
 			return
 		}
 		i := slices.IndexFunc(out, func(c appChoice) bool { return strings.EqualFold(c.Name, name) })
@@ -65,15 +89,21 @@ func appChoices(running, connected []string) []appChoice {
 		if bundle != "" && (out[i].Bundle == "" || installed(bundle) && !installed(out[i].Bundle)) {
 			out[i].Name, out[i].Bundle = name, bundle
 		}
+		if label != "" {
+			out[i].Label = label
+		}
 		if conn {
 			out[i].Conns++
 		}
 	}
 	for _, p := range connected {
-		add(p, true)
+		add(p, true, "")
 	}
 	for _, p := range running {
-		add(p, false)
+		add(p, false, "")
+	}
+	for _, app := range launcher {
+		add(app.Package, false, app.Name)
 	}
 	slices.SortFunc(out, func(a, b appChoice) int {
 		if (a.Conns > 0) != (b.Conns > 0) {

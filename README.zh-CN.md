@@ -144,7 +144,7 @@ docker run -d --name bowel --restart unless-stopped -p 7899:7899 -v bowel:/data 
 
 | 平台 | 文件 | 要求 |
 | --- | --- | --- |
-| macOS | `bowel-<版本>-arm64.dmg`，Intel 用 `-amd64.dmg` | macOS 12 或更新版本，Apple 芯片或 Intel |
+| macOS | `bowel-<版本>-arm64.dmg`，Intel 用 `-amd64.dmg` | macOS 13 或更新版本，Apple 芯片或 Intel |
 | Windows | `bowel-setup-<版本>-amd64.exe` 或 `-arm64.exe` | x64 或 Arm64 |
 | Linux | `bowel_<版本>_<架构>.deb`、`bowel-<版本>-1.<rpm 架构>.rpm` 或 `bowel-<版本>-linux-<架构>.tar.gz` | amd64 或 arm64 |
 | Android | `bowel-<版本>-android-arm64.apk`，32 位电视盒子用 `-armv7.apk` | Android 8.0 或更新版本，arm64 或 armv7 |
@@ -238,15 +238,12 @@ GOOS=android ./scripts/fetch-core.sh            # 内核的许可声明和 Geo �
 go tool mygo build -platform android/arm64 .
 ```
 
-尚未发布的 iOS 版在 `mobile/`，需要 Flutter 和 gomobile：
+尚未发布的 iOS 版也用 MyGo 构建，是同一份代码，需要 Xcode。内核跑在用 gomobile 构建的 VPN 隧道里，模拟器跑不了；真机构建见发版工作流：
 
 ```bash
-./mobile/bridge/build.sh        # iOS：桥接层和隧道
-go generate ./...               # 从桌面端生成 App 的翻译和皮肤
-cd mobile/flutter && flutter run
+go tool mygo build -platform ios/simulator .   # App，模拟器用
+./mobile/ios/build-tunnel.sh device            # 内核所在的隧道，真机用
 ```
-
-Flutter App 的翻译表和皮肤由桌面端的 Go 代码生成，过期时 `go test` 会失败。桌面端没有的、App 自己的文案在 `internal/i18n/flutter.go`。
 
 - 工作原理与代码结构：[docs/architecture.md](docs/architecture.md)
 - 产品信息架构：[docs/product-ia.md](docs/product-ia.md)
@@ -258,8 +255,7 @@ Bowel 原名 Moho。Go 模块仍是 `github.com/oboo/moho`，Bundle ID 仍是 `d
 ## 致谢
 
 - [mihomo](https://github.com/MetaCubeX/mihomo)：代理内核，GPL-3.0。已发布的版本把它作为独立进程运行，不链接它的代码。iOS 必须链接它，因此 iOS 版暂未发布。
-- [MyGo](https://github.com/egoist/mygo)：原生 Go UI 框架，用于桌面版和 Android 版。
-- [Flutter](https://flutter.dev)：iOS 版的界面框架。
+- [MyGo](https://github.com/egoist/mygo)：原生 Go UI 框架，用于桌面版、Android 版和 iOS 版。
 - [Raise Sans](resources/windows/fonts/)：Windows 和 Linux 版的界面字体，由 [Figtree](https://github.com/erikdkennedy/figtree) 与[思源黑体](https://github.com/notofonts/noto-cjk)合成，SIL OFL 1.1。macOS 版和手机版用系统字体。
 
 ## 贡献者

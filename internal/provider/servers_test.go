@@ -2,6 +2,7 @@ package provider
 
 import (
 	"encoding/base64"
+	"slices"
 	"testing"
 )
 
@@ -82,5 +83,28 @@ func TestInfoEntries(t *testing.T) {
 	links := "trojan://pw@203.0.113.11:443#%E5%AE%98%E7%BD%91%EF%BC%9Aexample.com\ntrojan://pw@203.0.113.12:443#hk\n"
 	if got := parseNames([]byte(links)); len(got) != 1 || got[0] != "hk" {
 		t.Errorf("names from links = %q", got)
+	}
+}
+
+// TestParseNamesKeepsTheLinksOrder: the names of a file of links came in a
+// map's order, another at every read, where a Clash file's come in the
+// file's. With no core to list them (iOS with its VPN off) that order is
+// the one shown.
+func TestParseNamesKeepsTheLinksOrder(t *testing.T) {
+	var text string
+	var want []string
+	for i := range 24 {
+		name := string(rune('a'+i)) + "-node"
+		text += "trojan://pw@" + name + ".example:443#" + name + "\n"
+		want = append(want, name)
+	}
+	text += "trojan://pw@again.example:443#a-node\n" // a name twice is one node
+	for range 4 {
+		if got := parseNames([]byte(text)); !slices.Equal(got, want) {
+			t.Fatalf("the names are not in the file's order:\n got %q\nwant %q", got, want)
+		}
+	}
+	if got := parseNames([]byte(base64.StdEncoding.EncodeToString([]byte(text)))); !slices.Equal(got, want) {
+		t.Errorf("in Base64: %q", got)
 	}
 }

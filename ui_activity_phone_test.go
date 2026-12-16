@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -14,7 +16,7 @@ import (
 // the views, fields and sort in the filter sheet, and every desktop
 // control keeping a way in.
 func TestActivityPhone(t *testing.T) {
-	u := actUI()
+	u := actPhoneUI(t)
 	const W, H = 360, 780
 	tt := ui.NewTester(u.view, W, H)
 	actPhoneSettle(tt)
@@ -47,14 +49,14 @@ func TestActivityPhone(t *testing.T) {
 		t.Fatal(err)
 	}
 	actPhoneSettle(tt)
-	if !u.act.paused || !tt.HasText("已暂停") || tt.HasText("实时") {
+	if !u.act.paused.Peek() || !tt.HasText("已暂停") || tt.HasText("实时") {
 		t.Errorf("实时 did not pause: %q", tt.Texts())
 	}
 	if err := tt.Click("已暂停，点按继续"); err != nil {
 		t.Fatal(err)
 	}
 	actPhoneSettle(tt)
-	if u.act.paused {
+	if u.act.paused.Peek() {
 		t.Errorf("已暂停 did not resume")
 	}
 
@@ -63,10 +65,10 @@ func TestActivityPhone(t *testing.T) {
 		t.Fatal(err)
 	}
 	actPhoneSettle(tt)
-	if u.act.open != "c04" || !u.act.connSheet {
-		t.Fatalf("open %q sheet %v", u.act.open, u.act.connSheet)
+	if u.act.open.Peek() != "c04" || !u.act.connSheet.Peek() {
+		t.Fatalf("open %q sheet %v", u.act.open.Peek(), u.act.connSheet.Peek())
 	}
-	for _, want := range []string{"DOMAIN-SUFFIX,anthropic.com", "复制域名", "相关日志", "断开", "只看这个应用"} {
+	for _, want := range []string{"anthropic.com 和它的子域名", "复制域名", "相关日志", "断开", "只看这个应用"} {
 		if !hasTextPart(tt, want) {
 			t.Errorf("the sheet lacks %q: %q", want, tt.Texts())
 		}
@@ -76,8 +78,8 @@ func TestActivityPhone(t *testing.T) {
 		t.Fatal(err)
 	}
 	actPhoneSettle(tt)
-	if u.act.open != "" || len(u.act.conds) != 1 {
-		t.Errorf("只看这个应用: open %q conds %v", u.act.open, u.act.conds)
+	if u.act.open.Peek() != "" || len(u.act.conds.Peek()) != 1 {
+		t.Errorf("只看这个应用: open %q conds %v", u.act.open.Peek(), u.act.conds.Peek())
 	}
 	// The condition shows over the search, and 筛选 counts it.
 	if chip, ok := tt.Find("Claude"); !ok || chip.Y < H/2 {
@@ -87,7 +89,7 @@ func TestActivityPhone(t *testing.T) {
 		t.Errorf("筛选 does not count the condition")
 	}
 	u.act.clearFilter()
-	u.act.status = 0 // 只看这个应用 shows every status
+	u.act.status.Set(0) // 只看这个应用 shows every status
 	tt.Frame()
 
 	// 筛选 opens the sheet: a section for each dimension, 状态 open first.
@@ -95,7 +97,7 @@ func TestActivityPhone(t *testing.T) {
 		t.Fatal(err)
 	}
 	actPhoneSettle(tt)
-	if !u.act.pop {
+	if !u.act.pop.Peek() {
 		t.Fatal("筛选 did not open the sheet")
 	}
 	for _, want := range []string{"状态", "出口", "规则", "应用", "排序", "已关闭", "失败", "重置", "确定（13 个）"} {
@@ -109,8 +111,8 @@ func TestActivityPhone(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if u.act.status != 0 || !hasTextPart(tt, "确定（5 个）") {
-		t.Errorf("已关闭: status %d %q", u.act.status, tt.Texts())
+	if u.act.status.Peek() != 0 || !hasTextPart(tt, "确定（5 个）") {
+		t.Errorf("已关闭: status %d %q", u.act.status.Peek(), tt.Texts())
 	}
 	// One section open at a time: 出口 opens, 状态 closes.
 	if err := tt.Click("出口 · 全部"); err != nil {
@@ -136,15 +138,15 @@ func TestActivityPhone(t *testing.T) {
 		t.Fatal(err)
 	}
 	actPhoneSettle(tt)
-	if u.act.pop || u.act.status != 1 || len(u.act.conds) != 1 || u.act.conds[0].Field != "node" || !u.act.conds[0].Neg {
-		t.Errorf("确定: pop %v status %d conds %+v", u.act.pop, u.act.status, u.act.conds)
+	if u.act.pop.Peek() || u.act.status.Peek() != 1 || len(u.act.conds.Peek()) != 1 || u.act.conds.Peek()[0].Field != "node" || !u.act.conds.Peek()[0].Neg {
+		t.Errorf("确定: pop %v status %d conds %+v", u.act.pop.Peek(), u.act.status.Peek(), u.act.conds.Peek())
 	}
 	// The condition's chip opens the sheet at its own section.
 	if err := tt.Click("出口 不是 新加坡 01"); err != nil {
 		t.Fatal(err)
 	}
 	actPhoneSettle(tt)
-	if !u.act.pop || !hasTextPart(tt, "洛杉矶 VPS") {
+	if !u.act.pop.Peek() || !hasTextPart(tt, "洛杉矶 VPS") {
 		t.Errorf("the chip did not open 出口: %q", tt.Texts())
 	}
 	// 重置 puts it all back; dragged away, nothing changes; 确定 applies.
@@ -152,15 +154,15 @@ func TestActivityPhone(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !hasTextPart(tt, "确定（13 个）") || len(u.act.conds) != 1 {
-		t.Errorf("重置: %q conds %v", tt.Texts(), u.act.conds)
+	if !hasTextPart(tt, "确定（13 个）") || len(u.act.conds.Peek()) != 1 {
+		t.Errorf("重置: %q conds %v", tt.Texts(), u.act.conds.Peek())
 	}
 	// The sort is the last section.
 	for range 6 {
 		if r, ok := tt.Find("排序 · 速率"); ok && r.Y+r.H < 780-90 {
 			break
 		}
-		tt.Wheel(180, 500, 0, 300)
+		tt.Wheel(ui.Point{X: 180, Y: 500}, 0, 300, false, 0)
 		actPhoneSettle(tt)
 	}
 	if err := tt.Click("排序 · 速率"); err != nil {
@@ -171,7 +173,7 @@ func TestActivityPhone(t *testing.T) {
 		if r, ok := tt.Find("时长"); ok && r.Y+r.H < 780-90 {
 			break
 		}
-		tt.Wheel(180, 500, 0, 300)
+		tt.Wheel(ui.Point{X: 180, Y: 500}, 0, 300, false, 0)
 		actPhoneSettle(tt)
 	}
 	shot(t, tt, "activity-phone-filter-sort")
@@ -185,10 +187,10 @@ func TestActivityPhone(t *testing.T) {
 		t.Fatal(err)
 	}
 	actPhoneSettle(tt)
-	if u.act.pop || u.act.status != 0 || len(u.act.conds) != 0 || u.act.sort != "dur" {
-		t.Errorf("重置 + 时长: pop %v status %d conds %v sort %q", u.act.pop, u.act.status, u.act.conds, u.act.sort)
+	if u.act.pop.Peek() || u.act.status.Peek() != 0 || len(u.act.conds.Peek()) != 0 || u.act.sort.Peek() != "dur" {
+		t.Errorf("重置 + 时长: pop %v status %d conds %v sort %q", u.act.pop.Peek(), u.act.status.Peek(), u.act.conds.Peek(), u.act.sort.Peek())
 	}
-	u.act.sort = ""
+	u.act.sort.Set("")
 	tt.Frame()
 
 	// The log: compact lines, a tap shows one whole, and 导出.
@@ -202,14 +204,15 @@ func TestActivityPhone(t *testing.T) {
 		}
 	}
 	shot(t, tt, "activity-phone-logs")
-	if err := tt.Click("Netflix → ipv4-c001-hkg001.1.oca.nflxvideo.net:443 connect failed: connection refused"); err != nil {
+	if err := tt.Click("[TCP] dial 流媒体 (match GeoSite/netflix) 127.0.0.1:50575(Netflix) --> ipv4-c001-hkg001.1.oca.nflxvideo.net:443 error: connect: connection refused"); err != nil {
 		t.Fatal(err)
 	}
 	actPhoneSettle(tt)
-	if u.act.logOpen != 12 || !hasTextPart(tt, "复制这一行") {
-		t.Errorf("log line: open %d %q", u.act.logOpen, tt.Texts())
+	if u.act.logOpen.Peek() != 12 || !hasTextPart(tt, "复制这一行") {
+		t.Errorf("log line: open %d %q", u.act.logOpen.Peek(), tt.Texts())
 	}
-	u.act.logOpen, u.act.logSheet = 0, false
+	u.act.logOpen.Set(0)
+	u.act.logSheet.Set(false)
 	actPhoneSettle(tt)
 	// The log's filter has its levels.
 	if err := tt.Click("筛选"); err != nil {
@@ -222,16 +225,51 @@ func TestActivityPhone(t *testing.T) {
 		}
 	}
 	shot(t, tt, "activity-phone-logfilter")
+	noUntracked(t, tt)
 }
 
 // TestActivityPhoneDesktopSame: a desktop's width keeps the table.
 func TestActivityPhoneDesktopSame(t *testing.T) {
-	u := actUI()
+	u := actPhoneUI(t)
 	tt := ui.NewTester(u.view, 1060, 760)
 	actPhoneSettle(tt)
 	if u.act.phone || !tt.HasText("＋ 筛选") || hasTextPart(tt, "完成（") {
 		t.Errorf("desktop shows the phone's layout: %q", tt.Texts())
 	}
+	noUntracked(t, tt)
+}
+
+// When rates change, the new leader should take the top row on the phone.
+func TestActivityPhoneRateSortKeepsPosition(t *testing.T) {
+	u := actPhoneUI(t)
+	conns := make([]Conn, 102)
+	for i := range conns {
+		conns[i] = Conn{ID: fmt.Sprint(i), Host: fmt.Sprintf("host%d.example", i), Port: 443, Status: "active", DownRate: int64(102-i) * 1000}
+	}
+	u.act.apply(conns, nil)
+	tt := ui.NewTester(u.view, 360, 780)
+	tt.Advance(time.Second)
+	top, ok := tt.Find("host0.example:443")
+	if !u.act.phone || !ok {
+		t.Fatal("missing first connection in phone layout")
+	}
+
+	conns = slices.Clone(conns)
+	conns[0].DownRate = 41500
+	u.act.apply(conns, nil)
+	tt.Advance(time.Second)
+	if got := u.act.rows.Peek()[60]; got.ID != conns[0].ID || got.DownRate != 41500 {
+		t.Errorf("row 60 has ID %q and rate %d", got.ID, got.DownRate)
+	}
+	if next, ok := tt.Find("host1.example:443"); !ok || next.Y < top.Y-1 || next.Y > top.Y+1 {
+		t.Errorf("new leader at %v, want the previous top at %v", next, top)
+	}
+}
+
+// actPhoneUI is actUI once the phone's files are ported too.
+func actPhoneUI(t *testing.T) *UI {
+	t.Helper()
+	return actUI(t)
 }
 
 // actPhoneSettle runs frames until the sheets have come up or gone.
@@ -247,7 +285,7 @@ func actPhoneSettle(tt *ui.Tester) {
 // and the search's glass 19.
 func TestActivityPhoneDockLooks(t *testing.T) {
 	for _, dark := range []bool{false, true} {
-		u := actUI()
+		u := actPhoneUI(t)
 		tt := ui.NewTesterWith(u.view, 360, 780, ui.TesterOptions{Dark: dark})
 		actPhoneSettle(tt)
 		name := map[bool]string{false: "light", true: "dark"}[dark]
@@ -256,12 +294,13 @@ func TestActivityPhoneDockLooks(t *testing.T) {
 		if !ok || r.H < 44 {
 			t.Errorf("%s: the live button %v", name, r)
 		}
-		u.act.paused = true
+		u.act.paused.Set(true)
 		actPhoneSettle(tt)
 		shot(t, tt, "activity-dock-"+name+"-paused")
 		if r, ok := tt.Find("已暂停，点按继续"); !ok || r.H < 44 {
 			t.Errorf("%s: the paused button %v", name, r)
 		}
+		noUntracked(t, tt)
 	}
 }
 
@@ -270,7 +309,7 @@ func TestActivityPhoneDockLooks(t *testing.T) {
 // with it; 取消 puts the row back, the words kept, 筛选 counting them.
 func TestActivityPhoneSearchWidens(t *testing.T) {
 	const W, H = 390, 800
-	u := actUI()
+	u := actPhoneUI(t)
 	tt := ui.NewTester(u.view, W, H)
 	actPhoneSettle(tt)
 	before, ok := tt.Find("筛选连接")
@@ -281,7 +320,7 @@ func TestActivityPhoneSearchWidens(t *testing.T) {
 		t.Fatal(err)
 	}
 	actPhoneSettle(tt)
-	if !u.act.searching || !tt.HasText("取消") || tt.HasText("测试") || tt.HasText("实时") {
+	if !u.act.searching.Peek() || !tt.HasText("取消") || tt.HasText("测试") || tt.HasText("实时") {
 		t.Fatalf("focused, the row is %q", tt.Texts())
 	}
 	field, _ := tt.Find("筛选连接")
@@ -302,11 +341,12 @@ func TestActivityPhoneSearchWidens(t *testing.T) {
 	}
 	tt.SetInsets(0, 0, 0, 0)
 	actPhoneSettle(tt)
-	if u.act.searching || !tt.HasText("测试") || u.act.q != "google" {
-		t.Errorf("取消: searching %v q %q %q", u.act.searching, u.act.q, tt.Texts())
+	if u.act.searching.Peek() || !tt.HasText("测试") || u.act.q.Peek() != "google" {
+		t.Errorf("取消: searching %v q %q %q", u.act.searching.Peek(), u.act.q.Peek(), tt.Texts())
 	}
 	if !tt.HasText("1") {
 		t.Errorf("筛选 does not count the words kept: %q", tt.Texts())
 	}
 	shot(t, tt, "activity-phone-search-kept")
+	noUntracked(t, tt)
 }

@@ -187,7 +187,7 @@ var (
 )
 
 // DefaultNameservers are the resolvers DNS uses when none are given.
-var DefaultNameservers = []string{"https://cloudflare-dns.com/dns-query", "https://dns.google/dns-query"}
+var DefaultNameservers = []string{"https://doh.pub/dns-query", "https://dns.alidns.com/dns-query"}
 
 // LockedNameservers are the resolvers a locked group's names are asked of,
 // through its node, when the user gives no fallback servers: the user's own
@@ -238,7 +238,7 @@ var DefaultOptions = Options{
 
 	DNSMode:            "fake-ip",
 	Nameservers:        DefaultNameservers,
-	DefaultNameservers: []string{"1.1.1.1", "8.8.8.8"},
+	DefaultNameservers: []string{"223.5.5.5", "119.29.29.29"},
 	FakeIPRange:        "198.18.0.1/16",
 	FakeIPFilter:       []string{"*.lan", "*.local", "localhost.ptlogin2.qq.com", "+.stun.*.*", "+.msftconnecttest.com", "+.msftncsi.com", "time.*.com", "+.ntp.org"},
 	UseHosts:           true,

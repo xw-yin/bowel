@@ -1,3 +1,5 @@
+//go:build !ios
+
 package main
 
 // Whether the system's emoji font really draws a flag. Apple Color Emoji

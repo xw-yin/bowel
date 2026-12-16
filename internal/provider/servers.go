@@ -67,10 +67,31 @@ func parseNames(data []byte) []string {
 		}
 		return out
 	}
-	for name := range parseServers(data) {
-		out = append(out, name)
+	// In the file's order, as a Clash file's are, a name once: a map's
+	// order is another at every read.
+	seen := map[string]bool{}
+	for _, line := range linkLines(data) {
+		if name, _, ok := parseLink(line); ok && !IsInfo(name) && !seen[name] {
+			seen[name] = true
+			out = append(out, name)
+		}
 	}
 	return out
+}
+
+// linkLines is data's lines as node links, out of Base64 when in it.
+func linkLines(data []byte) []string {
+	text := strings.TrimSpace(string(data))
+	if !strings.Contains(text, "://") {
+		if b := decodeB64(text); b != nil {
+			text = string(b)
+		}
+	}
+	lines := strings.Split(text, "\n")
+	for i, l := range lines {
+		lines[i] = strings.TrimSpace(l)
+	}
+	return lines
 }
 
 // parseServers reads what mihomo reads: Clash YAML, or node links, perhaps
@@ -85,14 +106,8 @@ func parseServers(data []byte) map[string]string {
 		}
 		return out
 	}
-	text := strings.TrimSpace(string(data))
-	if !strings.Contains(text, "://") {
-		if b := decodeB64(text); b != nil {
-			text = string(b)
-		}
-	}
-	for _, line := range strings.Split(text, "\n") {
-		if name, host, ok := parseLink(strings.TrimSpace(line)); ok && !IsInfo(name) {
+	for _, line := range linkLines(data) {
+		if name, host, ok := parseLink(line); ok && !IsInfo(name) {
 			out[name] = host
 		}
 	}

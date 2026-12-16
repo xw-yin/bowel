@@ -7,9 +7,14 @@ package main
 
 import (
 	"fmt"
+	"maps"
+	"reflect"
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/style"
+
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/oboo/moho/internal/i18n"
@@ -41,7 +46,7 @@ func provStateWord(st string) string {
 	return i18n.T("不使用", "Not in use")
 }
 
-func provStateColor(p *pal, st string) ui.Color {
+func provStateColor(p *pal, st string) s.Color {
 	switch st {
 	case stGood:
 		return p.good
@@ -52,7 +57,7 @@ func provStateColor(p *pal, st string) ui.Color {
 	case stUntested:
 		return p.hair
 	}
-	return ui.Color{}
+	return s.Transparent
 }
 
 // provSlowMs is the delay from which a node is slow.
@@ -142,10 +147,11 @@ type provNode struct {
 func provCC(n NodeView) string { return countryCode(nodeFlag(n)) }
 
 // provRowsOf are provider pv's nodes and those taken out of use, as rows.
+// It follows the route tested and the routes, read in a memo.
 func (u *UI) provRowsOf(pv ProviderView, nodes []NodeView) []provNode {
-	tid := u.prov.tid
+	tid := u.prov.tid.Get()
 	use := map[string]int{}
-	for _, r := range u.snap.Routes {
+	for _, r := range u.snap.Get().Routes {
 		if r.Node != "" {
 			use[r.Node]++
 		}
@@ -188,28 +194,30 @@ func provMatches(r provNode, ws []string) bool {
 	return false
 }
 
-// provShown are the rows the filters let through, sorted and grouped.
+// provShown are the rows the filters let through, sorted and grouped. It
+// follows the filters, the sort and the grouping, read in a memo.
 func (u *UI) provShown(rows []provNode) []provNode {
 	pr := &u.prov
-	ws := provKeywords(pr.q)
+	ws := provKeywords(pr.q.Get())
+	states, regions, group := pr.states.Get(), pr.regions.Get(), pr.group.Get()
 	var out []provNode
 	for _, r := range rows {
-		if (len(pr.states) == 0 || pr.states[r.st]) && (len(pr.regions) == 0 || pr.regions[r.cc]) && provMatches(r, ws) {
+		if (len(states) == 0 || states[r.st]) && (len(regions) == 0 || regions[r.cc]) && provMatches(r, ws) {
 			out = append(out, r)
 		}
 	}
-	if cmp := provSorts[pr.sortCol]; cmp != nil {
-		slices.SortStableFunc(out, func(a, b provNode) int { return cmp(a, b) * pr.sortDir })
+	if cmp, dir := provSorts[pr.sortCol.Get()], pr.sortDir.Get(); cmp != nil {
+		slices.SortStableFunc(out, func(a, b provNode) int { return cmp(a, b) * dir })
 	}
-	if pr.drawn != "" {
+	if group != "" {
 		at := map[string]int{}
 		for _, r := range out {
-			if k := provGroupKey(pr.drawn, r); !has(at, k) {
+			if k := provGroupKey(group, r); !has(at, k) {
 				at[k] = len(at)
 			}
 		}
 		order := func(k string) int {
-			if pr.drawn == "ms" {
+			if group == "ms" {
 				return int(k[0])
 			}
 			if k == "~off" {
@@ -218,7 +226,7 @@ func (u *UI) provShown(rows []provNode) []provNode {
 			return at[k]
 		}
 		slices.SortStableFunc(out, func(a, b provNode) int {
-			return order(provGroupKey(pr.drawn, a)) - order(provGroupKey(pr.drawn, b))
+			return order(provGroupKey(group, a)) - order(provGroupKey(group, b))
 		})
 	}
 	return out
@@ -347,151 +355,292 @@ var (
 	provColMin = []float32{0, 110, 0, 0, 0, 0, 0, 0}
 )
 
-func provCols(c *ui.Context, cells ...func()) {
+func provCols(cells ...func()) {
+	tight := ui.Untrack(provTight)
 	for i, cell := range cells {
-		e := ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0)
+		if tight && (i == 3 || i == 5) { // the protocol and the ping
+			continue
+		}
+		e := ui.Row().Style(s.Gap(6), s.Align(s.Center), s.MinWidth(0))
 		if provColW[i] > 0 {
-			e.Width(provColW[i]).Shrink(0)
+			e.Style(s.Width(provColW[i]), s.Shrink(0))
 		} else {
-			e.Grow(provColGrow[i]).Basis(0).MinWidth(provColMin[i])
+			e.Style(s.Grow(provColGrow[i]), s.Basis(0), s.MinWidth(provColMin[i]))
 		}
 		if i == 5 || i == 6 {
-			e.Justify(ui.End)
+			e.Style(s.Justify(s.End))
 		}
 		e.Children(cell)
 	}
 }
 
-// provTable is the filters, the head and the rows.
-func (u *UI) provTable(c *ui.Context, p *pal, pv ProviderView, nodes []NodeView) {
-	pr := &u.prov
-	// The grouping this build draws with, read once: a choice from 分组
-	// lands while the frame builds, after the rows below were sorted, and
-	// takes effect in the next pass.
-	pr.drawn = pr.group
-	rows := u.provRowsOf(pv, nodes)
-	shown := u.provShown(rows)
-	ws := provKeywords(pr.q)
-	var counts provCount
-	regions := map[string]int{}
-	var regionOrder []string
-	for _, r := range rows {
-		if (len(pr.regions) == 0 || pr.regions[r.cc]) && provMatches(r, ws) {
-			counts.add(r.st)
-		}
-		if !r.hidden {
-			if _, ok := regions[r.cc]; !ok {
-				regionOrder = append(regionOrder, r.cc)
-			}
-			regions[r.cc]++
-		}
-	}
-	slices.SortStableFunc(regionOrder, func(a, b string) int { return regions[b] - regions[a] })
+// provTableItem is a line of the table: a group's head (head, with its
+// members), or a node.
+type provTableItem struct {
+	head    bool
+	group   string // the grouping, "" none
+	key     string // the group's key, of the head and of a node in it
+	members []provNode
+	r       provNode
+}
 
-	// The filters, and the grouping, on one line.
-	ui.Row(c.Key("filters")).Gap(8).Padding(10, 26, 8, 26).AlignItems(ui.Center).Children(func() {
-		in := ctlField(ui.TextInput(c.Key("q"), &pr.q).Placeholder(i18n.T("关键字，多个用逗号分开", "Keywords, separated by commas")).
-			Label(i18n.T("筛选节点", "Filter nodes")), p, ctlM).Width(210)
-		if in.Shortcut(0, ui.KeyEscape) && pr.q != "" {
-			pr.q = ""
-		}
-		var stOpts []provOpt
-		for _, st := range provStates {
-			if st == stUntested && counts.untested == 0 && !pr.states[st] {
+func (it provTableItem) id() string {
+	if it.head {
+		return "g:" + it.key
+	}
+	return it.r.n.Name
+}
+
+// provTableItems are the lines shown rows make, grouped by group with the
+// groups shut folded.
+func provTableItems(shown []provNode, group string, shut map[string]bool) []provTableItem {
+	var out []provTableItem
+	last := "\x00"
+	for i, r := range shown {
+		k := ""
+		if group != "" {
+			if k = provGroupKey(group, r); k != last {
+				last = k
+				var members []provNode
+				for _, o := range shown[i:] {
+					if provGroupKey(group, o) == k {
+						members = append(members, o)
+					}
+				}
+				out = append(out, provTableItem{head: true, group: group, key: k, members: members})
+			}
+			if shut[group+":"+k] {
 				continue
 			}
-			stOpts = append(stOpts, provOpt{key: st, word: provStateWord(st), count: counts.of(st), mark: func() { provDot(c, p, st) }})
 		}
-		u.provMulti(c, p, "states", i18n.T("全部状态", "All states"), counts.total()+counts.off, &pr.stOpen, &pr.states, stOpts)
-		if len(regionOrder) > 1 {
-			var rgOpts []provOpt
-			for _, cc := range regionOrder {
-				rgOpts = append(rgOpts, provOpt{key: cc, word: provRegionName(cc), count: regions[cc], mark: func() { flagBadge(c, p, provFlagOf(cc), 14) }})
-			}
-			u.provMulti(c, p, "regions", i18n.T("全部地区", "All regions"), -1, &pr.regOpen, &pr.regions, rgOpts)
-		}
-		if len(pr.states) > 0 || len(pr.regions) > 0 || pr.q != "" {
-			link(c.Key("clear"), p, i18n.T("清除", "Clear"), func() { pr.states, pr.regions, pr.q = nil, nil, "" })
-		}
-		ui.Spacer(c)
-		ui.Text(c, i18n.T("分组方式", "Group by")).FontSize(12).TextColor(p.mute).NoWrap()
-		u.provGroupSelect(c, p)
-	})
-
-	// The head: a tick for all, and columns to sort by.
-	head := func(col, label string, end bool) func() {
-		return func() {
-			on := pr.sortCol == col
-			// A click orders by the column, a second reverses it, a
-			// third goes back to the source's order.
-			tableSortHead(c, p, "h:"+col, label, on, pr.sortDir > 0, true, end, func() {
-				switch {
-				case !on:
-					pr.sortCol, pr.sortDir = col, 1
-				case pr.sortDir > 0:
-					pr.sortDir = -1
-				default:
-					pr.sortCol, pr.sortDir = "", 0
-				}
-			}).Grow(1)
-		}
+		out = append(out, provTableItem{group: group, key: k, r: r})
 	}
-	delayHead := i18n.T("延迟", "Delay")
-	if pr.tid != "" {
-		delayHead = u.route(pr.tid).Name
-	}
-	tableHeadRule(ui.Row(c.Key("head")).Gap(12).Margin(0, 26).Padding(tableHeadTop, 4, tableHeadBottom, 4), p).Children(func() {
-		provCols(c,
-			func() { u.provManyCheck(c, p, "all", shown) },
-			head("name", i18n.T("节点", "Node"), false), head("place", i18n.T("出口位置", "Exit location"), false), head("proto", i18n.T("协议", "Protocol"), false),
-			head("hist", i18n.T("最近 12 次", "Last 12"), false), head("ping", "Ping", true), head("delay", delayHead, true), head("use", i18n.T("正在用", "In use by"), false))
-	})
+	return out
+}
 
-	list := ui.Scroll(c.Key("rows")).Grow(1).Basis(0).MinHeight(0).Padding(0, 26, 18, 26)
-	pr.view = list.Bounds()
-	list.Children(func() {
-		switch {
-		case len(rows) == 0:
-			msg := i18n.T("这个来源还没有节点。", "This source has no nodes yet.")
-			if !pv.Enabled {
-				msg = i18n.T("已停用：启用后它的节点会出现在这里。", "Disabled: enable it and its nodes show up here.")
-			} else if pv.Error != "" {
-				msg = i18n.T("没有拿到节点：", "Couldn't get nodes: ") + pv.Error
+// provTableOf is what the table shows of the source cur: its rows, and those
+// the filters let through, sorted, in lines.
+type provTableOf struct {
+	rows, shown *ui.Memo[[]provNode]
+	items       *ui.Memo[[]provTableItem]
+}
+
+func provSame[T any](a, b T) bool { return reflect.DeepEqual(a, b) }
+
+func (u *UI) provTableOf(cur *ui.Memo[ProviderView]) provTableOf {
+	pr := &u.prov
+	nodes := ui.NewMemoFunc(func() []NodeView { return u.provNodesOf(cur.Get().ID) }, provSame)
+	rows := ui.NewMemoFunc(func() []provNode { return u.provRowsOf(cur.Get(), nodes.Get()) }, provSame)
+	shown := ui.NewMemoFunc(func() []provNode { return u.provShown(rows.Get()) }, provSame)
+	items := ui.NewMemoFunc(func() []provTableItem { return provTableItems(shown.Get(), pr.group.Get(), pr.shut.Get()) }, provSame)
+	return provTableOf{rows, shown, items}
+}
+
+// provFilterMulti are the states' and the regions' multi-selects over rows:
+// each option with how many of the rows the other filters let through
+// have it.
+func (u *UI) provFilterMulti(p *pal, rows *ui.Memo[[]provNode]) {
+	pr := &u.prov
+	counted := func() (counts provCount, regions map[string]int, order []string) {
+		ws := provKeywords(pr.q.Get())
+		sel := pr.regions.Get()
+		regions = map[string]int{}
+		for _, r := range rows.Get() {
+			if (len(sel) == 0 || sel[r.cc]) && provMatches(r, ws) {
+				counts.add(r.st)
 			}
-			ui.Text(c, msg).FontSize(12).TextColor(p.mute).Padding(10, 4)
-		case len(shown) == 0:
-			ui.Text(c, i18n.T("没有符合条件的节点。", "No node matches.")).FontSize(12).TextColor(p.mute).Padding(10, 4)
-		}
-		last := "\x00"
-		for i, r := range shown {
-			if pr.drawn != "" {
-				if k := provGroupKey(pr.drawn, r); k != last {
-					last = k
-					var members []provNode
-					for _, o := range shown[i:] {
-						if provGroupKey(pr.drawn, o) == k {
-							members = append(members, o)
-						}
-					}
-					u.provGroupRow(c, p, k, members)
+			if !r.hidden {
+				if _, ok := regions[r.cc]; !ok {
+					order = append(order, r.cc)
 				}
-				if pr.shut[pr.drawn+":"+last] {
-					continue
-				}
+				regions[r.cc]++
 			}
-			u.provNodeRow(c, p, pv, r)
 		}
-		if more := pv.Nodes - len(nodes); more > 0 && len(nodes) > 0 && len(shown) > 0 {
-			ui.Row(c.Key("more")).Gap(12).Padding(7, 4).BorderWidth(0, 0, 1, 0).BorderColor(p.hair2).Children(func() {
-				ui.Box(c).Width(18)
-				ui.Text(c, fmt.Sprintf(i18n.T("还有 %d 个节点…", "%d more nodes…"), more)).FontSize(12).TextColor(p.mute)
+		slices.SortStableFunc(order, func(a, b string) int { return regions[b] - regions[a] })
+		return
+	}
+	stOpts := func() []provOpt {
+		counts, _, _ := counted()
+		var out []provOpt
+		for _, st := range provStates {
+			if st == stUntested && counts.untested == 0 && !pr.states.Get()[st] {
+				continue
+			}
+			out = append(out, provOpt{key: st, word: provStateWord(st), count: counts.of(st), mark: func() { provDot(p, st) }})
+		}
+		return out
+	}
+	total := func() int { counts, _, _ := counted(); return counts.total() + counts.off }
+	u.provMulti(p, "states", i18n.T("全部状态", "All states"), total, pr.stOpen, pr.states, stOpts)
+	ui.Show(func() bool { _, _, order := counted(); return len(order) > 1 }, func() {
+		rgOpts := func() []provOpt {
+			_, regions, order := counted()
+			var out []provOpt
+			for _, cc := range order {
+				out = append(out, provOpt{key: cc, word: regionMenuLabel(cc), count: regions[cc], mark: func() { flagBadge(p, provFlagOf(cc), 14) }})
+			}
+			return out
+		}
+		u.provMulti(p, "regions", i18n.T("全部地区", "All regions"), func() int { return -1 }, pr.regOpen, pr.regions, rgOpts)
+	})
+}
+
+// provTable is the filters, the head and the rows.
+func (u *UI) provTable(p *pal, cur *ui.Memo[ProviderView]) {
+	pr := &u.prov
+	tab := u.provTableOf(cur)
+
+	// The filters, and the grouping, on one line.
+	hangs(ui.Row(), p, true, true).Key("filters").Style(s.Gap(8), s.Padding(space3, paneX, space2, paneX), s.Align(s.Center)).Children(func() {
+		ctlField(ui.TextInput(pr.q).Placeholder(i18n.T("关键字，多个用逗号分开", "Keywords, separated by commas")).Key("q").
+			Label(i18n.T("筛选节点", "Filter nodes")), p, ctlM).Style(s.Width(210), s.Shrink(1), s.MinWidth(120)).
+			OnShortcut(0, ui.KeyEscape, func() { pr.q.Set("") })
+		u.provFilterMulti(p, tab.rows)
+		ui.Show(func() bool { return len(pr.states.Get()) > 0 || len(pr.regions.Get()) > 0 || pr.q.Get() != "" }, func() {
+			link(p, i18n.T("清除", "Clear"), func() {
+				pr.states.Set(nil)
+				pr.regions.Set(nil)
+				pr.q.Set("")
 			})
+		})
+		ui.Spacer()
+		if !ui.Untrack(provTight) {
+			ui.Text(i18n.T("分组方式", "Group by")).Style(s.FontSize(textMeta), s.TextColor(p.mute), s.NoWrap(true))
 		}
-		if len(rows) > 0 {
-			ui.Text(c.Key("note"), fmt.Sprintf(i18n.T("慢或不稳：延迟 %d ms 以上，或最近 12 次里失败 3 次以上。取消勾选的节点不再使用：路由组不会选它，订阅更新后仍保持，也不再测速。", "Slow or unsteady: %d ms or more, or 3 failures in the last 12. An unticked node is not in use: route groups don't pick it, it stays so when the subscription updates, and it isn't tested."), provSlowMs)).
-				FontSize(11.5).LineHeight(1.5).TextColor(p.mute).Padding(10, 4, 0, 4)
-		}
+		u.provGroupSelect(p)
 	})
+
+	side := float32(paneX)
+	if flat(p) { // the ticks on the page's line
+		side -= 6
+	}
+	// The head: a tick for all, and columns to sort by.
+	type sorted struct {
+		col   string
+		up    bool
+		delay string
+	}
+	tableHeadRule(ui.Row().Key("head").Style(s.Gap(12), s.Margin(0, side), s.Padding(tableHeadTop, 4, tableHeadBottom, 4)), p).Children(func() {
+		ui.DynamicOn(func() sorted {
+			delay := i18n.T("延迟", "Delay")
+			if tid := pr.tid.Get(); tid != "" {
+				delay = u.route(tid).Name
+			}
+			return sorted{pr.sortCol.Get(), pr.sortDir.Get() > 0, delay}
+		}, func(st sorted) {
+			head := func(col, label string, end bool) func() {
+				return func() {
+					on := st.col == col
+					// A click orders by the column, a second reverses it, a
+					// third goes back to the source's order.
+					tableSortHead(p, "h:"+col, label, on, st.up, true, end, func() { u.provSortBy(col) }).Style(s.Grow(1))
+				}
+			}
+			provCols(
+				func() { u.provManyCheck(p, "all", tab.shown.Get) },
+				head("name", i18n.T("节点", "Node"), false), head("place", i18n.T("出口位置", "Exit location"), false), head("proto", i18n.T("协议", "Protocol"), false),
+				head("hist", i18n.T("最近 12 次", "Last 12"), false), head("ping", "Ping", true), head("delay", st.delay, true), head("use", i18n.T("正在用", "In use by"), false))
+		})
+	})
+
+	listItems := ui.NewMemoFunc(func() []provListRow {
+		return provListRows(cur.Get(), len(tab.rows.Get()), len(tab.shown.Get()), tab.items.Get())
+	}, nil)
+	ui.List(listItems, func(r provListRow) string { return r.id }, func(r provListRow, _ ui.ListRow) {
+		switch r.kind {
+		case 1:
+			ui.Text(r.msg).Style(s.FontSize(textMeta), s.TextColor(p.mute), s.Padding(10, 4))
+		case 2:
+			ui.Row().Key("more").Style(s.Gap(12), s.Padding(7, 4), s.BorderColor(p.hair2), ruleB(p)).Children(func() {
+				ui.Box().Style(s.Width(18))
+				ui.Textf(i18n.T("还有 %d 个节点…", "%d more nodes…"), r.more).Style(s.FontSize(textMeta), s.TextColor(p.mute))
+			})
+		case 3:
+			ui.Textf(i18n.T("慢或不稳：延迟 %d ms 以上，或最近 12 次里失败 3 次以上。取消勾选的节点不再使用：路由组不会选它，订阅更新后仍保持，也不再测速。", "Slow or unsteady: %d ms or more, or 3 failures in the last 12. An unticked node is not in use: route groups don't pick it, it stays so when the subscription updates, and it isn't tested."), provSlowMs).Key("note").
+				Style(s.FontSize(textMeta), s.LineHeight(leadText), s.TextColor(p.mute), s.Padding(10, 4, 0, 4))
+		default:
+			if r.it.head {
+				u.provGroupRow(p, r.it.group, r.it.key, r.it.members)
+				return
+			}
+			u.provNodeRow(p, r.it.r, r.it.group)
+		}
+	}).EstimatedRowHeight(32).Style(s.Grow(1), s.Basis(0), s.MinHeight(0), s.Padding(0, side, 18, side)).Key("rows")
+}
+
+// provListRow is a row of the nodes' list, on the desktop and on a phone:
+// a node or a group's head (item), what the list says in place of rows
+// (msg), how many nodes the snapshot leaves out (more), or the note under
+// them.
+type provListRow struct {
+	id   string
+	kind uint8 // 0=item, 1=msg, 2=more, 3=note
+	it   provTableItem
+	msg  string
+	more int
+	cols phoneNodeCols // a phone's
+}
+
+// provListRows are the list's rows for pv: rows nodes, shown of them
+// through the filters, as items.
+func provListRows(pv ProviderView, rows, shown int, items []provTableItem) []provListRow {
+	out := make([]provListRow, 0, len(items)+3)
+	if msg := provTableMsg(pv, rows, shown); msg != "" {
+		out = append(out, provListRow{id: "msg", kind: 1, msg: msg})
+	}
+	for _, it := range items {
+		out = append(out, provListRow{id: it.id(), kind: 0, it: it})
+	}
+	if more := provTableMore(pv, rows, shown); more > 0 {
+		out = append(out, provListRow{id: "more", kind: 2, more: more})
+	}
+	if rows > 0 {
+		out = append(out, provListRow{id: "note", kind: 3})
+	}
+	return out
+}
+
+// provTableMsg is what the table says in place of rows of pv: why it has
+// none (rows), or that none matches (shown); "" when it has some.
+func provTableMsg(pv ProviderView, rows, shown int) string {
+	switch {
+	case rows == 0 && !pv.Enabled:
+		return i18n.T("已停用：启用后它的节点会出现在这里。", "Disabled: enable it and its nodes show up here.")
+	case rows == 0 && pv.Error != "":
+		return i18n.T("没有拿到节点：", "Couldn't get nodes: ") + pv.Error
+	case rows == 0:
+		return i18n.T("这个来源还没有节点。", "This source has no nodes yet.")
+	case shown == 0:
+		return i18n.T("没有符合条件的节点。", "No node matches.")
+	}
+	return ""
+}
+
+// provTableMore is how many nodes pv has that the snapshot leaves out, to
+// say under its rows; 0 for none to say.
+func provTableMore(pv ProviderView, rows, shown int) int {
+	nodes := rows - len(pv.Hidden)
+	if more := pv.Nodes - nodes; more > 0 && nodes > 0 && shown > 0 {
+		return more
+	}
+	return 0
+}
+
+// provSortBy is a press on column col's head: it orders the rows by the
+// column, a second press reverses it, a third goes back to the source's
+// order.
+func (u *UI) provSortBy(col string) {
+	pr := &u.prov
+	switch {
+	case pr.sortCol.Peek() != col:
+		pr.sortCol.Set(col)
+		pr.sortDir.Set(1)
+	case pr.sortDir.Peek() > 0:
+		pr.sortDir.Set(-1)
+	default:
+		pr.sortCol.Set("")
+		pr.sortDir.Set(0)
+	}
 }
 
 // provFlagOf is the flag emoji of country cc.
@@ -503,12 +652,12 @@ func provFlagOf(cc string) string {
 }
 
 // provDot is a state's mark: a dot of its color, a ring for not in use.
-func provDot(c *ui.Context, p *pal, st string) ui.Element {
-	d := ui.Box(c).Size(7, 7).Radius(p.r(4)).Shrink(0)
+func provDot(p *pal, st string) ui.Element {
+	d := ui.Box().Style(s.Width(7), s.Height(7), s.Radius(p.r(radiusTag)), s.NoShrink(true))
 	if st == stOff {
-		return d.Border(1.5, p.faint)
+		return d.Style(s.BorderWidth(1.5), s.BorderColor(p.faint))
 	}
-	return d.Background(provStateColor(p, st))
+	return d.Style(s.Background(provStateColor(p, st)))
 }
 
 // provOpt is an option of a multi-select.
@@ -519,105 +668,135 @@ type provOpt struct {
 }
 
 // provMulti is a multi-select: a button naming what is picked, opening a
-// list to tick. Nothing picked means all, every box ticked.
-func (u *UI) provMulti(c *ui.Context, p *pal, key, allWord string, total int, open *bool, sel *map[string]bool, opts []provOpt) {
-	var picked []provOpt
-	for _, o := range opts {
-		if (*sel)[o.key] {
-			picked = append(picked, o)
-		}
-	}
-	all := make([]string, len(opts))
-	for i, o := range opts {
-		all[i] = o.key
-	}
-	b := ui.ButtonBase(c.Key(key)).Label(allWord).Expanded(*open)
-	ctlFrame(b, p, ctlPlain, ctlM)
-	b.Shrink(1).MinWidth(0).PaddingRight(ctlPadX(ctlM) - 2)
-	fs := float32(ctlFont)
-	switch {
-	case onPhone(c): // a finger's height, as the page's other controls (provPhoneH)
-		edge, ew := p.hair, float32(1)
-		if len(picked) > 0 {
-			edge, ew = p.ink, 1.5
-		} else if *open {
-			edge = p.ink
-		}
-		touchFace(b.Background(ui.Color{}).Border(0, ui.Color{}), provChipH, p.card, edge, ew, p.r(9999)).Padding(0, 12).Shrink(0)
-		fs = 14
-	case len(picked) > 0:
-		b.Border(1.5, p.ink)
-	case *open:
-		b.BorderColor(p.mute)
-	}
-	b.OnClick(func() { *open = !*open }).Children(func() {
-		if len(picked) == 0 {
-			ui.Text(c, allWord).FontSize(fs).TextColor(p.ink).NoWrap()
-			if total >= 0 {
-				ui.Text(c, fmt.Sprint(total)).FontSize(fs).FontFeatures("tnum").TextColor(p.mute).NoWrap()
+// list to tick. Nothing picked means all, every box ticked. total, how
+// many there are in all (-1 for none to say), and opts follow what they
+// read.
+func (u *UI) provMulti(p *pal, key, allWord string, total func() int, open *ui.Signal[bool], sel *ui.Signal[map[string]bool], opts func() []provOpt) {
+	picked := func() []provOpt {
+		var out []provOpt
+		set := sel.Get()
+		for _, o := range opts() {
+			if set[o.key] {
+				out = append(out, o)
 			}
-		} else {
+		}
+		return out
+	}
+	some := func() bool { return len(sel.Get()) > 0 }
+	phone := ui.Untrack(onPhone)
+	b := ui.ButtonBase().Key(key).Label(allWord).Expanded(open.Get)
+	ctlFrame(b, p, ctlPlain, ctlM)
+	b.Style(s.Shrink(1), s.MinWidth(0), s.PaddingRight(ctlPadX(ctlM)-2))
+	fs := float32(ctlFont)
+	if phone { // a finger's height, as the page's other controls (provPhoneH)
+		b.Style(s.Background(s.Transparent), s.BorderWidth(0), s.Padding(0, 12), s.NoShrink(true))
+		edge := func() style.Color {
+			if some() || open.Get() {
+				return p.ink
+			}
+			return p.hair
+		}
+		ew := func() float32 {
+			if some() {
+				return 1.5
+			}
+			return 1
+		}
+		ui.Watch(func() [2]bool { return [2]bool{some(), open.Get()} }, func(_, _ [2]bool) { b.Repaint() })
+		b.Draw(func(pt *ui.Painter, r ui.Rect) {
+			f := ui.Rect{X: r.X, Y: r.Y + (r.H-provChipH)/2, W: r.W, H: provChipH}
+			rad := min(p.r(9999), provChipH/2)
+			pt.Fill(f, p.card, rad)
+			pt.Border(f, ui.Untrack(edge), ui.Untrack(ew), rad)
+		})
+		b.Style(s.Height(ctlTouch))
+		fs = 14
+	} else {
+		b.Style(s.When(open.Get, s.BorderColor(p.mute)), s.When(some, s.BorderWidth(1.5), s.BorderColor(p.ink)))
+	}
+	var sheet *ui.Signal[bool] // on a phone, the sheet's
+	if phone {
+		sheet = phoneSheetOpen("multi:" + key)
+	}
+	b.OnClick(func() {
+		if sheet != nil {
+			sheet.Set(true)
+			return
+		}
+		open.Set(!open.Peek())
+	}).Children(func() {
+		ui.Dynamic(func() {
+			picked := picked()
+			if len(picked) == 0 {
+				ui.Text(allWord).Style(s.FontSize(fs), s.TextColor(p.ink), s.NoWrap(true))
+				if n := total(); n >= 0 {
+					ui.Text(fmt.Sprint(n)).Style(s.FontSize(fs), s.FontFeatures("tnum"), s.TextColor(p.mute), s.NoWrap(true))
+				}
+				return
+			}
 			words := make([]string, len(picked))
 			for i, o := range picked {
 				if i < 4 {
 					o.mark()
 				}
 				words[i] = o.word
+				if key == "regions" {
+					words[i] = provRegionName(o.key)
+				}
 			}
-			ui.Text(c, strings.Join(words, i18n.T("、", ", "))).FontSize(fs).FontWeight(600).TextColor(p.ink).SingleLine().Shrink(1).MaxWidth(170)
-		}
-		chevron(c, p.mute, *open)
+			ui.Text(strings.Join(words, i18n.T("、", ", "))).Style(s.FontSize(fs), s.FontWeight(600), s.TextColor(p.ink), s.SingleLine(true), s.Shrink(1), s.MaxWidth(170))
+		})
+		chevron(p.mute, open.Get)
 	})
-	if onPhone(c) { // a sheet of boxes to tick, applied on 确定
-		provMultiSheet(c, p, key, open, sel, opts)
+	if phone { // a sheet of boxes to tick, applied on 确定
+		provMultiSheet(p, key, sheet, sel, opts)
 		return
 	}
-	ui.PopoverBase(c.Key(key+"-pop"), b, open, func(panel ui.Element) {
-		panel.AttachTo(b, ui.AnchorBottomStart, ui.AnchorTopStart).Margin(4, 0, 0, 0).Padding(4).Radius(p.r(10)).
-			Background(p.sheet).Border(1, p.hair).Shadow(0, 8, 24, 0, ui.RGBA(0, 0, 0, .14)).Width(230)
-		ui.Scroll(c.Key(key + "-opts")).MaxHeight(320).Children(func() {
-			for _, o := range opts {
-				it := ui.ButtonBase(c.Key("o:"+o.key)).Row().Gap(9).AlignItems(ui.Center).Padding(6, 8).Radius(p.r(6)).Label(o.word)
-				if it.Hovered() {
-					it.Background(p.hover)
+	w := float32(230)
+	if key == "regions" { // the longest, AE · United Arab Emirates, whole in a monospaced skin
+		w = 320
+	}
+	ui.PopoverBase(b, open, func(panel ui.Element) {
+		popFrame(panel, p)
+		panel.Key(key+"-pop").Style(s.Padding(4), s.Width(w))
+		ui.ScrollView().Key(key + "-opts").Style(s.MaxHeight(320)).Children(func() {
+			ui.Dynamic(func() {
+				opts, set := opts(), sel.Get()
+				all := make([]string, len(opts))
+				for i, o := range opts {
+					all[i] = o.key
 				}
-				k := o.key
-				it.OnClick(func() { *sel = msToggle(*sel, k, all) }).Children(func() {
-					provCheckMark(c, p, len(*sel) == 0 || (*sel)[k], false)
-					o.mark()
-					ui.Text(c, o.word).FontSize(12.5).TextColor(p.ink).SingleLine().Grow(1).Basis(0).MinWidth(0)
-					ui.Text(c, fmt.Sprint(o.count)).FontSize(11.5).FontFeatures("tnum").TextColor(p.mute).NoWrap()
-				})
-			}
+				for _, o := range opts {
+					k := o.key
+					ui.ButtonBase().Key("o:"+k).Style(s.Direction(s.Horizontal), s.Gap(9), s.Align(s.Center), s.Padding(6, 8), s.Radius(p.r(radiusInner)), s.Hover(s.Background(p.hover))).Label(o.word).
+						OnClick(func() { sel.Set(msToggle(sel.Peek(), k, all)) }).Children(func() {
+						provCheckMark(p, len(set) == 0 || set[k], false)
+						o.mark()
+						ui.Text(o.word).Style(s.FontSize(textBody), s.TextColor(p.ink), s.SingleLine(true), s.Grow(1), s.Basis(0), s.MinWidth(0))
+						ui.Text(fmt.Sprint(o.count)).Style(s.FontSize(textMeta), s.FontFeatures("tnum"), s.TextColor(p.mute), s.NoWrap(true))
+					})
+				}
+			})
 		})
-		ui.Row(c).Gap(8).Padding(8, 8, 4, 8).Margin(4, 0, 0, 0).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(p.hair2).Children(func() {
-			link(c.Key("all"), p, i18n.T("全选", "Select all"), func() { *sel = nil })
-			ui.Spacer(c)
-			btn(c.Key("done"), p, i18n.T("完成", "Done")).OnClick(func() { *open = false })
+		ui.Row().Style(s.Gap(8), s.Padding(8, 8, 4, 8), s.Margin(4, 0, 0, 0), s.Align(s.Center), s.BorderColor(p.hair2), ruleT(p)).Children(func() {
+			link(p, i18n.T("全选", "Select all"), func() { sel.Set(nil) })
+			ui.Spacer()
+			btn(p, i18n.T("完成", "Done")).Key(key + "-done").OnClick(func() { open.Set(false) })
 		})
-	})
+	}, ui.Placement{Side: ui.SideBottom, Offset: 4})
 }
 
 // provGroupSelect is 分组: none, by exit location, protocol or delay.
-func (u *UI) provGroupSelect(c *ui.Context, p *pal) {
-	pr := &u.prov
-	words := provGroupWords()
-	cur := pr.group
-	shown := words[max(0, slices.Index(provGroupVals, cur))]
-	b := selectBtn(c.Key("group"), p, shown, ctlM, false).Label(i18n.T("分组方式", "Group by"))
-	changed := false
-	b.Menu(func(m *ui.Menu) { radioItems(m, &cur, provGroupVals, words, &changed) })
-	if changed {
-		pr.group = cur
-	}
+func (u *UI) provGroupSelect(p *pal) {
+	selectMenu(p, u.prov.group, provGroupVals, provGroupWords()).Key("group").Label(i18n.T("分组方式", "Group by"))
 }
 
 // provCheckMark draws a tick box: on, mixed (some of many), or off.
-func provCheckMark(c *ui.Context, p *pal, on, mixed bool) ui.Element {
-	return ui.Box(c).Size(14, 14).Shrink(0).AccessHidden(true).Draw(func(pt *ui.Painter, r ui.Rect) {
+func provCheckMark(p *pal, on, mixed bool) ui.Element {
+	return ui.Box().Style(s.Width(14), s.Height(14), s.NoShrink(true)).AccessHidden(true).Draw(func(pt *ui.Painter, r ui.Rect) {
 		rad := p.r(4)
 		if !on && !mixed {
-			pt.Stroke(r, p.faint, rad, 1.5)
+			pt.Border(r, p.faint, 1.5, rad)
 			return
 		}
 		pt.Fill(r, p.ink, rad)
@@ -633,88 +812,96 @@ func provCheckMark(c *ui.Context, p *pal, on, mixed bool) ui.Element {
 
 // provManyCheck is the tick of many rows: on when all are in use, mixed
 // when some are. Pressed, it takes all out of use, or brings all back.
-func (u *UI) provManyCheck(c *ui.Context, p *pal, key string, rows []provNode) {
-	on := 0
-	for _, r := range rows {
-		if !r.hidden {
-			on++
-		}
-	}
-	all := on == len(rows) && on > 0
-	label := i18n.T("这些都不再使用", "Take these out of use")
-	if !all {
-		label = i18n.T("这些都恢复使用", "Bring these back into use")
-	}
-	b := ui.ButtonBase(c.Key("ck:"+key)).Size(18, 18).Justify(ui.Center).AlignItems(ui.Center).Label(label).Tooltip(label)
-	b.OnClick(func() {
-		var names []string
-		for _, r := range rows {
-			if r.hidden != all && !r.n.Composite {
-				names = append(names, r.n.Name)
+// rows follows what it reads.
+func (u *UI) provManyCheck(p *pal, key string, rows func() []provNode) {
+	type state struct{ all, some, none bool }
+	ui.DynamicOn(func() state {
+		rs := rows()
+		on := 0
+		for _, r := range rs {
+			if !r.hidden {
+				on++
 			}
 		}
-		u.provHideMany(names, all)
-	}).Children(func() { provCheckMark(c, p, all, on > 0) })
-	if len(rows) == 0 {
-		b.Disabled(true)
-	}
+		return state{on == len(rs) && on > 0, on > 0, len(rs) == 0}
+	}, func(st state) {
+		label := i18n.T("这些都不再使用", "Take these out of use")
+		if !st.all {
+			label = i18n.T("这些都恢复使用", "Bring these back into use")
+		}
+		b := ui.ButtonBase().Key("ck:"+key).Style(s.Width(18), s.Height(18), s.Justify(s.Center), s.Align(s.Center)).Label(label).Tooltip(label)
+		b.OnClick(func() {
+			var names []string
+			for _, r := range ui.Untrack(rows) {
+				if r.hidden != st.all && !r.n.Composite {
+					names = append(names, r.n.Name)
+				}
+			}
+			u.provHideMany(names, st.all)
+		}).Children(func() { provCheckMark(p, st.all, st.some) })
+		if st.none {
+			b.Disabled(true)
+		}
+	})
 }
 
-// provGroupRow heads a group: its tick, name, how many answer, and the
-// fold.
-func (u *UI) provGroupRow(c *ui.Context, p *pal, key string, members []provNode) {
+// provGroupRow heads a group of group: its tick, name, how many answer,
+// and the fold.
+func (u *UI) provGroupRow(p *pal, group, key string, members []provNode) {
 	pr := &u.prov
-	fold := pr.drawn + ":" + key
-	shut := pr.shut[fold]
+	fold := group + ":" + key
+	shut := func() bool { return pr.shut.Get()[fold] }
 	ok := 0
 	for _, r := range members {
 		if r.st == stGood || r.st == stSlow {
 			ok++
 		}
 	}
-	ui.Row(c.Key("g:"+key)).Gap(12).Padding(12, 4, 6, 4).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(p.hair).Children(func() {
-		ui.Row(c).Width(18).Shrink(0).Children(func() { u.provManyCheck(c, p, "g:"+key, members) })
-		b := ui.ButtonBase(c.Key("fold")).Row().Gap(8).AlignItems(ui.Center).Justify(ui.Start).Grow(1).Basis(0).MinWidth(0).Label(provGroupWord(pr.drawn, key))
+	ui.Row().Key("g:"+key).Style(s.Gap(12), s.Padding(12, 4, 6, 4), s.Align(s.Center), s.BorderColor(p.hair), ruleB(p)).Children(func() {
+		ui.Row().Style(s.Width(18), s.NoShrink(true)).Children(func() {
+			u.provManyCheck(p, "g:"+key, func() []provNode { return members })
+		})
+		b := ui.ButtonBase().Key("fold").Group().Style(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Justify(s.Start), s.Grow(1), s.Basis(0), s.MinWidth(0)).Label(provGroupWord(group, key))
 		b.OnClick(func() {
-			if pr.shut == nil {
-				pr.shut = map[string]bool{}
+			next := maps.Clone(pr.shut.Peek())
+			if next == nil {
+				next = map[string]bool{}
 			}
-			pr.shut[fold] = !shut
+			next[fold] = !next[fold]
+			pr.shut.Set(next)
 		}).Children(func() {
-			chevron(c, p.mute, !shut)
-			if pr.drawn == "place" && !strings.HasSuffix(key, "~off") {
-				flagBadge(c, p, provFlagOf(key), 16)
+			chevron(p.mute, func() bool { return !shut() })
+			if group == "place" && !strings.HasSuffix(key, "~off") {
+				flagBadge(p, provFlagOf(key), 16)
 			}
-			t := ui.Text(c, provGroupWord(pr.drawn, key)).FontSize(12.5).FontWeight(700).TextColor(p.ink).NoWrap()
-			if b.Hovered() {
-				t.Underline()
-			}
+			ui.Text(provGroupWord(group, key)).Style(s.FontSize(textBody), s.FontWeight(600), s.TextColor(p.ink), s.NoWrap(true), s.GroupHover(s.Underline(true)))
 			word := fmt.Sprintf(i18n.T("%d 个 · %d 可用", "%d · %d up"), len(members), ok)
 			if strings.HasSuffix(key, "~off") {
 				word = fmt.Sprint(len(members))
 			}
-			ui.Text(c, word).FontSize(11.5).FontFeatures("tnum").TextColor(p.mute).NoWrap()
+			ui.Text(word).Style(s.FontSize(textMeta), s.FontFeatures("tnum"), s.TextColor(p.mute), s.NoWrap(true))
 		})
 	})
 }
 
 // provNodeRow is a node: its tick, name, where it leaves, protocol, last
-// tests, ping, delay and the routes using it.
-func (u *UI) provNodeRow(c *ui.Context, p *pal, pv ProviderView, r provNode) {
-	pr := &u.prov
+// tests, ping, delay and the routes using it; group is the grouping it is
+// shown in, "" none.
+func (u *UI) provNodeRow(p *pal, r provNode, group string) {
 	n := r.n
-	row := tableRowRule(ui.Row(c.Key(n.Name)).Gap(12).Padding(tableRowY, 4).AlignItems(ui.Center), p)
-	// Every row is laid out, however many: only those the list has room
-	// for are on screen, as the last frame placed them. A frame that is
-	// the first to lay a row out marks it a frame later, which a shown
-	// window has every second.
-	if b := row.Bounds(); !r.hidden && b.H > 0 && b.Y < pr.view.Y+pr.view.H && b.Y+b.H > pr.view.Y {
-		u.see(n.Name, u.route("default").Main.URL)
-		u.seePing(n.Name)
+	row := tableRowRule(ui.Row().Key(n.Name).Style(s.Gap(12), s.Padding(tableRowY, 4), s.Align(s.Center)), p)
+	// What is on screen is tested by itself: the rows in view say so.
+	if !r.hidden {
+		ui.Show(row.InView(ui.InViewOptions{}).Get, func() {
+			u.seeOn("providers", n.Name, ui.Untrack(func() string { return u.route("default").Main.URL }))
+			u.seePingOn("providers", n.Name)
+		})
 	}
-	dash := func() { ui.Text(c, "—").FontSize(12).TextColor(p.faint) }
+	dash := func() {
+		ui.Text("—").Style(s.FontSize(textMeta), s.TextColor(p.faint))
+	}
 	row.Children(func() {
-		provCols(c,
+		provCols(
 			func() {
 				if n.Composite {
 					return // it is the one node: 删除 takes it
@@ -723,36 +910,35 @@ func (u *UI) provNodeRow(c *ui.Context, p *pal, pv ProviderView, r provNode) {
 				if r.hidden {
 					label = i18n.T("恢复使用", "Bring back into use")
 				}
-				ck := ui.ButtonBase(c.Key("ck")).Size(18, 18).Justify(ui.Center).AlignItems(ui.Center).Label(label).Tooltip(label)
-				if pr.drawn != "" {
-					ck.Margin(0, 0, 0, 0)
-				}
-				ck.OnClick(func() {
-					if r.hidden {
-						u.provRestore(n.Name)
-					} else {
-						u.provHide(n.Name, n.Display)
-					}
-				}).Children(func() { provCheckMark(c, p, !r.hidden, false) })
+				ui.ButtonBase().Key("ck").Style(s.Width(18), s.Height(18), s.Justify(s.Center), s.Align(s.Center)).Label(label).Tooltip(label).
+					OnClick(func() {
+						if r.hidden {
+							u.provRestore(n.Name)
+						} else {
+							u.provHide(n.Name, n.Display)
+						}
+					}).Children(func() { provCheckMark(p, !r.hidden, false) })
 			},
 			func() {
-				if pr.drawn != "" {
-					ui.Box(c).Width(14).Shrink(0) // inside its group
+				if group != "" {
+					ui.Box().Style(s.Width(14), s.NoShrink(true)) // inside its group
 				}
-				if pr.drawn != "place" && !r.hidden {
-					flagBadge(c, p, nodeFlag(n), 14)
+				if group != "place" && !r.hidden {
+					flagBadge(p, nodeFlag(n), 14)
 				}
-				name := ui.Text(c, n.Display).FontSize(12.5).FontWeight(700).TextColor(p.ink).MaxLines(1).Ellipsis("…").Shrink(1).MinWidth(0)
-				if tip := provStateWord(r.st); name.Truncated() {
-					name.Tooltip(n.Display + " · " + tip)
-				} else {
-					name.Tooltip(tip)
-				}
+				name := ui.Text(n.Display).Style(s.FontSize(textBody), s.FontWeight(600), s.TextColor(p.ink), s.MaxLines(1), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
+				cut, tip := name.Truncated(), provStateWord(r.st)
+				name.Tooltip(func() string {
+					if cut.Get() {
+						return n.Display + " · " + tip
+					}
+					return tip
+				})
 				if r.hidden {
-					name.FontWeight(500).TextColor(p.mute)
+					name.Style(s.FontWeight(500), s.TextColor(p.mute))
 				}
 				if n.MissingDialer != "" {
-					ui.Text(c, fmt.Sprintf(i18n.T("经 %s", "via %s"), n.MissingDialer)).FontSize(11).TextColor(p.signal).NoWrap().Shrink(0)
+					ui.Textf(i18n.T("经 %s", "via %s"), n.MissingDialer).Style(s.FontSize(textLabel), s.TextColor(p.signal), s.NoWrap(true), s.NoShrink(true))
 				}
 			},
 			func() {
@@ -760,36 +946,42 @@ func (u *UI) provNodeRow(c *ui.Context, p *pal, pv ProviderView, r provNode) {
 					dash()
 					return
 				}
-				place := ui.Text(c, placeName(n)).FontSize(12).TextColor(p.ink2).MaxLines(1).Ellipsis("…").Shrink(1).MinWidth(0)
+				place := ui.Text(placeName(n)).Style(s.FontSize(textMeta), s.TextColor(p.ink2), s.MaxLines(1), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
 				if net := exitNet(n.Where); net != "" {
 					place.Tooltip(net)
-				} else if place.Truncated() {
-					place.Tooltip(placeName(n))
+				} else {
+					cut := place.Truncated()
+					place.Tooltip(func() string {
+						if cut.Get() {
+							return placeName(n)
+						}
+						return ""
+					})
 				}
-				locTag(c, p, n.Where.Source)
+				locTag(p, n.Where.Source)
 			},
 			func() {
 				if r.hidden {
 					dash()
 					return
 				}
-				cellClip(ui.Text(c, n.Type).FontSize(12).TextColor(p.mute), n.Type)
+				cellClip(ui.Text(n.Type).Style(s.FontSize(textMeta), s.TextColor(p.mute)), n.Type)
 			},
 			func() {
 				if r.hidden || len(n.History) == 0 {
 					dash()
 					return
 				}
-				provHistory(c, p, n.History)
+				provHistory(p, n.History)
 			},
 			func() {
 				switch {
 				case r.hidden:
 					dash()
 				case n.Composite:
-					ui.Text(c, "—").FontSize(12).TextColor(p.faint).Tooltip(i18n.T("复合节点不测 Ping：流量先到入口，Ping 落地测不到它走的路。看右边的延迟", "A composite node has no ping: its traffic goes to the entry first, which a ping of the landing doesn't measure. See the delay"))
+					ui.Text("—").Style(s.FontSize(textMeta), s.TextColor(p.faint)).Tooltip(i18n.T("复合节点不测 Ping：流量先到入口，Ping 落地测不到它走的路。看右边的延迟", "A composite node has no ping: its traffic goes to the entry first, which a ping of the landing doesn't measure. See the delay"))
 				default:
-					cellNum(c, fmtMs(n.Ping, n.Ping > 0), 12, delayColor(p, n.Ping, n.Ping > 0)).FontWeight(600)
+					cellNum(fmtMs(n.Ping, n.Ping > 0), 12, delayColor(p, n.Ping, n.Ping > 0)).Style(s.FontWeight(600))
 				}
 			},
 			func() {
@@ -797,9 +989,9 @@ func (u *UI) provNodeRow(c *ui.Context, p *pal, pv ProviderView, r provNode) {
 				case r.hidden:
 					dash()
 				case p.timedOut(n.Delay, n.Tested):
-					failTag(c, p, fmtDelay(n), 11)
+					failTag(p, fmtDelay(n), 11)
 				default:
-					cellNum(c, fmtDelay(n), 12, delayColor(p, n.Delay, n.Tested)).FontWeight(600)
+					cellNum(fmtDelay(n), 12, delayColor(p, n.Delay, n.Tested)).Style(s.FontWeight(600))
 				}
 			},
 			func() {
@@ -807,30 +999,37 @@ func (u *UI) provNodeRow(c *ui.Context, p *pal, pv ProviderView, r provNode) {
 					dash()
 					return
 				}
-				u.provUsedBy(c, p, n.Name)
+				u.provUsedBy(p, n.Name)
 			},
 		)
 	})
 }
 
-// provHistory is a node's last tests as bars, the latest on the right:
-// taller is faster, a failure a full bar in the signal color.
-func provHistory(c *ui.Context, p *pal, hist []int) {
-	hist = hist[max(0, len(hist)-12):]
-	f, top := 0, 1
+// provHistWord says how many of hist, a node's last tests, failed.
+func provHistWord(hist []int) string {
+	f := 0
 	for _, d := range hist {
 		if d <= 0 {
 			f++
 		}
+	}
+	if f == 0 {
+		return i18n.T("最近 12 次：都成功", "Last 12: all fine")
+	}
+	return fmt.Sprintf(i18n.T("最近 12 次：失败 %d 次", "Last 12: %d failed"), f)
+}
+
+// provHistory is a node's last tests as bars, the latest on the right:
+// taller is faster, a failure a full bar in the signal color.
+func provHistory(p *pal, hist []int) {
+	hist = hist[max(0, len(hist)-12):]
+	top := 1
+	for _, d := range hist {
 		top = max(top, d)
 	}
-	tip := i18n.T("最近 12 次：都成功", "Last 12: all fine")
-	if f > 0 {
-		tip = fmt.Sprintf(i18n.T("最近 12 次：失败 %d 次", "Last 12: %d failed"), f)
-	}
-	ui.Row(c).Height(14).Gap(2).AlignItems(ui.End).Tooltip(tip).Children(func() {
+	ui.Row().Style(s.Height(14), s.Gap(2), s.Align(s.End)).Tooltip(provHistWord(hist)).Children(func() {
 		for i := range 12 - len(hist) {
-			ui.Box(c.Key(-1-i)).Size(4, 2).Radius(1).Background(p.hair2)
+			ui.Box().Key(-1-i).Style(s.Width(4), s.Height(2), s.Radius(radiusMark), s.Background(p.hair2))
 		}
 		for i, d := range hist {
 			h, col := float32(14), p.signal
@@ -838,7 +1037,7 @@ func provHistory(c *ui.Context, p *pal, hist []int) {
 				h = max(3, 14*(1-float32(d)/(float32(top)*1.25)))
 				col = delayColor(p, d, true).Alpha(.8)
 			}
-			ui.Box(c.Key(i)).Size(4, h).Radius(1).Background(col)
+			ui.Box().Key(i).Style(s.Width(4), s.Height(h), s.Radius(radiusMark), s.Background(col))
 		}
 	})
 }
@@ -846,47 +1045,47 @@ func provHistory(c *ui.Context, p *pal, hist []int) {
 // provUsedBy lists the routes that use node, as many as its column has
 // room for, the rest in a +N that names them all when pointed at, so a
 // narrow window doesn't push the names over the Ping column (issue 265).
-func (u *UI) provUsedBy(c *ui.Context, p *pal, node string) {
-	var used []RouteView
-	for _, r := range u.snap.Routes {
-		if r.Node != "" && r.Node == node {
-			used = append(used, r)
-		}
-	}
-	if len(used) == 0 {
-		ui.Text(c, "—").FontSize(12).TextColor(p.faint)
-		return
-	}
-	box := ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Basis(0).MinWidth(0).Clip()
-	room := box.LayoutBounds().W
-	// The room is the last frame's: when it changed, as a window being
-	// made narrower changes it, one more frame fits the chips to it.
-	if room > 0 && room != u.prov.usedW {
-		u.prov.usedW = room
-		c.Invalidate()
-	}
-	shown := fitChips(room, len(used), func(i int) float32 {
-		w, _ := c.MeasureText(0, ui.Span{Text: used[i].Name, Size: 12})
-		return 8 + 5 + w // the swatch, the gap, the name
-	}, func(n int) float32 {
-		w, _ := c.MeasureText(0, ui.Span{Text: fmt.Sprintf("+%d", n), Size: 11, Weight: 600})
-		return w + 12 // its padding
-	})
-	box.Children(func() {
-		for _, r := range used[:shown] {
-			ui.Row(c.Key(r.ID)).Gap(5).AlignItems(ui.Center).Shrink(0).Children(func() {
-				swatch(c, p.routeColor(r.ID), 8)
-				ui.Text(c, r.Name).FontSize(12).TextColor(p.ink).NoWrap()
-			})
-		}
-		if rest := len(used) - shown; rest > 0 {
-			names := make([]string, len(used))
-			for i, r := range used {
-				names[i] = r.Name
+func (u *UI) provUsedBy(p *pal, node string) {
+	used := ui.NewMemoFunc(func() []RouteView {
+		var out []RouteView
+		for _, r := range u.snap.Get().Routes {
+			if r.Node != "" && r.Node == node {
+				out = append(out, r)
 			}
-			ui.Text(c.Key("more"), fmt.Sprintf("+%d", rest)).FontSize(11).FontWeight(600).TextColor(p.ink2).NoWrap().Shrink(0).
-				Padding(1, 6).Radius(p.r(99)).Background(p.hair2).Tooltip(strings.Join(names, i18n.T("、", ", ")))
 		}
+		return out
+	}, provSame)
+	ui.Show(func() bool { return len(used.Get()) == 0 }, func() {
+		ui.Text("—").Style(s.FontSize(textMeta), s.TextColor(p.faint))
+	}, func() {
+		box := ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Grow(1), s.Basis(0), s.MinWidth(0), s.Overflow(s.Clip))
+		// The room is the last frame's: a window made narrower fits the
+		// chips to it a frame later.
+		size := box.Size()
+		box.Children(func() {
+			ui.Dynamic(func() {
+				used := used.Get()
+				shown := fitChips(size.Get().Width, len(used), func(i int) float32 {
+					return 8 + 5 + ui.ShapeText(used[i].Name, p.face(s.FontSize(p.measureSize(textMeta))), 0).Width // the swatch, the gap, the name
+				}, func(n int) float32 {
+					return ui.ShapeText(fmt.Sprintf("+%d", n), p.face(s.Of(s.FontSize(p.measureSize(textLabel)), s.FontWeight(600))), 0).Width + 12 // its padding
+				})
+				for _, r := range used[:shown] {
+					ui.Row().Key(r.ID).Style(s.Gap(5), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+						swatch(p.routeColor(r.ID), 8)
+						ui.Text(r.Name).Style(s.FontSize(textMeta), s.TextColor(p.ink), s.NoWrap(true))
+					})
+				}
+				if rest := len(used) - shown; rest > 0 {
+					names := make([]string, len(used))
+					for i, r := range used {
+						names[i] = r.Name
+					}
+					ui.Textf("+%d", rest).Key("more").Style(s.FontSize(textLabel), s.FontWeight(600), s.TextColor(p.ink2), s.NoWrap(true), s.NoShrink(true), s.Padding(1, 6), s.Radius(p.r(radiusPill)), s.Background(p.hair2)).
+						Tooltip(strings.Join(names, i18n.T("、", ", ")))
+				}
+			})
+		})
 	})
 }
 

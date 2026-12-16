@@ -28,27 +28,26 @@ const (
 // it, as clicking it does. One pinch does it once, and a little zoom
 // either way does nothing. The expanded map takes the pinches over it
 // itself, to zoom; scrolling and everything else go on as before.
-func (u *UI) pinchCell(e ui.Element, id, view string) {
-	e.HandleInput(func(ev ui.InputEvent) bool {
-		if ev.Kind != ui.InputZoom {
-			return false
-		}
+func (u *UI) pinchCell(e ui.Element, id string) {
+	c := ui.Current()
+	e.OnPinch(func(ev ui.Pinch) {
 		h := &u.home
 		pp := &h.pinch
-		if pp.last.IsZero() || ev.Time.Sub(pp.last) > pinchPause {
+		now := c.Now()
+		if pp.last.IsZero() || now.Sub(pp.last) > pinchPause {
 			*pp = homePinch{scale: 1}
 		}
-		pp.last = ev.Time
+		pp.last = now
 		pp.scale *= ev.Scale
+		x := h.x.Peek()
 		switch {
 		case pp.done:
-		case pp.scale <= pinchFold && h.x != "":
-			h.x, h.sub = "", ""
+		case pp.scale <= pinchFold && x != "":
+			h.fold()
 			pp.done = true
-		case pp.scale >= pinchOpen && view != "expanded":
-			h.x, h.sub, h.query, h.region = id, "", "", ""
+		case pp.scale >= pinchOpen && x != id:
+			u.openCell(id)
 			pp.done = true
 		}
-		return true
 	})
 }

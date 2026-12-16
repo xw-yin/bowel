@@ -12,10 +12,10 @@
   }[LANG];
   // Tag words as the page's language says them; others show as written.
   var TAGS = {
-    zh: { dark: "暗色系", light: "浅色系", terminal: "终端", warm: "暖色", cool: "冷色", quiet: "素净", sky: "天空", print: "印刷", seasonal: "节日", animated: "会动", retro: "复古", minimal: "极简", bright: "明快", soft: "柔和", technical: "工程", grid: "网格", glow: "霓光", ink: "水墨", glaze: "釉色", mural: "壁画", "default": "默认" },
-    "zh-Hant": { dark: "暗色系", light: "淺色系", terminal: "終端", warm: "暖色", cool: "冷色", quiet: "素淨", sky: "天空", print: "印刷", seasonal: "節日", animated: "會動", retro: "復古", minimal: "極簡", bright: "明快", soft: "柔和", technical: "工程", grid: "網格", glow: "霓光", ink: "水墨", glaze: "釉色", mural: "壁畫", "default": "預設" },
-    ja: { dark: "ダーク系", light: "ライト系", terminal: "ターミナル", warm: "暖色", cool: "寒色", quiet: "落ち着き", sky: "空", print: "印刷", seasonal: "季節", animated: "動く", retro: "レトロ", minimal: "ミニマル", bright: "明るい", soft: "やわらか", technical: "製図", grid: "グリッド", glow: "発光", ink: "水墨", glaze: "釉薬", mural: "壁画", "default": "標準" },
-    en: { dark: "Dark-toned", light: "Light-toned", terminal: "Terminal", warm: "Warm", cool: "Cool", quiet: "Quiet", sky: "Sky", print: "Print", seasonal: "Seasonal", animated: "Animated", retro: "Retro", minimal: "Minimal", bright: "Bright", soft: "Soft", technical: "Technical", grid: "Grid", glow: "Glow", ink: "Ink", glaze: "Glaze", mural: "Mural", "default": "Default" }
+    zh: { dark: "暗色系", light: "浅色系", terminal: "终端", warm: "暖色", cool: "冷色", quiet: "素净", sky: "天空", print: "印刷", seasonal: "节日", animated: "会动", retro: "复古", minimal: "极简", bright: "明快", soft: "柔和", technical: "工程", grid: "网格", glow: "霓光", ink: "水墨", glaze: "釉色", mural: "壁画", scifi: "科幻", "default": "默认" },
+    "zh-Hant": { dark: "暗色系", light: "淺色系", terminal: "終端", warm: "暖色", cool: "冷色", quiet: "素淨", sky: "天空", print: "印刷", seasonal: "節日", animated: "會動", retro: "復古", minimal: "極簡", bright: "明快", soft: "柔和", technical: "工程", grid: "網格", glow: "霓光", ink: "水墨", glaze: "釉色", mural: "壁畫", scifi: "科幻", "default": "預設" },
+    ja: { dark: "ダーク系", light: "ライト系", terminal: "ターミナル", warm: "暖色", cool: "寒色", quiet: "落ち着き", sky: "空", print: "印刷", seasonal: "季節", animated: "動く", retro: "レトロ", minimal: "ミニマル", bright: "明るい", soft: "やわらか", technical: "製図", grid: "グリッド", glow: "発光", ink: "水墨", glaze: "釉薬", mural: "壁画", scifi: "SF", "default": "標準" },
+    en: { dark: "Dark-toned", light: "Light-toned", terminal: "Terminal", warm: "Warm", cool: "Cool", quiet: "Quiet", sky: "Sky", print: "Print", seasonal: "Seasonal", animated: "Animated", retro: "Retro", minimal: "Minimal", bright: "Bright", soft: "Soft", technical: "Technical", grid: "Grid", glow: "Glow", ink: "Ink", glaze: "Glaze", mural: "Mural", scifi: "Sci-fi", "default": "Default" }
   }[LANG];
   function tagName(t) { return TAGS[t] || t; }
   var BASE = "/skins/";

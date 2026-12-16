@@ -9,3 +9,7 @@ plugins {
 android {
     namespace = "com.github.oboo.moho.internal.droidtv"
 }
+
+dependencies {
+    implementation("androidx.core:core:1.16.0")
+}

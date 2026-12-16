@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/oboo/moho/internal/settings"
@@ -23,13 +24,14 @@ var tvSkinPages = []struct {
 	set  func(u *UI)
 }{
 	{"home", func(u *UI) {}},
-	{"activity", func(u *UI) { u.page = "activity"; u.act.apply(actFixtureConns(), actFixtureLogs()) }},
-	{"providers", func(u *UI) { u.page = "providers" }},
-	{"providers-empty", func(u *UI) { u.page, u.snap.Providers = "providers", nil }},
-	{"settings", func(u *UI) { u.page = "settings" }},
-	{"group", func(u *UI) { u.home.x, u.home.sub = "routes", "ai" }},
+	{"activity", func(u *UI) { u.page.Set("activity"); u.act.apply(actFixtureConns(), actFixtureLogs()) }},
+	{"providers", func(u *UI) { u.page.Set("providers") }},
+	{"providers-empty", func(u *UI) { u.page.Set("providers"); u.editSnap(func(s *Snapshot) { s.Providers = nil }) }},
+	{"settings", func(u *UI) { u.page.Set("settings") }},
+	{"group", func(u *UI) { u.home.open("routes", "ai") }},
 	{"conn", func(u *UI) {
-		u.page, u.act.open = "activity", "c04"
+		u.page.Set("activity")
+		u.act.open.Set("c04")
 		u.act.apply(actFixtureConns(), actFixtureLogs())
 	}},
 }
@@ -43,13 +45,13 @@ func TestTVSkinShots(t *testing.T) {
 	if dir == "" {
 		t.Skip()
 	}
-	w, h, tv := 960, 540, true
+	w, h, tv := float32(960), float32(540), true
 	if os.Getenv("MOHO_TV_DESKTOP") != "" {
 		w, h, tv = 1060, 760, false
 	}
 	was := onTV
-	onTV = tv
-	defer func() { onTV = was }()
+	onTV, tvOwn = tv, tv
+	defer func() { onTV, tvOwn = was, was }()
 	only := os.Getenv("MOHO_TV_SKIN")
 	for _, k := range skins {
 		if only != "" && !strings.Contains(","+only+",", ","+k.id+",") {
@@ -63,8 +65,10 @@ func TestTVSkinShots(t *testing.T) {
 			var imgs []image.Image
 			for _, pg := range tvSkinPages {
 				u := fixtureUI()
-				u.snap.Settings = settings.Defaults.Clone()
-				skinPick(&u.snap.Settings, k.id)
+				u.editSnap(func(s *Snapshot) {
+					s.Settings = settings.Defaults.Clone()
+					skinPick(&s.Settings, k.id)
+				})
 				pg.set(u)
 				tt := ui.NewTesterWith(u.view, w, h, ui.TesterOptions{Dark: dark})
 				tt.Frame()
@@ -72,6 +76,7 @@ func TestTVSkinShots(t *testing.T) {
 				tt.Frame()
 				shot(t, tt, name+"-"+pg.name)
 				imgs = append(imgs, tt.Image())
+				noUntracked(t, tt)
 			}
 			for i := 0; i < len(imgs); i += 4 {
 				sheet(t, filepath.Join(dir, "sheet-"+name+"-"+string(rune('a'+i/4))+".png"), imgs[i:min(i+4, len(imgs))])
@@ -99,29 +104,41 @@ func sheet(t *testing.T, path string, imgs []image.Image) {
 	}
 }
 
-// TestTVSkinLook: on a TV every skin's muted text reads at 4.5:1 on its paper
-// and cards, and its faint marks at 2.6:1; off a TV the palette is the
+// TestTVSkinLook: on a TV every skin's muted text reads at 4.5:1 on its paper,
+// its cards and the focus's lift, its faint marks at 2.6:1, and faint words
+// under the focus at 4.5:1 too; off a TV the palette is the
 // skin's own, and 代理's board lists as many rows as before.
 func TestTVSkinLook(t *testing.T) {
 	was := onTV
-	defer func() { onTV = was }()
+	defer func() { onTV, tvOwn = was, was }()
 	for _, k := range skins {
 		for _, base := range []*pal{k.light, k.dark} {
 			if base == nil {
 				continue
 			}
-			onTV = false
+			onTV, tvOwn = false, false
 			if tvLook(base) != base || homeRows(4) != 4 {
 				t.Fatalf("%s: off a TV the look changed", k.id)
 			}
-			onTV = true
+			onTV, tvOwn = true, true
 			p := tvLook(base)
-			for _, bg := range []ui.Color{p.paper, p.card} {
+			for _, bg := range []s.Color{p.paper, p.card, tvLifted(p)} {
 				if c := contrast(p.mute, bg); c < tvMuteContrast {
 					t.Errorf("%s dark=%v: muted text %.2f:1", k.id, p.dark, c)
 				}
 				if c := contrast(p.faint, bg); c < tvFaintContrast {
 					t.Errorf("%s dark=%v: faint %.2f:1", k.id, p.dark, c)
+				}
+			}
+			// What the focus lifts keeps its words: the faint ones too (a mode
+			// not in use, an arrow that can't move) read as body text there.
+			if c := contrast(p.faint, tvLifted(p)); c < tvMuteContrast {
+				t.Errorf("%s dark=%v: faint words on the focus %.2f:1", k.id, p.dark, c)
+			}
+			// Faint stays a step under muted, never over it.
+			for _, bg := range []s.Color{p.paper, p.card, tvLifted(p)} {
+				if f, m := contrast(p.faint, bg), contrast(p.mute, bg); f > m+.01 {
+					t.Errorf("%s dark=%v: faint %.2f:1 stronger than muted %.2f:1", k.id, p.dark, f, m)
 				}
 			}
 			if p.ink != base.ink || p.accent != base.accent || homeRows(4) != 3 {

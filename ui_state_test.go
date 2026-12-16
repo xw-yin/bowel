@@ -17,7 +17,7 @@ func popClick(t *testing.T, tt *ui.Tester, name string) {
 	if !ok || a.Bounds.W == 0 {
 		t.Fatalf("no button %q: %q", name, tt.Texts())
 	}
-	tt.ClickAt(a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+a.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: a.Bounds.X + a.Bounds.W/2, Y: a.Bounds.Y + a.Bounds.H/2})
 }
 
 // A partly working light says what is wrong, and opens on a click to the
@@ -25,11 +25,13 @@ func popClick(t *testing.T, tt *ui.Tester, name string) {
 func TestStatePillShowsWhy(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		u := fixtureUI()
-		u.snap.State = StateDegraded
-		u.snap.Issue = &Issue{Level: "warn", Short: "节点不通", Text: "AI 服务：Ohio 测速失败", Detail: "连着两次没测通 api.openai.com。流量可能还能走，换一个节点或者等下一轮测速。", Action: "activity", Label: "查看"}
+		u.editSnap(func(s *Snapshot) { s.State = StateDegraded })
+		u.editSnap(func(s *Snapshot) {
+			s.Issue = &Issue{Level: "warn", Short: "节点不通", Text: "AI 服务：Ohio 测速失败", Detail: "连着两次没测通 api.openai.com。流量可能还能走，换一个节点或者等下一轮测速。", Action: "activity", Label: "查看"}
+		})
 		tt := ui.NewTesterWith(u.view, 1060, 760, ui.TesterOptions{Dark: dark})
 		tt.Advance(time.Second)
-		if slices.Contains(tt.Texts(), u.snap.Issue.Detail) {
+		if slices.Contains(tt.Texts(), u.snap.Peek().Issue.Detail) {
 			t.Fatal("the detail shows before the light is clicked")
 		}
 		if r, ok := tt.Find("AI 服务：Ohio 测速失败"); !ok || r.Y > 50 {
@@ -39,14 +41,14 @@ func TestStatePillShowsWhy(t *testing.T) {
 			t.Fatal(err)
 		}
 		tt.Advance(time.Second)
-		if !u.stateOpen || !slices.Contains(tt.Texts(), u.snap.Issue.Detail) {
+		if !u.stateOpen.Peek() || !slices.Contains(tt.Texts(), u.snap.Peek().Issue.Detail) {
 			t.Fatalf("the click didn't show the detail: %q", tt.Texts())
 		}
 		shot(t, tt, "state-why"+map[bool]string{false: "", true: "-dark"}[dark])
 
-		u.snap.State, u.snap.Issue = StateOK, nil
+		u.editSnap(func(s *Snapshot) { s.State, s.Issue = StateOK, nil })
 		tt.Frame()
-		if u.stateOpen {
+		if u.stateOpen.Peek() {
 			t.Error("the popover stayed open once the issue was gone")
 		}
 		// With nothing wrong it says how things stand.
@@ -54,14 +56,14 @@ func TestStatePillShowsWhy(t *testing.T) {
 			t.Fatal(err)
 		}
 		tt.Advance(time.Second)
-		if !u.stateOpen || !tt.HasText("一切正常") || !hasTextPart(tt, "个出口 · 平均") || !hasTextPart(tt, "58 个连接") {
-			t.Errorf("the calm popover: %v %q", u.stateOpen, tt.Texts())
+		if !u.stateOpen.Peek() || !tt.HasText("一切正常") || !hasTextPart(tt, "个出口 · 平均") || !hasTextPart(tt, "58 个连接") {
+			t.Errorf("the calm popover: %v %q", u.stateOpen.Peek(), tt.Texts())
 		}
 		shot(t, tt, "state-calm"+map[bool]string{false: "", true: "-dark"}[dark])
 		popClick(t, tt, "查看日志")
 		tt.Frame()
-		if u.page != "activity" || u.stateOpen {
-			t.Errorf("查看日志: page %q, open %v", u.page, u.stateOpen)
+		if u.page.Peek() != "activity" || u.stateOpen.Peek() {
+			t.Errorf("查看日志: page %q, open %v", u.page.Peek(), u.stateOpen.Peek())
 		}
 	}
 }
@@ -69,7 +71,7 @@ func TestStatePillShowsWhy(t *testing.T) {
 // Off, the popover says so and how to start.
 func TestStatePopoverOff(t *testing.T) {
 	u := fixtureUI()
-	u.snap.Takeover.On, u.snap.State, u.snap.Issue = false, StateOff, nil
+	u.editSnap(func(s *Snapshot) { s.Takeover.On, s.State, s.Issue = false, StateOff, nil })
 	tt := ui.NewTester(u.view, 1060, 760)
 	tt.Advance(time.Second)
 	if err := tt.Click("未接管"); err != nil {
@@ -79,6 +81,7 @@ func TestStatePopoverOff(t *testing.T) {
 	if !hasTextPart(tt, "所有应用直接上网") {
 		t.Errorf("off: %q", tt.Texts())
 	}
+	noUntracked(t, tt)
 }
 
 // TestStatePopoverListsEveryIssue: the pill says the first issue, its
@@ -86,16 +89,22 @@ func TestStatePopoverOff(t *testing.T) {
 // every action it has, and the update last.
 func TestStatePopoverListsEveryIssue(t *testing.T) {
 	u := fixtureUI()
-	u.snap.UpdateInfo.Can = true
-	u.snap.Update = &UpdateView{Status: updateAvailable, Version: "9.9.9", Notes: "- 改动"}
-	u.snap.State = StateError
-	u.snap.Issue = &Issue{Level: "error", Text: "系统代理被其他程序改掉了", Detail: "网页流量现在没有经过 Bowel。", Action: "retake", Label: "重新接管"}
-	u.snap.More = []*Issue{
-		{Level: "error", Text: "「AI 服务」固定的 洛杉矶 VPS 不通", Detail: "固定节点不会自动切换，这个路由组现在连不上。", Action: "fix:ai", Label: "换节点"},
-		{Level: "error", Text: "「流媒体」的节点都不通", Action: "fix:media", Label: "换节点"},
-		{Level: "warn", Text: "服务商 A 的订阅 3 天后到期", Detail: "到期后节点会失效。", Action: "site:https://example.com", Label: "去续费"},
-		{Level: "warn", Text: "DNS 没有交给 Bowel", Action: "take-dns", Label: "接管 DNS"},
-	}
+	u.editSnap(func(s *Snapshot) { s.UpdateInfo.Can = true })
+	u.editSnap(func(s *Snapshot) {
+		s.Update = &UpdateView{Status: updateAvailable, Version: "9.9.9", Notes: "- 改动"}
+	})
+	u.editSnap(func(s *Snapshot) { s.State = StateError })
+	u.editSnap(func(s *Snapshot) {
+		s.Issue = &Issue{Level: "error", Text: "系统代理被其他程序改掉了", Detail: "网页流量现在没有经过 Bowel。", Action: "retake", Label: "重新接管"}
+	})
+	u.editSnap(func(s *Snapshot) {
+		s.More = []*Issue{
+			{Level: "error", Text: "「AI 服务」固定的 洛杉矶 VPS 不通", Detail: "固定节点不会自动切换，这个路由组现在连不上。", Action: "fix:ai", Label: "换节点"},
+			{Level: "error", Text: "「流媒体」的节点都不通", Action: "fix:media", Label: "换节点"},
+			{Level: "warn", Text: "服务商 A 的订阅 3 天后到期", Detail: "到期后节点会失效。", Action: "site:https://example.com", Label: "去续费"},
+			{Level: "warn", Text: "DNS 没有交给 Bowel", Action: "take-dns", Label: "接管 DNS"},
+		}
+	})
 	tt := ui.NewTester(u.view, 1060, 760)
 	tt.Advance(time.Second)
 	for _, s := range []string{"系统代理被其他程序改掉了", "+5", "重新接管"} {
@@ -130,18 +139,25 @@ func TestStatePopoverListsEveryIssue(t *testing.T) {
 		t.Error("the update comes before an issue")
 	}
 	// An action goes where it did from the banner, and closes the popover.
-	popClick(t, tt, "换节点")
-	tt.Frame()
-	if u.stateOpen || u.home.x != "routes" || u.home.sub != "ai" {
-		t.Errorf("换节点: open %v, %q %q", u.stateOpen, u.home.x, u.home.sub)
+	issue, _ := tt.Find("「AI 服务」固定的 洛杉矶 VPS 不通")
+	for _, a := range tt.AccessAll() { // the board has one of the name too
+		if a.Role == ui.RoleButton && a.Name == "换节点" && a.Bounds.X > issue.X-40 && a.Bounds.Y > issue.Y {
+			tt.ClickAt(ui.Point{X: a.Bounds.X + a.Bounds.W/2, Y: a.Bounds.Y + a.Bounds.H/2})
+			break
+		}
 	}
+	tt.Frame()
+	if u.stateOpen.Peek() || !u.drawer.open.Peek() || u.drawer.rid.Peek() != "ai" {
+		t.Errorf("换节点: open %v, the drawer %v on %q", u.stateOpen.Peek(), u.drawer.open.Peek(), u.drawer.rid.Peek())
+	}
+	noUntracked(t, tt)
 }
 
 // TestStatePillUpdate: a found update is the pill's, alone or after the
 // issues; pressed to install, its progress runs inside the pill, and
 // every state the update goes through stays there and in the popover.
 func TestStatePillUpdate(t *testing.T) {
-	u := updateFixture(updateAvailable)
+	u := updateFixture(t, updateAvailable)
 	tt := ui.NewTester(u.view, 1060, 760)
 	tt.Advance(time.Second)
 	for _, s := range []string{"有新版本", "升级"} {
@@ -164,8 +180,10 @@ func TestStatePillUpdate(t *testing.T) {
 		{updateReady, 0, "重启以完成更新", "9.9.9 已就绪 · 重启以完成更新", "立即重启"},
 	}
 	for _, c := range cases {
-		u.snap.Update.Status, u.snap.Update.Percent, u.snap.Update.Error = c.status, c.percent, "签名不对"
-		u.stateOpen = false
+		u.editSnap(func(s *Snapshot) {
+			s.Update.Status, s.Update.Percent, s.Update.Error = c.status, c.percent, "签名不对"
+		})
+		u.stateOpen.Set(false)
 		tt.Frame()
 		tt.Advance(time.Second)
 		r, ok := tt.Find(c.pill)
@@ -180,7 +198,7 @@ func TestStatePillUpdate(t *testing.T) {
 			t.Fatal(err)
 		}
 		tt.Advance(time.Second)
-		if !u.stateOpen || !tt.HasText(c.pop) {
+		if !u.stateOpen.Peek() || !tt.HasText(c.pop) {
 			t.Errorf("%s %d: the popover lacks %q: %q", c.status, c.percent, c.pop, tt.Texts())
 		}
 		if c.action != "" {
@@ -194,9 +212,9 @@ func TestStatePillUpdate(t *testing.T) {
 	}
 
 	// After a restart, what came of it.
-	u.snap.Update = nil
-	u.snap.UpdateInfo.Just = &JustUpdated{OK: true, From: "9.9.8", To: "9.9.9"}
-	u.stateOpen = false
+	u.editSnap(func(s *Snapshot) { s.Update = nil })
+	u.editSnap(func(s *Snapshot) { s.UpdateInfo.Just = &JustUpdated{OK: true, From: "9.9.8", To: "9.9.9"} })
+	u.stateOpen.Set(false)
 	tt.Frame()
 	tt.Advance(time.Second)
 	if !tt.HasText("已升级到 9.9.9") {
@@ -209,13 +227,14 @@ func TestStatePillUpdate(t *testing.T) {
 			t.Errorf("updated: no %q: %q", s, tt.Texts())
 		}
 	}
-	u.snap.UpdateInfo.Just = &JustUpdated{OK: false}
-	u.stateOpen = false
+	u.editSnap(func(s *Snapshot) { s.UpdateInfo.Just = &JustUpdated{OK: false} })
+	u.stateOpen.Set(false)
 	tt.Frame()
 	tt.Advance(time.Second)
 	if !tt.HasText("升级没有完成") {
 		t.Errorf("no word of the failed update: %q", tt.Texts())
 	}
+	noUntracked(t, tt)
 }
 
 // statePillBounds is the pill's box, found by its tooltip.
@@ -233,8 +252,8 @@ func statePillBounds(t *testing.T, tt *ui.Tester) ui.Rect {
 // TestStatePillProgressBar: the download's bar runs along the pill's
 // bottom as far as the download has come.
 func TestStatePillProgressBar(t *testing.T) {
-	u := updateFixture(updateDownloading)
-	u.snap.Update.Percent = 50
+	u := updateFixture(t, updateDownloading)
+	u.editSnap(func(s *Snapshot) { s.Update.Percent = 50 })
 	tt := ui.NewTester(u.view, 1060, 760)
 	tt.Advance(time.Second)
 	b := statePillBounds(t, tt)
@@ -247,41 +266,44 @@ func TestStatePillProgressBar(t *testing.T) {
 	if at(.3) == at(.8) {
 		t.Errorf("no bar to half way: %v at 30%%, %v at 80%%", at(.3), at(.8))
 	}
-	u.snap.Update.Percent = 90
+	u.editSnap(func(s *Snapshot) { s.Update.Percent = 90 })
 	tt.Frame()
 	tt.Advance(time.Second)
 	img = tt.Image()
 	if at(.8) != at(.3) {
 		t.Errorf("the bar didn't reach 80%% at 90: %v, %v", at(.8), at(.3))
 	}
+	noUntracked(t, tt)
 }
 
 // TestStateEscapeOrder: Escape closes the light's popover before the
 // expanded cell, and the cell before the window; a dialog comes first.
 func TestStateEscapeOrder(t *testing.T) {
 	u := fixtureUI()
-	u.page = "home"
-	u.snap.State = StateDegraded
-	u.snap.Issue = &Issue{Level: "warn", Text: "DNS 没有交给 Bowel", Action: "take-dns", Label: "接管 DNS"}
+	u.page.Set("home")
+	u.editSnap(func(s *Snapshot) { s.State = StateDegraded })
+	u.editSnap(func(s *Snapshot) {
+		s.Issue = &Issue{Level: "warn", Text: "DNS 没有交给 Bowel", Action: "take-dns", Label: "接管 DNS"}
+	})
 	tt := ui.NewTester(u.view, 1060, 760)
-	u.home.x = "routes"
+	u.home.x.Set("traffic")
 	tt.Advance(time.Second)
 	if err := tt.Click("DNS 没有交给 Bowel"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
-	if !u.stateOpen {
+	if !u.stateOpen.Peek() {
 		t.Fatal("the popover didn't open")
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Advance(time.Second)
-	if u.stateOpen || u.home.x != "routes" || u.closes != 0 {
-		t.Fatalf("first Escape: open %v, cell %q, closes %d", u.stateOpen, u.home.x, u.closes)
+	if u.stateOpen.Peek() || u.home.x.Peek() != "traffic" || u.closes != 0 {
+		t.Fatalf("first Escape: open %v, cell %q, closes %d", u.stateOpen.Peek(), u.home.x.Peek(), u.closes)
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Advance(time.Second)
-	if u.home.x != "" || u.closes != 0 {
-		t.Fatalf("second Escape: cell %q, closes %d", u.home.x, u.closes)
+	if u.home.x.Peek() != "" || u.closes != 0 {
+		t.Fatalf("second Escape: cell %q, closes %d", u.home.x.Peek(), u.closes)
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Advance(time.Second)
@@ -290,12 +312,13 @@ func TestStateEscapeOrder(t *testing.T) {
 	}
 
 	// A dialog over it takes the popover away: Escape is the dialog's.
-	u.stateOpen = true
+	u.stateOpen.Set(true)
 	tt.Frame()
-	u.quitOpen = true
+	u.quitOpen.Set(true)
 	tt.Frame()
 	tt.Advance(time.Second)
-	if u.stateOpen {
+	if u.stateOpen.Peek() {
 		t.Error("the popover stayed under a dialog")
 	}
+	noUntracked(t, tt)
 }

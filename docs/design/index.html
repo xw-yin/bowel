@@ -1,0 +1,546 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bowel 设计系统</title>
+<!--
+  这份页面是 Bowel 界面的规范，实现在 ui_design.go、ui_controls.go、ui_table.go、ui_list.go。
+  组件的真实样子：go run . design（ui_design_page.go）。
+  下面 tokens 块里的每个值都由 ui_design_test.go 和 Go 的常量逐个比对：
+  改数值时两边一起改，再运行 go test -run Design .
+-->
+<style id="tokens">
+:root {
+  /* 字号 · 桌面 */
+  --text-display: 34px;
+  --text-page: 24px;
+  --text-title: 22px;
+  --text-section: 18px;
+  --text-row: 14px;
+  --text-body: 12.5px;
+  --text-meta: 12px;
+  --text-label: 11px;
+  /* 字号 · 手机 */
+  --phone-page: 30px;
+  --phone-display: 26px;
+  --phone-title: 22px;
+  --phone-head: 17px;
+  --phone-row: 16px;
+  --phone-body: 15px;
+  --phone-note: 14px;
+  --phone-meta: 13px;
+  --phone-label: 12px;
+  /* 行高 */
+  --lead-tight: 1.2;
+  --lead-text: 1.45;
+  --lead-code: 1.5;
+  /* 字距 */
+  --track-kicker: 1.5px;
+  --track-label: 0.6px;
+  --track-big: -0.6px;
+  /* 间距 */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  /* 圆角 */
+  --radius-mark: 2px;
+  --radius-tag: 4px;
+  --radius-inner: 6px;
+  --radius-ctl: 7px;
+  --radius-box: 8px;
+  --radius-card: 10px;
+  --radius-panel: 12px;
+  --radius-large: 14px;
+  --radius-pill: 999px;
+  /* 控件高度 */
+  --ctl-s: 28px;
+  --ctl-m: 32px;
+  --ctl-l: 38px;
+  --ctl-touch: 44px;
+  --ctl-touch-face: 34px;
+  --ctl-chip: 26px;
+  /* 动效 */
+  --motion: 520ms;
+  --motion-short: 200ms;
+  --motion-color: 150ms;
+}
+[data-theme="light"] {
+  --paper: #f6f4ef; --paper2: #efece5; --card: #fbfaf7; --sheet: #fdfcf9;
+  --ink: #151413; --ink2: #3b3936; --mute: #8b877e; --faint: #c2bdb2;
+  --hair: #1514131c; --hair2: #1514130f; --hover: #15141309;
+  --signal: #e2462b; --good: #2c9a5a; --warn: #cf8a12;
+  --route-default: #2f5bea; --route-ai: #7a4de0; --route-media: #e0457b; --route-dev: #0e9db1; --route-direct: #9a968c;
+}
+[data-theme="dark"] {
+  --paper: #171615; --paper2: #1c1b1a; --card: #201f1d; --sheet: #242321;
+  --ink: #f3f1ec; --ink2: #cfccc5; --mute: #8e8a82; --faint: #4d4a45;
+  --hair: #f4f3ee1c; --hair2: #f4f3ee0f; --hover: #f4f3ee0a;
+  --signal: #ff5a3c; --good: #3fc07a; --warn: #f0a630;
+  --route-default: #5b80ff; --route-ai: #9a74ff; --route-media: #ff5f93; --route-dev: #22c3d6; --route-direct: #77736b;
+}
+</style>
+<style>
+/* 默认主题色（青柠）：浅色纸面上换用更深的一档。--on-accent 在实现里由 inkOn 算出 */
+[data-theme="light"] { --accent: #7a9e00; --accent-line: #7a9e00; --on-accent: #0e1900; --raised: var(--card); color-scheme: light; }
+[data-theme="dark"] { --accent: #ddfb4c; --accent-line: #ddfb4c; --on-accent: #434d14; --raised: #363533; color-scheme: dark; }
+:root {
+  --shadow-pop: 0 10px 30px rgb(0 0 0 / .16);
+  --shadow-dialog: 0 12px 40px rgb(0 0 0 / .25);
+  --ease: cubic-bezier(.32, .86, .22, 1);
+  --mono: "SF Mono", Menlo, "IBM Plex Mono", monospace;
+}
+* { box-sizing: border-box; }
+html { scroll-padding-top: 24px; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: var(--text-row)/1.6 "Raise Sans", "PingFang SC", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+.page { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 56px; max-width: 1180px; margin: 0 auto; padding: 40px 32px 120px; }
+nav { position: sticky; top: 40px; align-self: start; display: flex; flex-direction: column; gap: 2px; }
+nav a { color: var(--ink2); text-decoration: none; padding: 4px 8px; border-radius: var(--radius-inner); font-size: var(--text-body); }
+nav a:hover { background: var(--hover); color: var(--ink); }
+nav .btn { margin: 16px 0 0 8px; align-self: flex-start; }
+header h1 { font-size: var(--text-display); letter-spacing: var(--track-big); line-height: 1.2; margin: 0 0 12px; }
+header p, section > p { max-width: 68ch; color: var(--ink2); margin: 0 0 16px; }
+section { padding-top: 56px; }
+h2 { font-size: var(--text-title); line-height: 1.2; margin: 0 0 12px; }
+h3 { font-size: var(--text-row); margin: 28px 0 8px; }
+code { font: 12px var(--mono); color: var(--ink2); }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: var(--text-body); }
+th { text-align: left; font-size: var(--text-label); font-weight: 600; letter-spacing: var(--track-label); color: var(--mute); border-bottom: 1px solid var(--hair); padding: 9px 16px 7px 0; white-space: nowrap; }
+td { border-bottom: 1px solid var(--hair2); padding: 8px 16px 8px 0; vertical-align: middle; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+ul { margin: 0 0 16px; padding-left: 18px; color: var(--ink2); max-width: 68ch; }
+li { margin: 4px 0; }
+/* 样例区 */
+.demo { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-5); align-items: center; padding: 20px 0; border-block: 1px solid var(--hair2); margin: 12px 0 16px; }
+.demo.top { align-items: flex-start; }
+.swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 16px; margin: 12px 0 24px; }
+.sw i { display: block; height: 48px; border-radius: var(--radius-box); box-shadow: inset 0 0 0 1px var(--hair); }
+.sw b { display: block; font-size: var(--text-body); margin-top: 6px; line-height: 1.4; }
+.sw span { display: block; font-size: var(--text-meta); color: var(--mute); line-height: 1.4; }
+/* 组件 */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: var(--ctl-s); padding: 0 10px; border-radius: var(--radius-ctl); border: 1px solid var(--hair); background: var(--card); color: var(--ink); font: 500 var(--text-body)/1 inherit; font-family: inherit; white-space: nowrap; cursor: pointer; transition: border-color var(--motion-color) ease-out, background var(--motion-color) ease-out; }
+.btn:active { background: var(--hair2); }
+.btn:focus-visible, .seg button:focus-visible, .sw-t:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent-line) 55%, transparent); outline-offset: 1px; }
+.btn.m { height: var(--ctl-m); padding: 0 12px; } .btn.l { height: var(--ctl-l); padding: 0 16px; }
+.btn.primary { background: var(--accent); border-color: transparent; color: var(--on-accent); font-weight: 600; }
+.btn.danger { color: var(--signal); }
+.btn.armed { background: var(--signal); border-color: var(--signal); color: #fff; font-weight: 600; }
+.btn.quiet { background: none; border-color: transparent; color: var(--ink2); }
+.btn.off { background: var(--hair2); border-color: transparent; color: var(--mute); cursor: default; }
+.field { height: var(--ctl-m); padding: 0 10px; border-radius: var(--radius-ctl); border: 1px solid var(--hair); background: var(--card); color: var(--ink); font: var(--text-body) inherit; font-family: inherit; min-width: 220px; outline: none; }
+.field::placeholder { color: var(--mute); }
+.field:hover { border-color: var(--mute); }
+.field:focus { border-color: var(--accent-line); }
+.chev { width: 9px; height: 6px; stroke: var(--mute); fill: none; stroke-width: 1.3; stroke-linecap: round; }
+.seg { display: inline-flex; height: var(--ctl-m); padding: 3px; gap: 2px; border-radius: var(--radius-box); background: var(--hair2); }
+.seg button { border: 0; background: none; padding: 0 var(--space-3); border-radius: calc(var(--radius-box) - 3px); font: 500 var(--text-body) inherit; font-family: inherit; color: var(--ink2); cursor: pointer; }
+.seg button[aria-checked="true"] { background: var(--raised); color: var(--ink); font-weight: 600; }
+.chip { display: inline-flex; align-items: center; height: var(--ctl-chip); padding: 0 10px; border-radius: var(--radius-pill); border: 0; font: 500 var(--text-meta) inherit; font-family: inherit; background: none; color: var(--mute); cursor: pointer; }
+.chip:hover { background: var(--hover); }
+.chip[aria-checked="true"] { background: var(--hair2); color: var(--ink); font-weight: 600; }
+.sw-t { width: 36px; height: 20px; border: 0; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--ink) 33%, var(--paper)); position: relative; cursor: pointer; padding: 0; transition: background var(--motion-color) ease-out; }
+.sw-t::after { content: ""; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform var(--motion-color) ease-out; }
+.sw-t[aria-checked="true"] { background: var(--accent); } .sw-t[aria-checked="true"]::after { transform: translateX(16px); }
+.tag { display: inline-block; font-size: var(--text-label); font-weight: 600; line-height: 1.5; padding: 1px 6px; border-radius: var(--radius-tag); background: var(--hair2); color: var(--ink2); }
+.dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--good); margin-right: 7px; vertical-align: 2px; }
+.mark { display: inline-block; width: 10px; height: 10px; border-radius: var(--radius-mark); margin-right: 8px; vertical-align: -1px; }
+.card { border: 1px solid var(--hair); background: var(--card); border-radius: var(--radius-card); width: 340px; max-width: 100%; overflow: hidden; }
+.card > div { display: flex; align-items: baseline; gap: 10px; padding: 9px 14px; } .card > div + div { border-top: 1px solid var(--hair2); }
+.card b { font-size: var(--text-row); } .card span { font-size: var(--text-meta); color: var(--mute); flex: 1; }
+.pop { border: 1px solid var(--hair); background: var(--sheet); border-radius: var(--radius-panel); box-shadow: var(--shadow-pop); padding: 6px; width: 240px; }
+.pop div { padding: 6px 8px; border-radius: var(--radius-inner); font-size: var(--text-body); } .pop div:hover { background: var(--hover); }
+.kicker { font-size: var(--text-label); font-weight: 600; letter-spacing: var(--track-kicker); color: var(--mute); }
+.dialog { border: 1px solid var(--hair); background: var(--paper); border-radius: var(--radius-panel); box-shadow: var(--shadow-dialog); padding: 20px; width: 400px; max-width: 100%; display: flex; flex-direction: column; gap: var(--space-3); }
+.dialog h4 { margin: 0; font-size: var(--text-section); line-height: 1.3; } .dialog p { margin: 0; font-size: var(--text-body); line-height: var(--lead-text); color: var(--ink2); }
+.dialog .box { background: var(--hair2); border-radius: var(--radius-box); padding: 10px 12px; font-size: var(--text-meta); }
+.dialog footer { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-1); }
+.meter { height: 4px; width: 220px; border-radius: var(--radius-mark); background: var(--hair); overflow: hidden; } .meter i { display: block; height: 100%; background: var(--ink2); border-radius: var(--radius-mark); }
+.nest { display: grid; place-items: center; background: var(--paper2); border: 1px solid var(--hair); }
+.phone { width: 340px; max-width: 100%; border: 1px solid var(--hair); border-radius: 28px; padding: 20px 16px 24px; background: var(--paper); }
+.phone h4 { font-size: var(--phone-page); line-height: var(--lead-tight); margin: 0 0 12px; }
+.phone .row { min-height: var(--ctl-touch); padding: 10px 0; border-bottom: 1px solid var(--hair2); display: flex; align-items: center; gap: 12px; }
+.phone .row b { display: block; font-size: var(--phone-row); line-height: 1.3; } .phone .row span { font-size: var(--phone-meta); color: var(--mute); } .phone .row div { flex: 1; }
+.phone .act { display: grid; place-items: center; height: 48px; border-radius: var(--radius-panel); background: var(--accent); color: var(--on-accent); font-weight: 600; font-size: var(--phone-body); margin-top: 20px; }
+.bar { height: 12px; background: var(--ink); border-radius: 1px; }
+@media (max-width: 820px) { .page { grid-template-columns: minmax(0, 1fr); gap: 24px; padding: 24px 16px 80px; } nav { position: static; flex-direction: row; flex-wrap: wrap; } nav .btn { margin: 0; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="page">
+<nav aria-label="目录">
+  <a href="#live">组件样例</a>
+  <a href="#principles">原则</a><a href="#look">风格</a><a href="#color">颜色</a><a href="#type">文字</a><a href="#space">间距</a><a href="#radius">圆角</a><a href="#elevation">层次</a><a href="#motion">动效</a><a href="#controls">控件</a><a href="#choose">选择</a><a href="#containers">容器</a><a href="#board">首页展开</a><a href="#frame">页面骨架</a><a href="#group">路由组页</a><a href="#dialog">对话框</a><a href="#table">表格</a><a href="#state">状态</a><a href="#phone">手机</a><a href="#tv">电视</a><a href="#skins">皮肤</a><a href="#code">在代码里使用</a>
+  <button class="btn" id="theme" type="button">切换深色</button>
+</nav>
+<main>
+<header>
+  <h1>Bowel 设计系统</h1>
+  <p>Bowel 各平台界面共用的颜色、文字、尺寸和组件规范。页面里的样例用 HTML 画出，应用里的界面由 MyGo 按同一组数值绘制。</p>
+  <p>数值以本页为准，测试会检查代码与本页一致。产品逻辑和信息分层见 <code>docs/product-ia.md</code>，皮肤格式见 <code>docs/skin-format.md</code>。</p>
+</header>
+
+<section id="live">
+  <h2>组件样例</h2>
+  <p>组件的真实样子以 MyGo 为准。在仓库里运行 <code>go run . design</code>，会打开一个组件页：每个组件都是应用里的同一份代码，可以点、可以拖，也可以换皮肤和深浅色。页上写了每个组件的规则、函数和所在文件。</p>
+  <p>本页负责数值和规则：颜色、字号、间距、圆角、动效。下面的 HTML 样例只是示意，不要从这里复制代码。</p>
+</section>
+
+<section id="principles">
+  <h2>原则</h2>
+  <ul>
+    <li><b>状态先于控制。</b>先写清楚现在怎么样，再在旁边给出能做的操作。</li>
+    <li><b>正常时安静。</b>页面由纸色、墨色和细线组成。信号色只用于失败、断开和删除。</li>
+    <li><b>一处只有一个主按钮。</b>主题色只用在主按钮、打开的开关和焦点上。</li>
+    <li><b>路由色只认路由。</b>它们标出流量走哪个路由组，不用来区分按钮或文字。</li>
+    <li><b>层级靠字号和留白。</b>细线和卡片用来分组，不逐层嵌套。</li>
+  </ul>
+</section>
+
+<section id="look">
+  <h2>风格</h2>
+  <ul>
+    <li>参照 Notion 和 Linear：平、中性、细线，内容比装饰显眼。</li>
+    <li>按钮和分段控件没有悬停效果，只在按下时变化。</li>
+    <li>控件和选中的项不用阴影、高光和光晕。只有浮层和对话框有投影。皮肤可以自己加光晕。</li>
+    <li>选中用中性灰底，不用主题色，也不加粗线。</li>
+    <li>筛选标签、出口锁定这类可以单独打开的小块，打开时用 <code>chosenBox</code>：9% 的墨色底，加一条稍深的细边。标签页用 2 px 墨色下划线。</li>
+    <li>颜色留给状态和路由组。标题字重 600。</li>
+  </ul>
+</section>
+
+<section id="color">
+  <h2>颜色</h2>
+  <p>颜色按用途命名，取值来自当前皮肤。下面是默认皮肤「纸墨」的值，用左侧按钮可以切换深浅色。</p>
+  <div class="swatches" id="sw-main"></div>
+  <h3>路由色</h3>
+  <div class="swatches" id="sw-route"></div>
+  <h3>文字对比度</h3>
+  <ul>
+    <li><code>ink</code> 与纸面不低于 7:1，<code>ink2</code> 不低于 4.5:1，<code>mute</code> 不低于 3:1。</li>
+    <li><code>faint</code> 只画图形标记，不用来写需要读的字。</li>
+    <li>主题色上的文字由 <code>inkOn</code> 计算，不要写死黑或白。主题色在纸面上太浅时，线条和文字用 <code>accentLine</code>。</li>
+  </ul>
+</section>
+
+<section id="type">
+  <h2>文字</h2>
+  <p>中文用苹方，拉丁文用 Raise Sans，数字开启等宽数字。字号分八档，正文以下不小于 11。全大写或等宽字体的皮肤，按钮里的拉丁文用 11，避免撑开按钮。</p>
+  <div class="scroll"><table>
+    <tr><th>档位</th><th class="num">字号</th><th>样例</th><th>用在</th></tr>
+    <tr><td><code>textDisplay</code></td><td class="num">34</td><td style="font-size:var(--text-display);font-weight:600;letter-spacing:var(--track-big);line-height:1.2">128</td><td>列表页顶部的总数</td></tr>
+    <tr><td><code>textPage</code></td><td class="num">24</td><td style="font-size:var(--text-page);font-weight:600;line-height:1.2">还没有节点来源</td><td>页面自己的标题</td></tr>
+    <tr><td><code>textTitle</code></td><td class="num">22</td><td style="font-size:var(--text-title);font-weight:600;line-height:1.2">实时事件</td><td>展开面板的标题，首页的接管方式</td></tr>
+    <tr><td><code>textSection</code></td><td class="num">18</td><td style="font-size:var(--text-section);font-weight:600">修改订阅链接</td><td>对话框和分节标题</td></tr>
+    <tr><td><code>textRow</code></td><td class="num">14</td><td style="font-size:var(--text-row);font-weight:600">东京 03</td><td>一行或一张卡片的名称</td></tr>
+    <tr><td><code>textBody</code></td><td class="num">12.5</td><td style="font-size:var(--text-body)">分组的服务和规则会交给另一个分组。</td><td>控件文字、句子、表格里的名称</td></tr>
+    <tr><td><code>textMeta</code></td><td class="num">12</td><td style="font-size:var(--text-meta);color:var(--mute)">42 个节点 · 3 分钟前更新</td><td>数量、主机名、时间、说明</td></tr>
+    <tr><td><code>textLabel</code></td><td class="num">11</td><td class="kicker">路由组</td><td>分节小标签、表头、标签</td></tr>
+  </table></div>
+  <h3>字重、行高与字距</h3>
+  <ul>
+    <li>字重只用 400、500、600。500 给控件，600 给名称、主按钮、标题和大数字。电视的标题用 700。300 只用在电视的大数字上。</li>
+    <li>标题行高 1.2，句子和说明 1.45，日志和代码 1.5。</li>
+    <li>分节小标签字距 1.5，表头和小标签 0.6，大标题 −0.6。</li>
+    <li>放不下的文字以 “…” 结尾，完整内容放进工具提示。</li>
+  </ul>
+</section>
+
+<section id="space">
+  <h2>间距</h2>
+  <p>内容之间越相关，间距越小。展开面板左右各留 24。</p>
+  <div class="scroll"><table>
+    <tr><th>名称</th><th class="num">值</th><th>长度</th><th>用在</th></tr>
+    <tr><td><code>space1</code></td><td class="num">4</td><td><div class="bar" style="width:var(--space-1)"></div></td><td>控件内部：文字和它的数量</td></tr>
+    <tr><td><code>space2</code></td><td class="num">8</td><td><div class="bar" style="width:var(--space-2)"></div></td><td>同一组控件之间</td></tr>
+    <tr><td><code>space3</code></td><td class="num">12</td><td><div class="bar" style="width:var(--space-3)"></div></td><td>一组里的各行；对话框内各块</td></tr>
+    <tr><td><code>space4</code></td><td class="num">16</td><td><div class="bar" style="width:var(--space-4)"></div></td><td>一组内容的上下；手机页面左右边距</td></tr>
+    <tr><td><code>space5</code></td><td class="num">24</td><td><div class="bar" style="width:var(--space-5)"></div></td><td>组与组之间；面板左右边距</td></tr>
+  </table></div>
+  <ul>
+    <li><b>一条左边线</b>：页面工具栏、标题、标签页、搜索框、表头和每一行的内容都从面板左边 24 开始。选中的底色从两侧缩进、带圆角，内容不跟着移动。</li>
+    <li><b>右边也一样</b>：最右边的按钮、数字和箭头停在离边缘 24 的地方。</li>
+    <li><b>首页</b>：展开的格子用 24，被压缩的格子上下 12、左右 16。</li>
+  </ul>
+</section>
+
+<section id="radius">
+  <h2>圆角</h2>
+  <p>内层圆角比外层小，两条弧线才平行。所有圆角都要经过 <code>p.r()</code>，皮肤会按自己的比例放大、缩小或变成直角。</p>
+  <div class="demo">
+    <div class="nest" style="width:220px;height:130px;border-radius:var(--radius-panel)"><div class="nest" style="width:176px;height:92px;border-radius:var(--radius-card);background:var(--card)"><div class="nest" style="width:132px;height:54px;border-radius:var(--radius-box);background:var(--paper2)"><div class="nest" style="width:92px;height:28px;border-radius:var(--radius-ctl);background:var(--card);font-size:var(--text-meta)">控件</div></div></div></div>
+  </div>
+  <div class="scroll"><table>
+    <tr><th>名称</th><th class="num">值</th><th>用在</th></tr>
+    <tr><td><code>radiusMark</code></td><td class="num">2</td><td>用量条、路由色块</td></tr>
+    <tr><td><code>radiusTag</code></td><td class="num">4</td><td>小标签</td></tr>
+    <tr><td><code>radiusInner</code></td><td class="num">6</td><td>浮层里的一行、分段控件的一段</td></tr>
+    <tr><td><code>radiusCtl</code></td><td class="num">7</td><td>按钮、输入框、下拉框</td></tr>
+    <tr><td><code>radiusBox</code></td><td class="num">8</td><td>卡片或对话框里的底色块、分段控件的轨道</td></tr>
+    <tr><td><code>radiusCard</code></td><td class="num">10</td><td>卡片、手机输入框</td></tr>
+    <tr><td><code>radiusPanel</code></td><td class="num">12</td><td>对话框、浮层、手机按钮</td></tr>
+    <tr><td><code>radiusLarge</code></td><td class="num">14</td><td>首次设置的卡片、二维码外框</td></tr>
+    <tr><td><code>radiusPill</code></td><td class="num">999</td><td>标签按钮、状态点，始终是半高</td></tr>
+  </table></div>
+</section>
+
+<section id="elevation">
+  <h2>层次</h2>
+  <p>只有浮在页面上面的东西有阴影，卡片用一条细线。</p>
+  <div class="demo">
+    <div class="nest" style="width:150px;height:84px;border-radius:var(--radius-inner);background:var(--raised);border:0">选中的分段</div>
+    <div class="nest" style="width:150px;height:84px;border-radius:var(--radius-panel);background:var(--sheet);box-shadow:var(--shadow-pop)">浮层</div>
+    <div class="nest" style="width:150px;height:84px;border-radius:var(--radius-panel);background:var(--paper);box-shadow:var(--shadow-dialog)">对话框</div>
+  </div>
+  <div class="scroll"><table>
+    <tr><th>名称</th><th>值</th></tr>
+    <tr><td><code>shadowPop</code></td><td><code data-shadow="pop">0 10 30 / 16%</code></td></tr>
+    <tr><td><code>shadowDialog</code></td><td><code data-shadow="dialog">0 12 40 / 25%</code></td></tr>
+  </table></div>
+</section>
+
+<section id="motion">
+  <h2>动效</h2>
+  <p>动效只说明东西从哪里来、到哪里去。系统要求减弱动态效果时，位移取消，颜色和淡入淡出保留。</p>
+  <div class="scroll"><table>
+    <tr><th>名称</th><th class="num">时长</th><th>曲线</th><th>用在</th></tr>
+    <tr><td><code>motion</code></td><td class="num">520 ms</td><td><code>.32, .86, .22, 1</code></td><td>展开、移动、切换页面</td></tr>
+    <tr><td><code>motionShort</code></td><td class="num">200 ms</td><td><code>ease-out</code></td><td>局部出现、折叠</td></tr>
+    <tr><td><code>motionColor</code></td><td class="num">150 ms</td><td><code>ease-out</code></td><td>悬停、按下、开关</td></tr>
+  </table></div>
+</section>
+
+<section id="controls">
+  <h2>控件</h2>
+  <p>同一行的控件一样高。28 用在标题栏和行内，32 用在一排控件和对话框，38 用在电视的顶栏。</p>
+  <h3>按钮</h3>
+  <div class="demo"><button class="btn m primary" type="button">添加</button><button class="btn m" type="button">更新</button><button class="btn m danger" type="button">移除</button><button class="btn m armed" type="button">删除</button><button class="btn m quiet" type="button">＋ 筛选</button><button class="btn m off" type="button" aria-disabled="true">添加</button></div>
+  <div class="scroll"><table>
+    <tr><th>种类</th><th>用在</th></tr>
+    <tr><td><code>ctlPrimary</code></td><td>这里最该做的一件事，一处最多一个</td></tr>
+    <tr><td><code>ctlPlain</code></td><td>其余按钮</td></tr>
+    <tr><td><code>ctlDanger</code></td><td>会拿走东西的操作，按下后还要确认</td></tr>
+    <tr><td><code>ctlDangerArmed</code></td><td>确认对话框里的删除，或等待第二次按下</td></tr>
+    <tr><td><code>ctlQuiet</code></td><td>平时不需要注意的操作，没有边框，按下时有底色</td></tr>
+    <tr><td><code>ctlOff</code></td><td>还不能按的主按钮，例如输入框为空</td></tr>
+  </table></div>
+  <h3>高度</h3>
+  <div class="demo"><button class="btn" type="button">28 行内</button><button class="btn m" type="button">32 一排控件</button><button class="btn l" type="button">38 电视顶栏</button></div>
+  <h3>输入</h3>
+  <div class="demo">
+    <input class="field" aria-label="搜索节点" placeholder="搜索节点">
+    <button class="btn m" type="button">延迟最低 <svg class="chev" viewBox="0 0 9 6" aria-hidden="true"><path d="M1 1l3.5 4L8 1"/></svg></button>
+    <div class="seg" role="radiogroup" aria-label="模式"><button type="button" role="radio" aria-checked="true">规则</button><button type="button" role="radio" aria-checked="false">全局</button><button type="button" role="radio" aria-checked="false">直连</button></div>
+    <button class="sw-t" type="button" role="switch" aria-checked="true" aria-label="接管"></button>
+    <button class="chip" type="button" role="checkbox" aria-checked="true">日本</button><button class="chip" type="button" role="checkbox" aria-checked="false">新加坡</button>
+  </div>
+  <ul>
+    <li>输入框获得焦点时，边框换成主题色。</li>
+  </ul>
+</section>
+
+<section id="choose">
+  <h2>选择</h2>
+  <p>先看用户在选什么，再决定用哪种控件。</p>
+  <div class="scroll"><table>
+    <tr><th>在选什么</th><th>用</th><th>例子</th></tr>
+    <tr><td>同一个对象的另一部分内容</td><td>下划线标签页</td><td>路由组的「出口」和「规则」</td></tr>
+    <tr><td>同一份数据的范围或状态</td><td>分段控件</td><td>1 分钟 / 10 分钟 / 1 小时 / 24 小时；日志级别</td></tr>
+    <tr><td>设置，最多三个选项，名字都短</td><td>分段控件</td><td>跟随系统 / 浅色 / 深色</td></tr>
+    <tr><td>设置，选项更多、名字更长，或每项要解释</td><td>下拉框</td><td>语言；协议栈；路由组的策略</td></tr>
+    <tr><td>可以同时选几个</td><td>标签按钮</td><td>地区</td></tr>
+    <tr><td>开或关，马上生效</td><td>开关</td><td>局域网共享</td></tr>
+  </table></div>
+  <h3>分段控件</h3>
+  <ul>
+    <li>外框内边距 3，各段间隔 2，文字左右各 12。宽度由文字决定，不拉满一行；桌面总控的模式和接管不用分段控件：一排大字，在用的是黑字加下划线，下面一句写现在的效果。平板首页的模式独占一行，撑满格子。</li>
+    <li>设置里最多三段，文字总宽不超过 200。<code>optSegment</code> 会自己量，放不下就换成下拉框，所以换语言后也成立。</li>
+    <li>选了之后下面整块内容都会换掉的设置不用分段控件：它看起来像标签页。</li>
+  </ul>
+  <h3>带说明的下拉框</h3>
+  <div class="demo">
+    <button class="btn m" type="button">自动最快 <svg class="chev" viewBox="0 0 9 6" aria-hidden="true"><path d="M1 1l3.5 4L8 1"/></svg></button>
+    <span style="color:var(--mute);font-size:var(--text-meta)">用延迟最低的节点，变慢或不通时自动换</span>
+  </div>
+  <p>当前这一项的说明写在按钮右边，其他各项的写在菜单里。现在不能选的仍然列出，变灰，并说明原因。</p>
+</section>
+
+<section id="containers">
+  <h2>容器</h2>
+  <div class="demo top">
+    <div class="card"><div><b>Docker</b><span>daemon.json</span><button class="btn" type="button">启用</button></div><div><b>Git</b><span>已指向 Bowel</span><button class="btn" type="button">撤销</button></div></div>
+    <div class="pop"><div>延迟</div><div>名称</div><div>下载速度</div></div>
+    <div><div class="kicker" style="margin-bottom:8px">本月用量</div><div class="meter"><i style="width:62%"></i></div></div>
+  </div>
+  <ul>
+    <li><b>卡片</b> <code>cardFrame</code>：把几行或几个选项归为一组。卡片里不再放卡片，需要强调时用 <code>hair2</code> 底色块。</li>
+    <li><b>浮层</b> <code>popFrame</code>：从一个按钮打开，点外面就关闭。只有几个选项时用系统菜单。</li>
+    <li><b>用量条</b> <code>meter</code>：高 3 或 4，长度表示比例。</li>
+  </ul>
+</section>
+
+<section id="board">
+  <h2>首页展开</h2>
+  <p>首页的每一格是一份摘要。点格子的空白处看全部内容；格子里的按钮、开关和每一行做自己的事，不会顺带展开。</p>
+  <div class="scroll"><table>
+    <tr><th>格子</th><th>点空白处</th><th>标题旁的标记</th></tr>
+    <tr><td>总控：当前出口</td><td>从底部升起节点抽屉</td><td>没有：标题是选分组的菜单</td></tr>
+    <tr><td>总控：线路</td><td>原地展开</td><td>没有：标题和地图是一体的</td></tr>
+    <tr><td>总控：模式、接管、分组出口、流量、应用、最近事件</td><td>原地展开</td><td>斜向双箭头</td></tr>
+    <tr><td>平板首页：主控、地图</td><td>原地展开</td><td>没有：它们没有标题行</td></tr>
+    <tr><td>平板首页：模式与接管、流量、连接、路由组</td><td>原地展开</td><td>斜向双箭头</td></tr>
+  </table></div>
+  <ul>
+    <li><b>标记说明去向</b>：斜向双箭头表示原地展开，向右的箭头表示离开首页。平时是浅灰，鼠标移到格子上时变深。</li>
+    <li><b>看和选在总控，配置在标签页</b>。「分组出口」的一行只做一件事：打开抽屉，换这一组的节点。规则、范围和顺序在「路由组」标签页，展开后的表和抽屉底部都有入口。</li>
+    <li><b>一次只展开一格</b>。其余格子压缩成标题和一个最重要的值，点其中一格就换成展开它。</li>
+    <li><b>展开后的头部都一样</b>：左边是标题，右边是这一格的操作，最右边是 ×。× 在每一格都是同一个按钮，离右边缘的距离也相同，包括没有标题的地图。</li>
+    <li><b>收起有三种方式</b>：点 ×、按 Esc、点展开内容的空白处。路由组展开后是列表加详情，空白处不收起。</li>
+    <li><b>手机</b>上的格子同样原地展开，× 的可点区域是 44。</li>
+  </ul>
+</section>
+
+<section id="frame">
+  <h2>页面骨架</h2>
+  <p>提供商和路由组都是左边一列、右边打开的一项。两页共用一个骨架（ui_frame.go），切换时只换内容，位置不动。</p>
+  <ul>
+    <li><b>顶栏</b>：标题栏下有一条线，控件高 32，上下各留 12。左边是输入，右边是新建。</li>
+    <li><b>列表</b>：宽 240，表头高 46。平板竖屏放不下时，列表改成详情下方、导航上方的一行卡片，横向滚动。卡片宽 168、高 60：第一行是标记和名称，第二行是概况。打开的一张是中性灰底，并滚到中间。长按卡片可以前移或后移。</li>
+    <li><b>标题</b>：离顶部 16，这一行高 32，名称在左，操作在右，其余内容从下一行开始。</li>
+    <li>页面只往骨架里放内容，不自己写外层的高度和边距。测试会比较两页各部分的坐标。</li>
+  </ul>
+</section>
+
+<section id="group">
+  <h2>路由组页</h2>
+  <p>这一页回答三个问题：有哪些组、这一组现在从哪里出去、哪些流量归它。版面按这个顺序排。</p>
+  <ul>
+    <li><b>工具栏</b>和提供商页相同：左边是输入框（测试一个地址归哪一组），右边是新建。</li>
+    <li><b>左侧列表</b>宽 240，按匹配顺序排列，可以拖动。「其他流量」单独放在最后，上面写明以上规则都没命中的走这里。</li>
+    <li><b>标题下面一行是结论</b>：现在的节点、延迟和选择方式。切到「规则」时它仍然在。左侧列表只写规则条数、策略和节点范围，不重复延迟和占比。</li>
+    <li><b>「出口」</b>先选策略，再选节点。换策略会换掉下面的内容，所以策略是带说明的下拉框。</li>
+    <li><b>「规则」</b>每行一个服务，点进去看它的规则。每条规则的操作紧跟在文字后面，用无边框按钮，不抢规则本身。</li>
+  </ul>
+</section>
+
+<section id="dialog">
+  <h2>对话框</h2>
+  <div class="demo top"><div class="dialog" role="group" aria-label="对话框样例"><h4>删除「东京机场」？</h4><p>它的 42 个节点会一起移除，删除后要重新添加才能找回。</p><div class="box">没有路由组正在用它的节点，删除不影响现在的流量。</div><footer><button class="btn m" type="button">取消</button><button class="btn m armed" type="button">删除</button></footer></div></div>
+  <ul>
+    <li>从上到下依次是标题、说明、内容、按钮，各块间隔 12。</li>
+    <li>标题写出要做的事和对象。说明写清楚会发生什么、能不能找回。</li>
+    <li>按钮高 32，靠右排列：取消在前，要做的事在最后。只有一个按钮时也靠右。</li>
+    <li>按钮文字用动词，例如“删除”“发送”，不写“确定”。</li>
+    <li>内容宽 380 到 520，列表类可以更宽；手机上跟随屏幕变窄。</li>
+  </ul>
+</section>
+
+<section id="table">
+  <h2>表格</h2>
+  <div class="scroll"><table>
+    <tr><th>节点</th><th>路由组</th><th class="num">延迟</th></tr>
+    <tr><td>东京 03</td><td><i class="mark" style="background:var(--route-ai)"></i>AI 服务</td><td class="num" style="color:var(--good)">86 ms</td></tr>
+    <tr><td>洛杉矶 01</td><td><i class="mark" style="background:var(--route-media)"></i>流媒体</td><td class="num" style="color:var(--warn)">238 ms</td></tr>
+    <tr><td>法兰克福 02</td><td><i class="mark" style="background:var(--route-default)"></i>默认</td><td class="num" style="color:var(--signal)">超时</td></tr>
+  </table></div>
+  <ul style="margin-top:16px">
+    <li>文字左对齐，数字右对齐并使用等宽数字，表头与下面的内容对齐。</li>
+    <li>行间只用细线，不用斑马纹。表头下面的线深一档。</li>
+    <li>悬停的行用 <code>hover</code>，选中的行用 6% 的墨色。</li>
+  </ul>
+</section>
+
+<section id="state">
+  <h2>状态</h2>
+  <div class="demo"><span><i class="dot"></i>正常</span><span><i class="dot" style="background:var(--warn)"></i>节点超时，已换到备用</span><span><i class="dot" style="background:var(--signal)"></i>内核没有运行</span><span class="tag">你的规则</span></div>
+  <ul>
+    <li>颜色旁边一定有文字，不单靠颜色表示状态。</li>
+    <li>延迟低于 200 ms 为绿色，200 到 499 ms 为黄色，500 ms 以上或失败为红色；没测过写 “—”。</li>
+    <li>正在进行时，文字上有光带扫过，按钮文字换成“测速中…”这类进行中的说法。</li>
+    <li>空页面写明现在没有什么，以及怎样才会有，并给出那个操作。</li>
+  </ul>
+</section>
+
+<section id="phone">
+  <h2>手机</h2>
+  <p>手机沿用桌面的颜色、卡片和动效，换用一套更大的字号。信息在上面读，操作放在拇指够得到的下面。</p>
+  <div class="demo top">
+    <div class="phone"><h4>提供商</h4><div class="row"><div><b>东京机场</b><span>42 个节点 · 3 分钟前更新</span></div><button class="sw-t" style="transform:scale(1.4);margin-right:8px" type="button" role="switch" aria-checked="true" aria-label="启用东京机场"></button></div><div class="row"><div><b>自建节点</b><span>2 个节点</span></div></div><div class="act">添加提供商</div></div>
+    <div class="scroll" style="flex:1;min-width:300px"><table>
+      <tr><th>档位</th><th class="num">字号</th><th>用在</th></tr>
+      <tr><td><code>phoneTextPage</code></td><td class="num">30</td><td>标签页标题</td></tr>
+      <tr><td><code>phoneTextDisplay</code></td><td class="num">26</td><td>当前出口和延迟</td></tr>
+      <tr><td><code>phoneTextTitle</code></td><td class="num">22</td><td>二级页面标题</td></tr>
+      <tr><td><code>phoneTextHead</code></td><td class="num">17</td><td>底部面板标题</td></tr>
+      <tr><td><code>phoneTextRow</code></td><td class="num">16</td><td>一行的名称</td></tr>
+      <tr><td><code>phoneTextBody</code></td><td class="num">15</td><td>按钮、输入框、句子</td></tr>
+      <tr><td><code>phoneTextNote</code></td><td class="num">14</td><td>一行右侧的值、筛选标签</td></tr>
+      <tr><td><code>phoneTextMeta</code></td><td class="num">13</td><td>一行下面的说明</td></tr>
+      <tr><td><code>phoneTextLabel</code></td><td class="num">12</td><td>标签栏文字、日志时间</td></tr>
+    </table></div>
+  </div>
+  <ul>
+    <li>能按的地方至少 44 高。外观需要更小时用 <code>touchFace</code>，画 34，仍可按 44。</li>
+    <li>平板用桌面的布局，控件高 40，页面顶上的胶囊高 44。更小的开关、分段和 × 保持原来的大小，上下多出的部分也能按（<code>ui_density.go</code>）。</li>
+    <li>平板和电视的页面只有两级明暗：页面是底，同一组内容放进一张圆角 22、无描边的卡片，卡片之间空 16（<code>ui_surface.go</code>）。</li>
+    <li>选择和编辑用底部面板，不用浮层。没有悬停，按下时给反馈。</li>
+  </ul>
+</section>
+
+<section id="tv">
+  <h2>电视</h2>
+  <p>电视用平板横屏的同一套页面，由遥控器操作（<code>ui_remote.go</code>）：焦点所在的区块垫一层圆角底色，区块里的焦点反色，其他区块变暗。方向键在区块之间移动，确定进入，返回退出。下面是电视自己那套界面的规则，现在只在开发版里用 <code>MOHO_TV_UI=tv</code> 打开。</p>
+  <p>电视有自己的字号（<code>ui_tv_text.go</code>），因为要在几米外看清。颜色、字重和圆角规则与其他平台相同。按钮高 46 到 58，用遥控器的焦点代替悬停。</p>
+</section>
+
+<section id="skins">
+  <h2>皮肤</h2>
+  <p>皮肤可以换颜色、字体、圆角比例和装饰，不能换尺寸、间距、层级和交互。新组件只用本页的颜色名称，就能在每款皮肤里正常显示。</p>
+  <ul>
+    <li>大标题和大数字经过 <code>disp</code>，会用皮肤的展示字体。</li>
+    <li>短标签经过 <code>p.word</code>，会按皮肤换字体或改成大写。</li>
+    <li>圆角经过 <code>p.r</code>。只有二维码底色和取景框可以写死颜色。</li>
+  </ul>
+</section>
+
+<section id="code">
+  <h2>在代码里使用</h2>
+  <div class="scroll"><table>
+    <tr><th>需要</th><th>使用</th><th>文件</th></tr>
+    <tr><td>字号、间距、圆角、阴影、动效</td><td><code>textBody</code> <code>space2</code> <code>radiusCard</code> <code>shadowPop</code> <code>motionColor</code></td><td><code>ui_design.go</code></td></tr>
+    <tr><td>卡片、浮层、用量条</td><td><code>cardFrame</code> <code>popFrame</code> <code>meter</code></td><td><code>ui_design.go</code></td></tr>
+    <tr><td>列表行、排序、行内明细</td><td><code>sideRow</code> <code>sortsRow</code> <code>rowDetail</code></td><td><code>ui_list.go</code></td></tr>
+    <tr><td>链路：应用、路由组、出口、目标</td><td><code>flow</code> <code>connFlow</code> <code>flowFail</code></td><td><code>ui_flow.go</code></td></tr>
+    <tr><td>日志表</td><td><code>parseLog</code> <code>foldLogs</code> <code>logCells</code></td><td><code>ui_log.go</code></td></tr>
+    <tr><td>地图</td><td><code>mapCell</code> <code>shareEnds</code> <code>mapExitCard</code></td><td><code>ui_map.go</code></td></tr>
+    <tr><td>对话框</td><td><code>dialogBox</code> <code>dialogTitle</code> <code>dialogText</code> <code>dialogFoot</code></td><td><code>ui_design.go</code></td></tr>
+    <tr><td>按钮、输入框、分段控件</td><td><code>button</code> <code>ctlField</code> <code>selectBtn</code> <code>segTrack</code> <code>segFits</code></td><td><code>ui_controls.go</code></td></tr>
+    <tr><td>首页格子的标题、收起按钮</td><td><code>boardKicker</code> <code>foldBtn</code></td><td><code>ui_home.go</code></td></tr>
+    <tr><td>路由组的策略</td><td><code>policyPick</code></td><td><code>ui_routes_x.go</code></td></tr>
+    <tr><td>表格</td><td><code>tableHeadText</code> <code>tableRowRule</code> <code>tableRowFill</code></td><td><code>ui_table.go</code></td></tr>
+    <tr><td>颜色、字体、圆角比例</td><td><code>pal</code></td><td><code>ui.go</code> <code>skins.go</code></td></tr>
+  </table></div>
+  <p style="margin-top:16px">改动数值时，先改本页的 tokens，再改 <code>ui_design.go</code>，然后运行 <code>go test -run Design .</code>。测试还会拦下界面代码里直接写死的字号、圆角、字重和阴影。</p>
+</section>
+</main>
+</div>
+<script>
+const main = [["paper","窗口底色"],["paper2","次一级底色、展开的行"],["card","卡片、按钮、输入框"],["sheet","浮层"],["ink","标题和正文"],["ink2","次要正文"],["mute","说明、表头"],["faint","图形标记"],["hair","边框、表头线"],["hair2","行间线、底色块"],["hover","悬停"],["accent","主按钮、打开的开关"],["signal","失败、删除"],["good","正常、延迟低"],["warn","需要留意"]];
+const route = [["route-default","默认"],["route-ai","AI 服务"],["route-media","流媒体"],["route-dev","开发"],["route-direct","直连"]];
+for (const [id, list] of [["sw-main", main], ["sw-route", route]])
+  document.getElementById(id).innerHTML = list.map(([n, u]) => `<div class="sw"><i style="background:var(--${n})"></i><b>${n}</b><span>${u}</span></div>`).join("");
+const root = document.documentElement, btn = document.getElementById("theme");
+const set = t => { root.dataset.theme = t; btn.textContent = t === "dark" ? "切换浅色" : "切换深色"; };
+set(matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+btn.onclick = () => set(root.dataset.theme === "dark" ? "light" : "dark");
+document.addEventListener("click", e => {
+  const el = e.target.closest("[aria-checked]"); if (!el) return;
+  if (el.getAttribute("role") === "radio") for (const s of el.parentNode.children) s.setAttribute("aria-checked", s === el);
+  else el.setAttribute("aria-checked", el.getAttribute("aria-checked") !== "true");
+});
+</script>
+</body>
+</html>

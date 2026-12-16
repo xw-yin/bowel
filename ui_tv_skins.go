@@ -1,11 +1,13 @@
 package main
 
-import "github.com/egoist/mygo/ui"
-
-// A TV lays out as the desktop does, at 960×540dp (ui_tv.go), and is read
-// from a sofa two or three meters away: what a skin draws faintly or
-// lays over the window is weighed for that here. Nothing here changes
-// what a desktop or a phone draws: each asks tvMode first.
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	// A TV lays out as the desktop does, at 960×540dp (ui_tv.go), and is read
+	// from a sofa two or three meters away: what a skin draws faintly or
+	// lays over the window is weighed for that here. Nothing here changes
+	// what a desktop or a phone draws: each asks tvMode first.
+)
 
 // tvMuteContrast and tvFaintContrast are what a TV's muted and faint
 // colors keep against the paper and the cards: muted text is read, so
@@ -24,15 +26,27 @@ func tvLook(p *pal) *pal {
 		return p
 	}
 	q := *p
-	q.mute = readable(p.mute, p.ink, tvMuteContrast, p.paper, p.card)
-	q.faint = readable(p.faint, p.ink, tvFaintContrast, p.paper, p.card)
+	lift := tvLifted(p)
+	q.mute = readable(p.mute, p.ink, tvMuteContrast, p.paper, p.card, lift)
+	// Faint marks the empty and the unchosen; under the focus they are
+	// words read there (a mode not in use, an arrow that can't move), so on
+	// the lift they read as muted text does.
+	q.faint = readable(readable(p.faint, p.ink, tvFaintContrast, p.paper, p.card), p.ink, tvMuteContrast, lift)
+	// Taken toward the ink that far, faint may pass muted; it stays a
+	// step under it, at most muted itself.
+	for _, bg := range []s.Color{p.paper, p.card, lift} {
+		if contrast(q.faint, bg) > contrast(q.mute, bg) {
+			q.faint = q.mute
+			break
+		}
+	}
 	return &q
 }
 
 // readable is col taken toward ink, in small steps, until it stands at
 // least want:1 against each of bgs; col itself when it already does.
-func readable(col, ink ui.Color, want float64, bgs ...ui.Color) ui.Color {
-	enough := func(c ui.Color) bool {
+func readable(col, ink s.Color, want float64, bgs ...s.Color) s.Color {
+	enough := func(c s.Color) bool {
 		for _, bg := range bgs {
 			if contrast(c, bg) < want {
 				return false

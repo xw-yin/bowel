@@ -31,8 +31,6 @@ Closes #
 
 ```
 CGO_ENABLED=0 go test ./...
-(cd mobile/bridge && go test ./...)
-(cd mobile/flutter && flutter analyze && flutter test)
 ```
 
 ## Made with / 生成方式

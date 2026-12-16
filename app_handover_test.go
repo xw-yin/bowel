@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -164,13 +165,29 @@ func streamVia(t *testing.T, port int) (next func() error) {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 3*time.Second)
-	if err != nil {
-		t.Fatal(err)
+	// The core counts as running a moment before it forwards: until then
+	// the proxy answers 502 and closes, so only a 200 is a stream to follow.
+	var conn net.Conn
+	var r *bufio.Reader
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 3*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = c.SetReadDeadline(time.Now().Add(3 * time.Second))
+		fmt.Fprintf(c, "GET %s/ HTTP/1.1\r\nHost: %s\r\n\r\n", srv.URL, srv.Listener.Addr())
+		r = bufio.NewReader(c)
+		status, err := r.ReadString('\n')
+		if strings.Contains(status, " 200 ") {
+			conn = c
+			break
+		}
+		c.Close()
+		if time.Now().After(deadline) {
+			t.Fatalf("the proxy forwards nothing: %q, %v", status, err)
+		}
 	}
 	t.Cleanup(func() { conn.Close() })
-	fmt.Fprintf(conn, "GET %s/ HTTP/1.1\r\nHost: %s\r\n\r\n", srv.URL, srv.Listener.Addr())
-	r := bufio.NewReader(conn)
 	next = func() error {
 		_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
 		_, err := r.Peek(1)

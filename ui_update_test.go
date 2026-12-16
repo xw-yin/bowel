@@ -9,18 +9,30 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func updateFixture(status string) *UI {
-	u := fixtureUI()
-	u.snap.UpdateInfo.Can = true
-	u.snap.Update = &UpdateView{Status: status, Version: "9.9.9", Notes: "- 第一条改动\n\n- 第二条改动 `code`",
-		Date: time.Date(2026, 11, 20, 8, 0, 0, 0, time.UTC)}
+// updateFixture is the window with an update of status, once the window's
+// files are ported.
+func updateFixture(t *testing.T, status string) *UI {
+	return updateOn(fixtureUI(), status)
+}
+
+// updateOn is u with an update of status: for the settings and the
+// 更新内容 window, which need none of the window's files (snapUI).
+func updateOn(u *UI, status string, notes ...string) *UI {
+	n := "- 第一条改动\n\n- 第二条改动 `code`"
+	if len(notes) > 0 {
+		n = notes[0]
+	}
+	u.editSnap(func(s *Snapshot) {
+		s.UpdateInfo.Can = true
+		s.Update = &UpdateView{Status: status, Version: "9.9.9", Notes: n, Date: time.Date(2026, 11, 20, 8, 0, 0, 0, time.UTC)}
+	})
 	return u
 }
 
 // TestUpdateNotesLink: 新版本 x.y.z opens what it changes, which the
 // pointer is told first.
 func TestUpdateNotesLink(t *testing.T) {
-	u := updateFixture(updateAvailable)
+	u := updateFixture(t, updateAvailable)
 	tt := ui.NewTester(u.view, 1060, 760)
 	tt.Advance(time.Second)
 	if err := tt.Click("有新版本"); err != nil {
@@ -34,7 +46,7 @@ func TestUpdateNotesLink(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleButton, "新版本 9.9.9"); !ok {
 		t.Error("the text is no button")
 	}
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Advance(2 * time.Second)
 	if !tt.HasText("查看 9.9.9 的更新内容") {
 		t.Errorf("no hint on hover: %q", tt.Texts())
@@ -43,15 +55,15 @@ func TestUpdateNotesLink(t *testing.T) {
 	if err := tt.Click("新版本 9.9.9"); err != nil {
 		t.Fatal(err)
 	}
-	if !u.clog.next {
+	if !u.clog.next.Peek() {
 		t.Error("the notes were not asked for")
 	}
+	noUntracked(t, tt)
 }
 
 // TestUpdateNoNotesNoLink: a release without notes has nothing to open.
 func TestUpdateNoNotesNoLink(t *testing.T) {
-	u := updateFixture(updateAvailable)
-	u.snap.Update.Notes = ""
+	u := updateOn(fixtureUI(), updateAvailable, "")
 	tt := ui.NewTester(u.view, 1060, 760)
 	tt.Advance(time.Second)
 	if err := tt.Click("有新版本"); err != nil {
@@ -62,7 +74,7 @@ func TestUpdateNoNotesNoLink(t *testing.T) {
 		t.Fatalf("no update in the popover: %q", tt.Texts())
 	}
 	_ = tt.Click("新版本 9.9.9")
-	if u.clog.next {
+	if u.clog.next.Peek() {
 		t.Error("opened notes that are not there")
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, "新版本 9.9.9"); ok {
@@ -73,7 +85,7 @@ func TestUpdateNoNotesNoLink(t *testing.T) {
 // TestUpdateReadyLine: once installed, the title bar's light and the
 // panel say so and offer the restart, which is not made for the user.
 func TestUpdateReadyLine(t *testing.T) {
-	u := updateFixture(updateReady)
+	u := updateFixture(t, updateReady)
 	tt := ui.NewTester(u.view, 1060, 760)
 	tt.Advance(time.Second)
 	for _, s := range []string{"重启以完成更新", "立即重启"} {
@@ -92,7 +104,7 @@ func TestUpdateReadyLine(t *testing.T) {
 	}
 	a, _ := tt.AccessByRole(ui.RoleButton, "立即重启")
 	r := a.Bounds
-	tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	tt.Advance(2 * time.Second)
 	if !hasTextPart(tt, "网络会中断几秒") {
 		t.Errorf("no warning on hover: %q", tt.Texts())
@@ -107,14 +119,16 @@ func TestUpdateReadyLine(t *testing.T) {
 		}
 	}
 	shot(t, pt, "update-ready-panel")
+	noUntracked(t, tt)
+	noUntracked(t, pt)
 }
 
 // TestUpdateRowReady: 关于 → 软件更新 says what a restart does, and links
 // to the new version's notes.
 func TestUpdateRowReady(t *testing.T) {
 	for _, status := range []string{updateAvailable, updateReady} {
-		u := updateFixture(status)
-		u.set.section = "about"
+		u := updateOn(snapUI(), status)
+		u.set.section.Set("about")
 		tt := ui.NewTesterWith(u.settingsView, 760, 900, ui.TesterOptions{})
 		tt.Advance(time.Second)
 		if !tt.HasText("9.9.9 更新内容") {
@@ -134,17 +148,18 @@ func TestUpdateRowReady(t *testing.T) {
 		if err := tt.Click("9.9.9 更新内容"); err != nil {
 			t.Fatal(err)
 		}
-		if !u.clog.next {
+		if !u.clog.next.Peek() {
 			t.Errorf("%s: the notes were not asked for", status)
 		}
+		noUntracked(t, tt)
 	}
 }
 
 // TestUpdateNotesWindow: the 更新内容 window shows the new version's notes
 // alone, and the versions before after 查看全部版本.
 func TestUpdateNotesWindow(t *testing.T) {
-	u := updateFixture(updateReady)
-	u.clog.next = true
+	u := updateOn(snapUI(), updateReady)
+	u.clog.next.Set(true)
 	tt := ui.NewTester(u.changelogView, 560, 620)
 	tt.Advance(time.Second)
 	for _, s := range []string{"9.9.9", "已装好，待重启", "第一条改动", "第二条改动 code", "2026-11-20"} {
@@ -161,8 +176,29 @@ func TestUpdateNotesWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Advance(100 * time.Millisecond)
-	if u.clog.next || !tt.HasText("9.9.9") || !tt.HasText(newest) {
+	if u.clog.next.Peek() || !tt.HasText("9.9.9") || !tt.HasText(newest) {
 		t.Errorf("all versions: %q", tt.Texts())
+	}
+	noUntracked(t, tt)
+}
+
+// TestChangelogUsesSkinFont checks that the default skin supplies
+// the changelog window's font in both appearances (#476).
+func TestChangelogUsesSkinFont(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		u := updateOn(snapUI(), updateReady)
+		u.clog.next.Set(true)
+		var c *ui.Context
+		tt := ui.NewTesterWith(func() {
+			c = ui.Current()
+			u.changelogView()
+		}, 560, 620, ui.TesterOptions{Dark: dark})
+		tt.Advance(time.Second)
+		want := skinByID(u.shownSettings().Skin).pal(dark).font
+		if got := ui.Untrack(func() string { return c.Theme().Font }); got != want {
+			t.Errorf("dark %v: changelog font %q, want skin font %q", dark, got, want)
+		}
+		noUntracked(t, tt)
 	}
 }
 
@@ -172,12 +208,11 @@ func TestUpdateNotesWindow(t *testing.T) {
 // #123 a link to bowel's issue. Every version of CHANGELOG.md shows
 // without a mark of its syntax left over.
 func TestChangelogMarkdown(t *testing.T) {
-	u := updateFixture(updateAvailable)
-	u.snap.Update.Notes = "### 修复\n\n" +
-		"- 「更新内容」按 **Markdown** 显示，`code` 也是（#288）\n" +
-		"  - 嵌套的一条\n" +
-		"- 见 [使用指南](https://bowel.dev/docs/)，或 other/repo#7\n"
-	u.clog.next = true
+	u := updateOn(snapUI(), updateAvailable, "### 修复\n\n"+
+		"- 「更新内容」按 **Markdown** 显示，`code` 也是（#288）\n"+
+		"  - 嵌套的一条\n"+
+		"- 见 [使用指南](https://bowel.dev/docs/)，或 other/repo#7\n")
+	u.clog.next.Set(true)
 	tt := ui.NewTester(u.changelogView, 560, 620)
 	tt.Advance(time.Second)
 	shot(t, tt, "changelog-markdown")
@@ -186,13 +221,15 @@ func TestChangelogMarkdown(t *testing.T) {
 			t.Errorf("lacks %q: %q", s, tt.Texts())
 		}
 	}
-	if err := tt.Click("#288"); err != nil {
-		t.Fatal(err)
+	// A link is a span of its line's text, and a link to accessibility.
+	for _, l := range []string{"#288", "使用指南"} {
+		a, ok := tt.AccessByRole(ui.RoleLink, l)
+		if !ok {
+			t.Fatalf("%s is no link", l)
+		}
+		tt.ClickAt(ui.Point{X: a.Bounds.X + a.Bounds.W/2, Y: a.Bounds.Y + a.Bounds.H/2})
 	}
-	if err := tt.Click("使用指南"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.Click("other/repo#7"); err == nil {
+	if _, ok := tt.AccessByRole(ui.RoleLink, "other/repo#7"); ok {
 		t.Error("another repository's issue is a link")
 	}
 	want := []string{"https://github.com/21stware/bowel/issues/288", "https://bowel.dev/docs/"}
@@ -200,7 +237,8 @@ func TestChangelogMarkdown(t *testing.T) {
 		t.Errorf("opened %q, want %q", got, want)
 	}
 
-	u.clog.from, u.clog.next = "", false
+	u.clog.from.Set("")
+	u.clog.next.Set(false)
 	tt.Frame()
 	tt.Advance(time.Second)
 	for _, e := range parseChangelog(changelogText) {
@@ -214,6 +252,7 @@ func TestChangelogMarkdown(t *testing.T) {
 		}
 	}
 	shot(t, tt, "changelog-all")
+	noUntracked(t, tt)
 }
 
 // TestTitleBarControlsOnTheRight: where the window buttons sit at the
@@ -221,18 +260,18 @@ func TestChangelogMarkdown(t *testing.T) {
 // in the settings window stay left of them.
 func TestTitleBarControlsOnTheRight(t *testing.T) {
 	bar := ui.TitleBar{Height: 50, Right: 92}
-	u := updateFixture(updateReady)
-	u.clog.next = true
-	u.snap.Pending = []string{"settings"}
+	u := updateOn(snapUI(), updateReady)
+	u.clog.next.Set(true)
+	u.editSnap(func(s *Snapshot) { s.Pending = []string{"settings"} })
 	for _, c := range []struct {
 		name string
-		view func(*ui.Context)
+		view func()
 		text string
 	}{
 		{"changelog", u.changelogView, "查看全部版本"},
 		{"settings", u.settingsView, "正在应用…"},
 	} {
-		w := 560
+		w := float32(560)
 		if c.name == "settings" {
 			w = 760
 		}
@@ -243,9 +282,10 @@ func TestTitleBarControlsOnTheRight(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s: no %q: %q", c.name, c.text, tt.Texts())
 		}
-		if r.X+r.W > float32(w)-bar.Right {
-			t.Errorf("%s: %q ends at %v, under the window buttons from %v", c.name, c.text, r.X+r.W, float32(w)-bar.Right)
+		if r.X+r.W > w-bar.Right {
+			t.Errorf("%s: %q ends at %v, under the window buttons from %v", c.name, c.text, r.X+r.W, w-bar.Right)
 		}
 		shot(t, tt, "title-bar-right-"+c.name)
+		noUntracked(t, tt)
 	}
 }

@@ -108,9 +108,10 @@ func (p Provider) Interval() time.Duration {
 func (p Provider) IntervalMinutes() int { return int(p.Interval() / time.Minute) }
 
 type Store struct {
-	dir   string
-	mu    sync.Mutex
-	items []Provider
+	dir       string
+	mu        sync.Mutex
+	userAgent string
+	items     []Provider
 	// Vet, if set, sees what an update downloaded before it replaces the
 	// provider's file. An error keeps the last good file and is the
 	// update's failure.
@@ -126,7 +127,7 @@ func Open(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	s := &Store{dir: dir}
+	s := &Store{dir: dir, userAgent: DefaultUserAgent}
 	if b, err := os.ReadFile(s.index()); err == nil {
 		_ = json.Unmarshal(b, &s.items)
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -136,6 +137,25 @@ func Open(dir string) (*Store, error) {
 }
 
 func (s *Store) index() string { return filepath.Join(s.dir, "index.json") }
+
+const DefaultUserAgent = "clash.meta/v1.19.34"
+
+// SetUserAgent changes the User-Agent used by future subscription downloads.
+func (s *Store) SetUserAgent(userAgent string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if strings.TrimSpace(userAgent) == "" {
+		s.userAgent = DefaultUserAgent
+		return
+	}
+	s.userAgent = userAgent
+}
+
+func (s *Store) userAgentValue() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.userAgent
+}
 
 // Path is the file mihomo reads for a provider.
 func (s *Store) Path(id string) string { return filepath.Join(s.dir, id+".txt") }
@@ -211,7 +231,7 @@ func (s *Store) Add(ctx context.Context, client *http.Client, input string) (Pro
 	var data []byte
 	switch kind {
 	case Subscription:
-		f, err := fetch(ctx, client, t)
+		f, err := fetch(ctx, client, t, s.userAgentValue())
 		if err != nil {
 			return Provider{}, err
 		}
@@ -291,30 +311,79 @@ func (s *Store) UpdateChanged(ctx context.Context, client *http.Client, id strin
 	if p.Kind != Subscription {
 		return p, false, nil
 	}
-	f, err := fetch(ctx, client, p.Source)
-	if err == nil {
-		err = looksLikeNodes(f.data)
-	}
-	if err == nil && s.Vet != nil {
-		err = s.Vet(id, f.data)
-	}
+	f, err := s.fetchVetted(ctx, client, id, p.Source)
 	if err != nil {
 		s.setFailed(id, time.Now())
 		p, _ = s.update(id, func(p *Provider) { p.Error = err.Error() })
 		return p, false, err
 	}
-	old, rerr := os.ReadFile(s.Path(id))
-	changed := rerr != nil || !bytes.Equal(old, f.data)
-	if changed {
-		if err := os.WriteFile(s.Path(id), f.data, 0o600); err != nil {
-			return p, false, err
-		}
+	changed, err := s.replace(id, f.data)
+	if err != nil {
+		return p, false, err
 	}
 	s.setFailed(id, time.Time{})
 	p, err = s.update(id, func(p *Provider) {
 		p.UpdatedAt, p.Usage, p.Site, p.Error = time.Now(), f.usage, f.site, ""
 	})
 	return p, changed, err
+}
+
+// SetSource points subscription id at another address. What the new one
+// downloads is checked as an update is; only if it will do does it replace
+// the content, and the address, usage and site with it. The id, name,
+// hidden nodes and every other setting stay, so what refers to the
+// subscription by id still does. If the new address won't do, nothing
+// changes: the old address and content go on being used.
+func (s *Store) SetSource(ctx context.Context, client *http.Client, id, src string) (Provider, error) {
+	p, ok := s.Get(id)
+	if !ok {
+		return p, fmt.Errorf(i18n.T("没有这个 Provider: %s", "No such Provider: %s"), id)
+	}
+	if p.Kind != Subscription {
+		return p, errors.New(i18n.T("只有订阅可以修改链接", "Only a subscription's link can be changed"))
+	}
+	t := Unwrap(strings.TrimSpace(src))
+	if kind, err := Detect(t); err != nil || kind != Subscription {
+		return p, errors.New(i18n.T("请输入订阅链接（http:// 或 https://）", "Enter a subscription link (http:// or https://)"))
+	}
+	f, err := s.fetchVetted(ctx, client, id, t)
+	if err != nil {
+		return p, err
+	}
+	if _, err := s.replace(id, f.data); err != nil {
+		return p, err
+	}
+	s.setFailed(id, time.Time{})
+	return s.update(id, func(p *Provider) {
+		p.Source, p.UpdatedAt, p.Usage, p.Site, p.Error = t, time.Now(), f.usage, f.site, ""
+	})
+}
+
+// fetchVetted downloads src for provider id and checks that it is nodes,
+// and that Vet takes it.
+func (s *Store) fetchVetted(ctx context.Context, client *http.Client, id, src string) (fetched, error) {
+	f, err := fetch(ctx, client, src, s.userAgentValue())
+	if err == nil {
+		err = looksLikeNodes(f.data)
+	}
+	if err == nil && s.Vet != nil {
+		err = s.Vet(id, f.data)
+	}
+	return f, err
+}
+
+// replace makes data provider id's content, written beside the old file
+// and swapped in; it reports whether the content changed.
+func (s *Store) replace(id string, data []byte) (bool, error) {
+	old, rerr := os.ReadFile(s.Path(id))
+	if rerr == nil && bytes.Equal(old, data) {
+		return false, nil
+	}
+	tmp := s.Path(id) + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return false, err
+	}
+	return true, robustio.Rename(tmp, s.Path(id))
 }
 
 // setFailed notes that id's update failed at t, or with the zero time that
@@ -609,15 +678,21 @@ type fetched struct {
 	site     string // from profile-web-page-url, as SiteURL accepts it
 }
 
-func fetch(ctx context.Context, client *http.Client, u string) (fetched, error) {
+func fetch(ctx context.Context, client *http.Client, u, userAgent string) (fetched, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return fetched{}, withoutLink(err)
 	}
-	// Providers answer Clash Meta clients with a Clash profile.
-	req.Header.Set("User-Agent", "clash.meta/moho")
+	// Providers answer Clash Meta clients with a Clash profile, and some
+	// answer one without a version, or below 1.19, with a single node that
+	// says to upgrade (#519). The version is the core bowel ships
+	// (scripts/fetch-core.sh), as the core itself would send it.
+	if userAgent == "" {
+		userAgent = DefaultUserAgent
+	}
+	req.Header.Set("User-Agent", userAgent)
 	resp, err := client.Do(req)
 	if err != nil {
 		return fetched{}, fmt.Errorf(i18n.T("下载订阅失败: %w", "Downloading the subscription failed: %w"), withoutLink(err))

@@ -27,8 +27,7 @@ homepage: https://github.com/21stware/bowel
 license: PolyForm-Noncommercial-1.0.0
 description: $(dpkg-deb -f "$DEB" Description | head -1)
 depends:
-  - gtk3
-  - webkit2gtk4.1
+  - (gtk4 >= 4.14 or libgtk-4-1 >= 4.14)
 contents:
   - src: $WORK/root/opt/bowel
     dst: /opt/bowel

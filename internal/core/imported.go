@@ -202,13 +202,13 @@ func (im *Imported) check(local func(name string) []string) error {
 	checkRules := func(rules []string) error {
 		for _, line := range rules {
 			tp, payload, target := ruleParts(line)
-			switch {
-			case tp == "RULE-SET":
-				if _, ok := im.RuleProviders[payload]; !ok {
+			for _, set := range ruleSets(tp, payload) {
+				if _, ok := im.RuleProviders[set]; !ok {
 					return fmt.Errorf(i18n.T("规则「%s」引用的规则集不存在", "The rule %s refers to a rule set that isn't there"), line)
 				}
-				usedSets[payload] = true
-			case tp == "SUB-RULE":
+				usedSets[set] = true
+			}
+			if tp == "SUB-RULE" {
 				if _, ok := im.SubRules[target]; !ok {
 					return fmt.Errorf(i18n.T("规则「%s」引用的子规则不存在", "The rule %s refers to a sub-rule that isn't there"), line)
 				}
@@ -312,6 +312,73 @@ func ruleParts(line string) (tp, payload, target string) {
 		}
 	}
 	return tp, payload, target
+}
+
+// ruleSets are the rule sets a rule of type tp names: its own, or those of
+// the rules it is made of, at any depth, the way the core reads AND, OR,
+// NOT and a SUB-RULE's condition (rules/logic).
+func ruleSets(tp, payload string) []string {
+	switch tp {
+	case "RULE-SET":
+		return []string{payload}
+	case "SUB-RULE":
+		payload = "(" + payload + ")"
+	case "AND", "OR", "NOT":
+	default:
+		return nil
+	}
+	var out []string
+	for _, sub := range logicParts(payload) {
+		t, rest, _ := strings.Cut(sub, ",")
+		t, rest = strings.ToUpper(strings.TrimSpace(t)), strings.TrimSpace(rest)
+		if t == "RULE-SET" {
+			rest, _, _ = strings.Cut(rest, ",")
+			rest = strings.TrimSpace(rest)
+		}
+		out = append(out, ruleSets(t, rest)...)
+	}
+	return out
+}
+
+// logicParts are the rules a logical rule's payload is made of, found as the
+// core finds them: the outermost brackets within the payload's own. A
+// payload the core would refuse has none.
+func logicParts(payload string) []string {
+	if !strings.HasPrefix(payload, "(") || !strings.HasSuffix(payload, ")") {
+		return nil
+	}
+	type span struct{ start, end int }
+	var open []int
+	var spans []span
+	for i, c := range payload {
+		switch c {
+		case '(':
+			open = append(open, i)
+		case ')':
+			if len(open) == 0 {
+				return nil
+			}
+			spans = append(spans, span{open[len(open)-1], i})
+			open = open[:len(open)-1]
+		}
+	}
+	if len(open) != 0 {
+		return nil
+	}
+	slices.SortFunc(spans, func(a, b span) int { return a.start - b.start })
+	var out []string
+	var taken []span
+	for _, s := range spans {
+		if s.start == 0 && s.end == len(payload)-1 {
+			continue
+		}
+		if slices.ContainsFunc(taken, func(t span) bool { return t.start < s.start && t.end > s.end }) {
+			continue
+		}
+		taken = append(taken, s)
+		out = append(out, payload[s.start+1:s.end])
+	}
+	return out
 }
 
 func filtersOf(g map[string]any, key string) ([]*regexp2.Regexp, error) {

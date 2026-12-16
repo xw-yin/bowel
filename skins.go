@@ -12,6 +12,7 @@ package main
 // (skinPick).
 
 import (
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/oboo/moho/internal/i18n"
@@ -114,42 +115,81 @@ func (p *pal) r(v float32) float32 { return v * p.round }
 // baseRadius is the toolkit's own radius for controls.
 var baseRadius = ui.LightTheme().Radius
 
-// applyTheme makes p the toolkit's theme for what is drawn: its colors,
-// its corners and, when font, its face.
-func applyTheme(c *ui.Context, p *pal, font bool) {
-	t := *c.Theme()
+const largeTextScale = 1.25
+
+// ui.ShapeText measures outside the window, without the theme's TextScale.
+func (p *pal) measureSize(size float32) float32 {
+	if p.largeText {
+		return size * largeTextScale
+	}
+	return size
+}
+
+// applyTheme makes the skin's palettes (themeSkin), with the theme color,
+// the toolkit's themes for the window, light and dark, which follows the
+// system's appearance between them: their colors, their corners and their face.
+func applyTheme(large bool) {
+	k := skinByID(themeSkin)
+	light, dark := k.pal(false), k.pal(true)
+	for _, p := range []*pal{light, dark} {
+		if p.accentOf != themeAccent {
+			p.setAccent(themeAccent)
+		}
+	}
+	ui.Current().SetThemes(themeOf(light, large), themeOf(dark, large))
+}
+
+// themeOf is the toolkit's theme in p's colors.
+func themeOf(p *pal, large bool) *ui.Theme {
+	t := ui.LightTheme()
+	if p.dark {
+		t = ui.DarkTheme()
+	}
 	t.Dark = p.dark
 	t.Background, t.Text, t.TextMuted, t.Border = p.paper, p.ink, p.mute, p.hair
 	t.Surface, t.SurfaceHover = p.card, p.paper2
-	accentTheme(&t, p)
+	accentTheme(t, p)
 	t.Inverse, t.InverseText = p.ink, p.paper
-	t.Radius = baseRadius * p.round
-	if font {
-		t.Font = p.font
+	if remoteUI() {
+		t.Spatial = remoteLook(p)
 	}
-	c.SetTheme(&t)
+	t.Radius = baseRadius * p.round
+	t.Font = p.font
+	if large {
+		t.TextScale = largeTextScale
+	}
+	return t
 }
 
 // disp is big type in p's skin: its display face, and its glow.
 func disp(e ui.Element, p *pal) ui.Element {
 	if p.display != "" && p.display != p.font {
-		e.Font(p.display)
+		e.Style(style.Font(p.display))
 	}
 	if p.glow.A > 0 {
-		e.TextShadow(0, 0, 12, p.glow)
+		e.Style(ui.TextShadow(0, 0, 12, p.glow))
 	}
 	return e
 }
 
 // dispIn is disp for big type in col, which may be dimmed: only type in
 // ink, or another color that stands out on the paper, glows.
-func dispIn(e ui.Element, p *pal, col ui.Color) ui.Element {
+func dispIn(e ui.Element, p *pal, col style.Color) ui.Element {
 	if p.glow.A > 0 && col != p.ink && contrast(col, p.paper) < 4.5 {
 		q := *p
-		q.glow = ui.Color{}
+		q.glow = style.Color{}
 		return disp(e, &q)
 	}
 	return disp(e, p)
+}
+
+// face is a to measure text by (ui.ShapeText), in p's face: the toolkit
+// measures in its own, knowing nothing of the window's theme.
+func (p *pal) face(a style.Attr) style.Attr {
+	if p.font == "" {
+		return a
+	}
+	return style.Of(a, style.Font(p.font))
 }
 
 // mono says whether p sets its text in a monospace face, which is wider
@@ -160,7 +200,7 @@ func (p *pal) mono() bool { return p.font == faceMono || p.font == facePlex }
 // unless it has a terminal's manners: there only the big type glows.
 func lit(e ui.Element, p *pal) ui.Element {
 	if p.glow.A > 0 && !p.console {
-		e.Shadow(0, 0, 14, 0, p.accent.Alpha(.5))
+		e.Style(style.Shadow(style.BoxShadow{Blur: 14, Color: p.accent.Alpha(.5)}))
 	}
 	return e
 }
@@ -171,7 +211,7 @@ func hash(i int) float32 { return skinpack.Hash(i) }
 
 // cornerBrackets draws an L in each corner of r, its arms arm long and w
 // thick, inside r.
-func cornerBrackets(pt *ui.Painter, r ui.Rect, arm, w float32, col ui.Color) {
+func cornerBrackets(pt *ui.Painter, r ui.Rect, arm, w float32, col style.Color) {
 	for _, x := range []float32{r.X, r.X + r.W - arm} {
 		pt.Fill(ui.Rect{X: x, Y: r.Y, W: arm, H: w}, col, 0)
 		pt.Fill(ui.Rect{X: x, Y: r.Y + r.H - w, W: arm, H: w}, col, 0)
@@ -185,7 +225,7 @@ func cornerBrackets(pt *ui.Painter, r ui.Rect, arm, w float32, col ui.Color) {
 // bracketBox is the box a camera puts round what it found: a dashed line
 // round r with a solid bracket in each corner, and with ticks a short
 // mark out of the middle of each side.
-func bracketBox(pt *ui.Painter, r ui.Rect, col ui.Color, ticks bool) {
+func bracketBox(pt *ui.Painter, r ui.Rect, col style.Color, ticks bool) {
 	var box ui.Path
 	box.MoveTo(r.X+.5, r.Y+.5).LineTo(r.X+r.W-.5, r.Y+.5).LineTo(r.X+r.W-.5, r.Y+r.H-.5).LineTo(r.X+.5, r.Y+r.H-.5).Close().Dash(0, 3, 3)
 	pt.StrokePath(&box, 1, col.Alpha(.55))
@@ -201,12 +241,25 @@ func bracketBox(pt *ui.Painter, r ui.Rect, col ui.Color, ticks bool) {
 	pt.Fill(ui.Rect{X: r.X + r.W, Y: cy - 1, W: tick, H: 2}, col, 0)
 }
 
-// picked marks e as the one chosen in a skin that says so with brackets;
-// the fill or the ring the other skins give it is the caller's to leave
-// out. It takes e's Draw.
-func picked(e ui.Element, p *pal, on bool) ui.Element {
-	if on && p.brackets() {
-		e.Draw(func(pt *ui.Painter, r ui.Rect) { bracketBox(pt, r, p.accentLine, false) })
+// picked marks e as the one chosen in a skin that says so with brackets,
+// while on, a value or a binding; the fill or the ring the other skins
+// give it is the caller's to leave out. It takes e's Draw.
+func picked[V bool | func() bool](e ui.Element, p *pal, on V) ui.Element {
+	if !p.brackets() {
+		return e
+	}
+	get := boolOf(on)
+	e.Draw(func(pt *ui.Painter, r ui.Rect) {
+		if ui.Untrack(get) {
+			if p.draws("picked") {
+				drawFace(pt, r, p, "picked", true, "")
+				return
+			}
+			bracketBox(pt, r, p.accentLine, false)
+		}
+	})
+	if _, follows := any(on).(func() bool); follows {
+		repaintOn(e, get)
 	}
 	return e
 }

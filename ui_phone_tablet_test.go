@@ -12,19 +12,23 @@ import (
 // that page shows the sections and the one chosen, not the home again,
 // in landscape and portrait, and a section picked in the sidebar shows.
 func TestTabletSettingsPage(t *testing.T) {
-	for _, sz := range [][2]int{{1280, 800}, {800, 1280}} {
+	// The whole window, its settings page and 代理 behind it.
+	for _, sz := range [][2]float32{{1280, 800}, {800, 1280}} {
 		u := fixtureUI()
 		tt := ui.NewTester(u.view, sz[0], sz[1])
 		tt.Frame()
-		u.page = "settings"
+		u.page.Set("settings")
 		tt.Frame()
 		tt.Frame()
-		name := fmt.Sprintf("tablet-settings-%dx%d", sz[0], sz[1])
+		name := fmt.Sprintf("tablet-settings-%gx%g", sz[0], sz[1])
 		shot(t, tt, name)
-		if tt.HasText("分组策略") {
+		if tt.HasText("模式与接管") {
 			t.Errorf("%s: the home is drawn under settings", name)
 		}
-		for _, s := range []string{"搜索设置", "通用", "外观"} {
+		if _, ok := tt.AccessByRole(ui.RoleTextField, "搜索设置"); !ok {
+			t.Errorf("%s: no 搜索设置", name)
+		}
+		for _, s := range []string{"通用", "外观"} {
 			if !tt.HasText(s) {
 				t.Errorf("%s: no %q: %q", name, s, tt.Texts())
 			}
@@ -33,7 +37,7 @@ func TestTabletSettingsPage(t *testing.T) {
 		if !ok {
 			continue
 		}
-		tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+		tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 		tt.Frame()
 		tt.Frame()
 		shot(t, tt, name+"-core")
@@ -43,8 +47,9 @@ func TestTabletSettingsPage(t *testing.T) {
 		// Back: to 代理.
 		tt.Key(0, ui.KeyEscape)
 		tt.Frame()
-		if onAndroid && u.page != "home" {
-			t.Errorf("%s: back left it on %q", name, u.page)
+		if onAndroid && u.page.Peek() != "home" {
+			t.Errorf("%s: back left it on %q", name, u.page.Peek())
 		}
+		noUntracked(t, tt)
 	}
 }

@@ -697,7 +697,7 @@ func Remove(rules []UserRule, r UserRule) []UserRule {
 // Explain says where a connection to host would go and why, as far as can
 // be told without the core: rules in the order the core tries them, the
 // domain and address ones. sure is false when GeoSite or GeoIP data would
-// decide; route is then "".
+// decide, route then "", or the address a name resolves to (ExplainConn).
 func Explain(host string, user []UserRule, tpl []Route) (route, rule string, mine, sure bool) {
 	route, rule, _, mine, sure = ExplainSets(host, user, tpl, nil)
 	return route, rule, mine, sure
@@ -712,24 +712,30 @@ func ExplainSets(host string, user []UserRule, tpl []Route, match func(id, host,
 
 // ExplainConn is ExplainSets for a connection that may have a port, which
 // a rule for ports takes whatever its host. A connection with no host
-// goes by such rules alone.
+// goes by such rules alone. A rule of addresses before the one that takes
+// a name, which looks the name up (Line.Resolve), takes it if the name's
+// address is in it: sure is then false, and route is where it goes if not.
 func ExplainConn(c Conn, user []UserRule, tpl []Route, match func(id, host, ip string) (string, bool)) (route, rule, set string, mine, sure bool) {
 	host, ip := c.Host, ""
 	if _, err := netip.ParseAddr(host); err == nil {
 		ip, host = host, ""
 	}
 	c.Host = host
+	sure = true
 	for _, l := range Lines(tpl, user) {
 		if l.Set != "" {
 			if match != nil && (host != "" || ip != "") {
 				if hit, ok := match(l.Set, host, ip); ok {
-					return l.Route, hit, l.Set, false, true
+					return l.Route, hit, l.Set, false, sure
 				}
 			}
 			continue
 		}
 		if l.takes(c, ip) {
-			return l.Route, l.Text, "", l.Mine, true
+			return l.Route, l.Text, "", l.Mine, sure
+		}
+		if l.Resolve && host != "" {
+			sure = false
 		}
 	}
 	return "", "", "", false, false

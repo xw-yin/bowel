@@ -2,7 +2,8 @@ package cli
 
 // The TUI's keys for route groups, on the overview's route rows: n makes
 // one, s sets its strategy, J and K move it down and up, e sets its test
-// sites, R renames and d deletes it; in the node picker, o puts a node in
+// sites, R renames and d deletes it; u brings back a built-in group that
+// was deleted; in the node picker, o puts a node in
 // the backup order or takes it out. The tools are groups.go's.
 
 import (
@@ -20,7 +21,7 @@ func (t *tui) groupHints(all bool) []hint {
 		return nil // on a switch: n works, and the help says so
 	}
 	return []hint{{"s", i18n.T("节点策略", "Strategy")}, {"J K", i18n.T("下移/上移", "Move down/up")}, {"e", i18n.T("测速站点", "Test sites")},
-		{"n", i18n.T("新路由组", "New group")}, {"R", i18n.T("重命名", "Rename")}, {"d", i18n.T("删除路由组", "Delete group")}, {"D", i18n.T("连同我加的规则删除", "Delete with my rules")}}
+		{"n", i18n.T("新路由组", "New group")}, {"u", i18n.T("恢复路由组", "Restore group")}, {"R", i18n.T("重命名", "Rename")}, {"d", i18n.T("删除路由组", "Delete group")}, {"D", i18n.T("连同我加的规则删除", "Delete with my rules")}}
 }
 
 // selectedRoute is the route in front on the overview, and its row among
@@ -54,6 +55,10 @@ func (t *tui) groupKey(k rune) {
 		t.input = &prompt{label: i18n.T("新建路由组（名字）", "New route group (its name)"), submit: func(name string) {
 			t.call(applying, fmt.Sprintf(i18n.T("已新建路由组 %s", "Created route group %s"), name), "create_route_group", map[string]any{"name": name})
 		}}
+		return
+	}
+	if k == 'u' {
+		t.chooseRestore()
 		return
 	}
 	if !strings.ContainsRune("sJKeRdD", k) {
@@ -123,8 +128,29 @@ func (t *tui) groupKey(k rune) {
 	}
 }
 
-// chooseStrategy opens the list of route r's strategies: the three, and
-// going without a node.
+// chooseRestore opens the list of the built-in groups that were deleted,
+// to bring one back.
+func (t *tui) chooseRestore() {
+	var out groupsAnswer
+	if _, err := t.c.get("list_route_groups", map[string]any{}, &out); err != nil {
+		t.say(err.Error(), true)
+		return
+	}
+	if len(out.Restorable) == 0 {
+		t.say(i18n.T("没有可以恢复的内置路由组", "No built-in route group to restore"), false)
+		return
+	}
+	var ids, labels []string
+	for _, g := range out.Restorable {
+		ids, labels = append(ids, g.ID), append(labels, g.Name)
+	}
+	t.choose = &chooser{title: i18n.T("恢复内置路由组", "Restore a built-in group"), options: ids, labels: labels, current: -1, done: func(id string) {
+		t.call(i18n.T("正在应用…", "Applying…"), fmt.Sprintf(i18n.T("已恢复路由组 %s 和它的内置服务", "Restored route group %s with its built-in services"), id), "restore_route_group", map[string]any{"route": id})
+	}}
+}
+
+// chooseStrategy opens the list of route r's strategies: the three,
+// following the default route, and going without a node.
 func (t *tui) chooseStrategy(r route) {
 	g, ok := t.groupOf(r)
 	if !ok {
@@ -134,25 +160,40 @@ func (t *tui) chooseStrategy(r route) {
 		t.say(i18n.T("这条路由不使用节点", "This route uses no node"), true)
 		return
 	}
-	options := append(slices.Clone(strategies), "direct")
+	options := slices.Clone(strategies)
+	if r.ID != "default" { // the default route is what the others follow
+		options = append(options, "follow")
+	}
+	options = append(options, "direct")
 	labels := []string{
 		strategyName("auto") + "  " + i18n.T("范围里最快的节点，不通就换", "the fastest node of its range, moving on when it fails"),
 		strategyName("order") + "  " + i18n.T("按顺序用第一个能用的节点（在选节点里按 o 排）", "the first node that works of a list (o in the node list sets it)"),
 		strategyName("fixed") + "  " + i18n.T("一个节点，不自动切换", "one node, nothing automatic"),
-		i18n.T("直接连接", "Direct") + "  " + i18n.T("不经过节点，节点策略保留", "no node; the strategy is kept"),
 	}
+	if r.ID != "default" {
+		labels = append(labels, i18n.T("跟随默认", "Same as Other")+"  "+i18n.T("和其他流量走同一个出口，节点策略保留", "the way Other goes now; the strategy is kept"))
+	}
+	labels = append(labels, i18n.T("直接连接", "Direct")+"  "+i18n.T("不经过节点，节点策略保留", "no node; the strategy is kept"))
 	cur := slices.Index(options, g.Strategy.Mode)
-	if g.Direct {
+	switch {
+	case g.Follow:
+		cur = slices.Index(options, "follow")
+	case g.Direct:
 		cur = len(options) - 1
 	}
 	t.choose = &chooser{title: fmt.Sprintf(i18n.T("%s的节点策略", "%s's strategy"), g.Name), options: options, labels: labels, current: cur, sel: max(cur, 0), done: func(o string) {
 		args := map[string]any{"route": r.ID}
 		word := strategyName(o)
-		if o == "direct" {
+		switch o {
+		case "direct":
 			args["direct"], word = true, i18n.T("直接连接", "Direct")
-		} else {
+		case "follow":
+			args["follow"], word = true, i18n.T("跟随默认", "Same as Other")
+		default:
 			args["mode"] = o
-			if g.Direct {
+			if g.Follow {
+				args["follow"] = false
+			} else if g.Direct {
 				args["direct"] = false
 			}
 		}

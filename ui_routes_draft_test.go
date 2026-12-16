@@ -16,32 +16,34 @@ import (
 // changes the page has sent to the settings, each of which the app saves
 // and, for these, reloads the core's config for (changeRouting, applyDraft);
 // saved is the group's policy in the settings, a draft aside.
-func draftFixture(t *testing.T, h int) (u *UI, tt *ui.Tester, applies func() int, saved func() routes.Policy) {
+func draftFixture(t *testing.T, h float32) (u *UI, tt *ui.Tester, applies func() int, saved func() routes.Policy) {
 	t.Helper()
-	u = routesFixture()
+	u = routesFixture(t)
 	u.selectGroup("ai")
-	u.home.dtab = "" // the group's strategy
+	u.cellTab().Set("") // the group's strategy
 	tt = ui.NewTester(u.view, 1060, h)
 	tt.Advance(time.Second)
-	start := u.set.seq
-	return u, tt, func() int { return u.set.seq - start }, func() routes.Policy { return u.shownSettings().Routing.Policy("ai") }
+	start := u.overSeq
+	return u, tt, func() int { return u.overSeq - start }, func() routes.Policy { return u.shownSettings().Routing.Policy("ai") }
 }
 
 // orderFixture is draftFixture with AI 服务 in 顺序选择 already, on the
 // nodes at, in that order: saved, so that nothing is unapplied yet.
 func orderFixture(t *testing.T, at ...int) (u *UI, tt *ui.Tester, applies func() int, names []string) {
 	t.Helper()
-	u = routesFixture()
+	u = routesFixture(t)
 	for _, i := range at {
-		names = append(names, u.snap.Nodes[i].Name)
+		names = append(names, u.snap.Peek().Nodes[i].Name)
 	}
-	u.snap.Settings.Routing.ChangePolicy("ai", func(q *routes.Policy) { q.Mode, q.Order = routes.ModeOrder, slices.Clone(names) })
+	u.snap.Update(func(s *Snapshot) {
+		s.Settings.Routing.ChangePolicy("ai", func(q *routes.Policy) { q.Mode, q.Order = routes.ModeOrder, slices.Clone(names) })
+	})
 	u.selectGroup("ai")
-	u.home.dtab = ""
+	u.cellTab().Set("")
 	tt = ui.NewTester(u.view, 1060, 1100)
 	tt.Advance(time.Second)
-	start := u.set.seq
-	return u, tt, func() int { return u.set.seq - start }, names
+	start := u.overSeq
+	return u, tt, func() int { return u.overSeq - start }, names
 }
 
 func clickText(t *testing.T, tt *ui.Tester, s string) {
@@ -52,6 +54,23 @@ func clickText(t *testing.T, tt *ui.Tester, s string) {
 	tt.Advance(200 * time.Millisecond)
 }
 
+// pickPolicy chooses strategy s from the open group's menu of them.
+func pickPolicy(t *testing.T, tt *ui.Tester, s string) {
+	t.Helper()
+	for _, now := range policyTypes("ai") {
+		if b, ok := tt.AccessByRole(ui.RoleMenuButton, now[1]); ok {
+			tt.ClickAt(ui.Point{X: b.Bounds.X + b.Bounds.W/2, Y: b.Bounds.Y + b.Bounds.H/2})
+			tt.Advance(200 * time.Millisecond)
+			if err := tt.ChooseMenuItem(s); err != nil {
+				t.Fatalf("%s: %v: %q", s, err, tt.Menu())
+			}
+			tt.Advance(time.Second)
+			return
+		}
+	}
+	t.Fatalf("no menu of strategies: %q", tt.Texts())
+}
+
 // TestRouteDraftAppliesOnce (#460): the first switch to 顺序选择 and every
 // change of its list are the group's draft. Nothing reaches the settings,
 // so the core's config is not reloaded, until 应用更改, which is one change.
@@ -60,7 +79,7 @@ func TestRouteDraftAppliesOnce(t *testing.T) {
 	if tt.HasText("应用更改") || tt.HasText("未应用") {
 		t.Fatalf("a bar with nothing changed: %q", tt.Texts())
 	}
-	clickText(t, tt, "顺序选择")
+	pickPolicy(t, tt, "顺序选择")
 	if q := u.policy("ai"); q.Mode != routes.ModeOrder || len(q.Order) != 1 {
 		t.Fatalf("the page after 顺序选择: %+v", q)
 	}
@@ -73,7 +92,7 @@ func TestRouteDraftAppliesOnce(t *testing.T) {
 	// Two more nodes, the first moved down, one removed: four changes.
 	first := u.policy("ai").Order[0]
 	var add []NodeView
-	for _, n := range u.snap.Nodes {
+	for _, n := range u.snap.Peek().Nodes {
 		if n.Name != first && len(add) < 2 {
 			add = append(add, n)
 		}
@@ -102,7 +121,7 @@ func TestRouteDraftAppliesOnce(t *testing.T) {
 	if q := saved(); applies() != 1 || q.Mode != routes.ModeOrder || !slices.Equal(q.Order, want) {
 		t.Fatalf("after 应用更改: %d changes, saved %+v", applies(), q)
 	}
-	if tt.HasText("应用更改") || tt.HasText("未应用") || len(u.routes.drafts) != 0 {
+	if tt.HasText("应用更改") || tt.HasText("未应用") || len(u.routes.drafts.Peek()) != 0 {
 		t.Fatalf("the bar stays after applying: %q", tt.Texts())
 	}
 	// Applied, the list changes as a draft again.
@@ -115,14 +134,14 @@ func TestRouteDraftAppliesOnce(t *testing.T) {
 // TestRouteDraftDiscard: 自动最快's range is the draft's too. 放弃更改 puts
 // back what is in effect, and a draft changed back to that is no draft.
 func TestRouteDraftDiscard(t *testing.T) {
-	u, regions := scopeFixture()
+	u, regions := scopeFixture(t)
 	tt := ui.NewTester(u.view, 1060, 900)
 	tt.Advance(time.Second)
-	start := u.set.seq
+	start := u.overSeq
 	saved := func() routes.Policy { return u.shownSettings().Routing.Policy("ai") }
-	chooseScope(t, tt, "地区", regions[0])
+	chooseScope(t, tt, "地区", regionMenuLabel(regions[0]))
 	var pv ProviderView
-	for _, p := range u.snap.Providers {
+	for _, p := range u.snap.Peek().Providers {
 		if p.Enabled {
 			pv = p
 			break
@@ -132,25 +151,27 @@ func TestRouteDraftDiscard(t *testing.T) {
 	if q := u.policy("ai"); !slices.Equal(q.Regions, regions[:1]) || !slices.Equal(q.Providers, []string{pv.ID}) {
 		t.Fatalf("the page: %+v", q)
 	}
-	if q := saved(); u.set.seq != start || q.Scoped() || !tt.HasText("应用更改") {
+	if q := saved(); u.overSeq != start || q.Scoped() || !tt.HasText("应用更改") {
 		t.Fatalf("the range was applied at once: %+v", q)
 	}
 	clickText(t, tt, "放弃更改")
-	if q := u.policy("ai"); u.set.seq != start || q.Scoped() || tt.HasText("应用更改") || len(u.routes.drafts) != 0 {
+	if q := u.policy("ai"); u.overSeq != start || q.Scoped() || tt.HasText("应用更改") || len(u.routes.drafts.Peek()) != 0 {
 		t.Fatalf("after 放弃更改: %+v, %q", q, tt.Texts())
 	}
 	// A region chosen and taken back: nothing left to apply.
-	chooseScope(t, tt, "地区", regions[0])
+	chooseScope(t, tt, "地区", regionMenuLabel(regions[0]))
 	if !tt.HasText("应用更改") {
 		t.Fatal("no bar for a region")
 	}
-	chooseIn(t, tt, "地区 "+regions[0], regions[0])
-	if tt.HasText("应用更改") || u.drafted("ai") || u.set.seq != start {
+	chooseIn(t, tt, "地区 "+regions[0], regionMenuLabel(regions[0]))
+	if tt.HasText("应用更改") || u.drafted("ai") || u.overSeq != start {
 		t.Fatalf("a draft that changes nothing still shows: %q", tt.Texts())
 	}
 	// Picked nodes: ticked and unticked in another order is the same range.
-	a, b := u.snap.Nodes[0].Name, u.snap.Nodes[1].Name
-	u.snap.Settings.Routing.ChangePolicy("ai", func(q *routes.Policy) { q.Nodes = []string{a, b} })
+	a, b := u.snap.Peek().Nodes[0].Name, u.snap.Peek().Nodes[1].Name
+	u.snap.Update(func(s *Snapshot) {
+		s.Settings.Routing.ChangePolicy("ai", func(q *routes.Policy) { q.Nodes = []string{a, b} })
+	})
 	u.draftPolicy("ai", func(q *routes.Policy) { q.Nodes = toggled(q.Nodes, a) })
 	if !u.drafted("ai") {
 		t.Fatal("unticking a node is no draft")
@@ -165,18 +186,18 @@ func TestRouteDraftDiscard(t *testing.T) {
 // with a draft pending or not, and neither applies the draft nor loses it.
 func TestRouteDraftInstantEdits(t *testing.T) {
 	u, tt, applies, saved := draftFixture(t, 900)
-	clickText(t, tt, "选定节点")
+	pickPolicy(t, tt, "选定节点")
 	if q := saved(); applies() != 1 || q.Mode != routes.ModeFixed || tt.HasText("应用更改") {
 		t.Fatalf("选定节点 with no draft: %d changes, %+v", applies(), q)
 	}
-	clickText(t, tt, "自动最快")
+	pickPolicy(t, tt, "自动最快")
 	if q := saved(); applies() != 2 || q.Mode != routes.ModeAuto || tt.HasText("应用更改") {
 		t.Fatalf("自动最快 with no draft: %d changes, %+v", applies(), q)
 	}
 	// A draft: 顺序选择 for the first time, and a second node.
-	clickText(t, tt, "顺序选择")
+	pickPolicy(t, tt, "顺序选择")
 	first := u.policy("ai").Order[0]
-	other := u.snap.Nodes[slices.IndexFunc(u.snap.Nodes, func(n NodeView) bool { return n.Name != first })]
+	other := u.snap.Peek().Nodes[slices.IndexFunc(u.snap.Peek().Nodes, func(n NodeView) bool { return n.Name != first })]
 	clickInGroup(t, tt, other.Display)
 	tt.Advance(200 * time.Millisecond)
 	order := []string{first, other.Name}
@@ -185,7 +206,7 @@ func TestRouteDraftInstantEdits(t *testing.T) {
 	}
 	// Another strategy is chosen at once. The switch to 顺序选择 is no
 	// longer the draft's; its list of two is, and stays to be applied.
-	clickText(t, tt, "选定节点")
+	pickPolicy(t, tt, "选定节点")
 	if q := saved(); applies() != 3 || q.Mode != routes.ModeFixed || len(q.Order) != 0 {
 		t.Fatalf("选定节点 over a draft: %d changes, saved %+v", applies(), q)
 	}
@@ -205,15 +226,17 @@ func TestRouteDraftInstantEdits(t *testing.T) {
 
 	// 顺序选择 and back, with only the node it was seeded with: no draft.
 	u, tt, applies, saved = draftFixture(t, 900)
-	clickText(t, tt, "顺序选择")
-	clickText(t, tt, "自动最快")
+	pickPolicy(t, tt, "顺序选择")
+	pickPolicy(t, tt, "自动最快")
 	if q := saved(); applies() != 0 || q.Mode == routes.ModeOrder || u.drafted("ai") || tt.HasText("应用更改") {
 		t.Fatalf("顺序选择 and back: %d changes, saved %+v, page %+v", applies(), q, u.policy("ai"))
 	}
 	// Once the group has a list, the strategy is a selector's position.
-	u.snap.Settings.Routing.ChangePolicy("ai", func(q *routes.Policy) { q.Order = []string{first} })
+	u.snap.Update(func(s *Snapshot) {
+		s.Settings.Routing.ChangePolicy("ai", func(q *routes.Policy) { q.Order = []string{first} })
+	})
 	tt.Frame()
-	clickText(t, tt, "顺序选择")
+	pickPolicy(t, tt, "顺序选择")
 	if q := saved(); applies() != 1 || q.Mode != routes.ModeOrder || u.drafted("ai") {
 		t.Fatalf("顺序选择 with a list: %d changes, saved %+v", applies(), q)
 	}
@@ -225,14 +248,15 @@ func TestRouteDraftInstantEdits(t *testing.T) {
 // group is gone, is forgotten.
 func TestRouteDraftKeepsOtherChanges(t *testing.T) {
 	u, tt, applies, saved := draftFixture(t, 900)
-	a, b := u.snap.Nodes[0].Name, u.snap.Nodes[1].Name
+	a, b := u.snap.Peek().Nodes[0].Name, u.snap.Peek().Nodes[1].Name
 	u.draftPolicy("ai", func(q *routes.Policy) { q.Regions = []string{"JP"} })
 	// From elsewhere: this group's own strategy, its picked nodes and
 	// direct, another group's range, and a group renamed.
 	elsewhere := func(fn func(*settings.Settings)) {
 		next := u.shownSettings().Clone()
 		fn(&next)
-		u.snap.Settings, u.set.over = next, nil // as the app's next snapshot has them
+		u.snap.Update(func(s *Snapshot) { s.Settings = next })
+		u.over.Set(nil) // as the app's next snapshot has them
 		tt.Frame()
 	}
 	elsewhere(func(s *settings.Settings) {
@@ -275,18 +299,18 @@ func TestRouteDraftKeepsOtherChanges(t *testing.T) {
 	}
 
 	// A group deleted under its draft takes the draft with it.
-	u.snap.Settings.Routing.AddGroup(nil, "临时")
-	order := u.snap.Settings.Routing.GroupOrder()
+	u.snap.Update(func(s *Snapshot) { s.Settings.Routing.AddGroup(nil, "临时") })
+	order := u.snap.Peek().Settings.Routing.GroupOrder()
 	id := order[slices.IndexFunc(order, func(id string) bool { return !slices.Contains(settings.Defaults.Routing.GroupOrder(), id) })]
 	u.draftPolicy(id, func(q *routes.Policy) { q.Regions = []string{"JP"} })
 	if !u.drafted(id) {
 		t.Fatal("no draft for the new group")
 	}
-	before := u.set.seq
+	before := u.overSeq
 	elsewhere(func(s *settings.Settings) { s.Routing.DeleteGroup(s.Rules, id, routes.Default) })
 	u.applyDraft(id)
-	if u.drafted(id) || len(u.routes.drafts) != 0 || u.set.seq != before {
-		t.Fatalf("a deleted group's draft: %v, %d changes", u.routes.drafts, u.set.seq-before)
+	if u.drafted(id) || len(u.routes.drafts.Peek()) != 0 || u.overSeq != before {
+		t.Fatalf("a deleted group's draft: %v, %d changes", u.routes.drafts.Peek(), u.overSeq-before)
 	}
 }
 
@@ -323,7 +347,7 @@ func TestDraftOnto(t *testing.T) {
 // bar is there when it is opened again.
 func TestRouteDraftSurvivesLeaving(t *testing.T) {
 	u, tt, applies, saved := draftFixture(t, 900)
-	clickText(t, tt, "顺序选择")
+	pickPolicy(t, tt, "顺序选择")
 	u.openGroup("media")
 	tt.Frame()
 	tt.Advance(time.Second)
@@ -333,14 +357,15 @@ func TestRouteDraftSurvivesLeaving(t *testing.T) {
 	if tt.HasText("应用更改") || !tt.HasText("未应用") {
 		t.Fatalf("another group shows the bar, or the list has no mark: %q", tt.Texts())
 	}
-	u.home.sub, u.home.x = "", "" // the detail shut, the board as it was
+	u.cellSub().Set("")
+	u.cellX().Set("") // the detail shut, the board as it was
 	tt.Frame()
 	tt.Advance(time.Second)
 	if applies() != 0 || !u.drafted("ai") {
 		t.Fatalf("closing the detail: %d changes, draft %v", applies(), u.drafted("ai"))
 	}
 	u.openRoutes("ai", "")
-	u.home.dtab = ""
+	u.cellTab().Set("")
 	tt.Frame()
 	tt.Advance(time.Second)
 	if q := u.policy("ai"); q.Mode != routes.ModeOrder || !tt.HasText("应用更改") || applies() != 0 {
@@ -369,17 +394,17 @@ func TestOrderDragAndKeys(t *testing.T) {
 	}
 	drag := func(x float32, from, to ui.Rect) {
 		y0, y1 := from.Y+from.H/2, to.Y+to.H/2
-		tt.Press(x, y0)
+		tt.Press(ui.Point{X: x, Y: y0}, 0)
 		for i := 1; i <= 8; i++ {
-			tt.Move(x, y0+float32(i)*(y1-y0)/8)
+			tt.MoveTo(ui.Point{X: x, Y: y0 + float32(i)*(y1-y0)/8})
 			tt.Advance(16 * time.Millisecond)
 		}
-		tt.Release(x, y1)
+		tt.Release(ui.Point{X: x, Y: y1})
 		tt.Advance(300 * time.Millisecond)
 	}
 	// The grip is at the row's left edge; the list's own left edge is the
 	// tabs' above it.
-	tab, ok := tt.Find("当前分组的代理策略")
+	tab, ok := tt.Find("出口")
 	if !ok {
 		t.Fatal("no tabs")
 	}
@@ -389,11 +414,11 @@ func TestOrderDragAndKeys(t *testing.T) {
 	if !slices.Equal(order(), names) {
 		t.Fatalf("dragging a row's middle reordered: %q", order())
 	}
-	drag(left+6, c, a)
+	drag(left+10, c, a)
 	if want := []string{names[2], names[0], names[1]}; !slices.Equal(order(), want) {
 		t.Fatalf("the last dragged onto the first: %q, want %q", order(), want)
 	}
-	drag(left+6, row(2), row(0)) // names[2] is first now, down onto the second, names[0]
+	drag(left+10, row(2), row(0)) // names[2] is first now, down onto the second, names[0]
 	if want := []string{names[0], names[2], names[1]}; !slices.Equal(order(), want) {
 		t.Fatalf("the first dragged onto the second: %q, want %q", order(), want)
 	}
@@ -414,7 +439,7 @@ func TestOrderDragAndKeys(t *testing.T) {
 	}
 	y := func() float32 {
 		t.Helper()
-		r, ok := tt.FocusedRect()
+		r, ok := focusedRect(tt)
 		if !ok {
 			t.Fatal("nothing has the focus")
 		}
@@ -471,8 +496,8 @@ func TestOrderDragAndKeys(t *testing.T) {
 // to apply, so 顺序选择 there is set at once, as it was.
 func TestTVStrategyAppliesAtOnce(t *testing.T) {
 	asTV(t)
-	u := fixtureUI()
-	u.snap.Settings = settings.Defaults.Clone()
+	u := windowFixture(t)
+	u.snap.Update(func(s *Snapshot) { s.Settings = settings.Defaults.Clone() })
 	tt := tvShot(t, u, "tvn-draft")
 	var r RouteView
 	for _, g := range u.phoneGroupsShown() {
@@ -481,13 +506,23 @@ func TestTVStrategyAppliesAtOnce(t *testing.T) {
 			break
 		}
 	}
-	u.tvs().pick = r.ID
+	u.tvs().pick.Set(r.ID)
 	tt.Frame()
 	tvSettle(tt)
-	start := u.set.seq
+	start := u.overSeq
 	clickText(t, tt, "顺序选择")
 	tvSettle(tt)
-	if q := u.shownSettings().Routing.Policy(r.ID); q.Mode != routes.ModeOrder || u.set.seq != start+1 || u.drafted(r.ID) {
-		t.Fatalf("顺序选择 on a TV: saved %+v, %d changes, draft %v", q, u.set.seq-start, u.drafted(r.ID))
+	if q := u.shownSettings().Routing.Policy(r.ID); q.Mode != routes.ModeOrder || u.overSeq != start+1 || u.drafted(r.ID) {
+		t.Fatalf("顺序选择 on a TV: saved %+v, %d changes, draft %v", q, u.overSeq-start, u.drafted(r.ID))
 	}
+}
+
+// focusedRect is where the element with the keyboard focus shows.
+func focusedRect(tt *ui.Tester) (ui.Rect, bool) {
+	for _, a := range tt.AccessAll() {
+		if a.Focused {
+			return a.Bounds, true
+		}
+	}
+	return ui.Rect{}, false
 }

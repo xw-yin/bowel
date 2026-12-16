@@ -42,23 +42,17 @@ func init() {
 		}
 		return nil
 	}
+	androidAppIcon = func(pkg string, px int) []byte {
+		if v, err := androidVPN(); err == nil {
+			return v.AppIcon(pkg, px)
+		}
+		return nil
+	}
 	androidOpen = func(screen string) bool {
 		if v, err := androidVPN(); err == nil {
 			return v.OpenKeepAlive(screen)
 		}
 		return false
-	}
-	platformApps = func() []string {
-		v, err := androidVPN()
-		if err != nil {
-			return nil
-		}
-		apps, _ := v.Apps()
-		out := make([]string, 0, len(apps))
-		for _, p := range apps {
-			out = append(out, p.Package)
-		}
-		return out
 	}
 }
 
@@ -109,6 +103,7 @@ var vpnExcluded atomic.Pointer[string]
 
 // vpnEvent does what the system's side asked.
 func (a *App) vpnEvent(ev string) {
+	<-tookOver
 	var err error
 	// Revoked: the user turned the VPN off in the system's settings, or
 	// another app took it. Either way it is off, as the switch says.

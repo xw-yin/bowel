@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"slices"
 	"testing"
 
 	"github.com/oboo/moho/internal/core"
+	"github.com/oboo/moho/internal/devnet"
 	"github.com/oboo/moho/internal/routes"
 	"github.com/oboo/moho/internal/settings"
 	"gopkg.in/yaml.v3"
@@ -26,6 +28,36 @@ func droidConfig(t *testing.T, allowLan bool, o core.Options, l droidLock) map[s
 		t.Fatal(err)
 	}
 	return cfg
+}
+
+func TestAndroidLANNames(t *testing.T) {
+	a := dnsApp(t, twoServices())
+	osDNS.supported = false // Android sets DNS on the VPN device only.
+	osDNS.dhcp = func(context.Context, string) []string { return []string{"192.168.2.1"} }
+	s := a.settings.Get()
+	env := devnet.Env{}
+	env.LocalDNS = a.localDNS(s, env, true)
+	raw, err := core.BuildConfig(core.Input{
+		Routes: routes.Template(), Mode: "rule", Tun: true, Options: s.Options, Dev: overlayOf(s, env),
+		Finish: func(cfg map[string]any) error { return lockListeners(cfg, droidLock{Pass: "test"}) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		DNS struct {
+			Filter []string            `yaml:"fake-ip-filter"`
+			Policy map[string][]string `yaml:"nameserver-policy"`
+		}
+	}
+	if err := yaml.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	for _, pattern := range []string{"+.local", "+.lan", "+.home", "+.home.arpa", "+.localdomain", "+.intranet", "+.corp"} {
+		if !slices.Contains(cfg.DNS.Filter, pattern) || !slices.Equal(cfg.DNS.Policy[pattern], []string{"192.168.2.1"}) {
+			t.Errorf("%s: filtered=%v servers=%v", pattern, slices.Contains(cfg.DNS.Filter, pattern), cfg.DNS.Policy[pattern])
+		}
+	}
 }
 
 func listenerNamed(cfg map[string]any, name string) map[string]any {
@@ -167,5 +199,102 @@ func TestLanLoginOf(t *testing.T) {
 	}
 	if _, _, ok := lanLoginOf(settings.Settings{Authentication: []string{":p", "u"}}); ok {
 		t.Fatal("a login without a user or a password is none")
+	}
+}
+
+// The config of the core in iOS's tunnel: no port is open, whatever the
+// settings ask (any app on the phone may connect to 127.0.0.1, and the
+// tunnel's little memory is not for other devices), the probe's listener
+// alone stays, behind the login, and the tunnel downloads no rule data.
+func TestTunnelConfigOpensNoPort(t *testing.T) {
+	o := core.Options{HTTPPort: 7891, SocksPort: 7892, Authentication: []string{"me:pw"}, GeoAutoUpdate: true,
+		ExtraPorts: []core.ExtraPort{{Port: 7900, Route: "nope"}}}
+	raw, err := core.BuildConfig(core.Input{
+		Routes: routes.Template(), Mode: "rule", MixedPort: 7890, AllowLan: true, ProbePort: 40001, Tun: true, Options: o,
+		Controller: map[string]any{"external-controller": "", "external-controller-unix": "/group/core/c.sock", "secret": ""},
+		Finish:     func(cfg map[string]any) error { return tunnelConfig(cfg, droidLock{Pass: "sekrit"}) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	if err := yaml.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"mixed-port", "port", "socks-port", "redir-port", "tproxy-port", "skip-auth-prefixes", "lan-allowed-ips"} {
+		if _, ok := cfg[k]; ok {
+			t.Errorf("%s is there: %v", k, cfg[k])
+		}
+	}
+	if cfg["allow-lan"] != false {
+		t.Errorf("allow-lan = %v", cfg["allow-lan"])
+	}
+	if cfg["geo-auto-update"] != false {
+		t.Errorf("geo-auto-update = %v", cfg["geo-auto-update"])
+	}
+	ls, _ := cfg["listeners"].([]any)
+	if len(ls) != 1 || listenerNamed(cfg, probeListener) == nil {
+		t.Fatalf("listeners %v, want the probe's alone", ls)
+	}
+	if u, p := userOf(t, listenerNamed(cfg, probeListener)); u != droidUser || p != "sekrit" {
+		t.Errorf("the probe's login %s:%s", u, p)
+	}
+	if dns, _ := cfg["dns"].(map[string]any); dns["listen"] != nil {
+		t.Errorf("resolver listens on %v", dns["listen"])
+	}
+	if cfg["external-controller-unix"] != "/group/core/c.sock" {
+		t.Errorf("controller socket %v", cfg["external-controller-unix"])
+	}
+
+	// A listener of the user's own, with a login: Android keeps it, the
+	// tunnel does not.
+	own := map[string]any{"listeners": []any{
+		map[string]any{"name": probeListener, "listen": "127.0.0.1", "port": 1},
+		map[string]any{"name": "own", "listen": "127.0.0.1", "port": 7901, "users": []any{map[string]any{"username": "a", "password": "b"}}},
+	}, "allow-lan": true, "authentication": []string{"me:pw"}, "mixed-port": 7890}
+	if err := tunnelConfig(own, droidLock{Pass: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	if listenerNamed(own, "own") != nil || own["mixed-port"] != nil || own["allow-lan"] != false {
+		t.Errorf("the tunnel keeps a port: %v", own)
+	}
+}
+
+// A core that outlived the app's last run keeps its login and ports: the
+// lock read back from its config makes the same config again, TUN and all,
+// so that taking it over changes no listener and starts no other core.
+func TestLockOfConfig(t *testing.T) {
+	want := droidLock{Pass: "0123abcd", SelfPort: 40002}
+	build := func(allowLan bool, l droidLock) []byte {
+		o := core.DefaultOptions.Clone()
+		if allowLan {
+			o.Authentication = []string{"me:secret"}
+		}
+		b, err := yaml.Marshal(droidConfig(t, allowLan, o, l))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	for _, lan := range []bool{false, true} {
+		cfg := build(lan, want)
+		l, probe, ok := lockOf(cfg)
+		if !ok || l != want || probe != 40001 {
+			t.Fatalf("LAN %v: lock %+v, probe %d, ok %v", lan, l, probe, ok)
+		}
+		if again := build(lan, l); string(again) != string(cfg) {
+			t.Errorf("LAN %v: the lock read back makes another config", lan)
+		}
+		if started := core.TunKey(cfg); renewVPNCore(&started, build(!lan, l)) {
+			t.Errorf("LAN %v: a change of sharing starts another core", lan)
+		}
+	}
+	for name, cfg := range map[string]string{
+		"empty": "", "unreadable": "{", "no login": "listeners: [{name: moho-probe, port: 1}, {name: bowel-self, port: 2}]",
+		"no self": "listeners: [{name: moho-probe, port: 1, users: [{username: bowel, password: x}]}]",
+	} {
+		if l, _, ok := lockOf([]byte(cfg)); ok || l != (droidLock{}) {
+			t.Errorf("%s: a lock: %+v", name, l)
+		}
 	}
 }

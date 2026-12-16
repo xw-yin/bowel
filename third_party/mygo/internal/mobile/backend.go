@@ -41,9 +41,11 @@ var errUnsupported = platform.Unsupported("mygo: " + runtime.GOOS + " does not s
 type Backend struct {
 	*unsupported.Backend
 
-	t      *transport
-	h      platform.AppHandler
-	mainID uint64
+	t *transport
+	h platform.AppHandler
+	// keepRunning counts the holds of Power.KeepRunning, main thread only.
+	keepRunning int
+	mainID      uint64
 
 	// notify wakes the event loop: for events, Signal or Wake.
 	notify   chan struct{}
@@ -74,6 +76,10 @@ type Backend struct {
 	// startedHidden says it started out of sight, until it first shows.
 	startedHidden bool
 
+	// refreshes holds each surface's, by its window's number, for the
+	// host's ticks on the UI thread.
+	refreshes sync.Map
+
 	infoMu sync.Mutex
 	infoOK bool
 	info   wire.AppInfoReply
@@ -82,6 +88,9 @@ type Backend struct {
 type event struct {
 	msg  []byte
 	done chan []byte // nil for an event the host does not wait for
+	// frame, unless 0, is the window whose surface draws a frame, in
+	// place of a message (postFrame).
+	frame int
 }
 
 // theHost is the host the glue started Go with.
@@ -228,8 +237,11 @@ func (b *Backend) handleAll() bool {
 		e := b.events[0]
 		b.events = b.events[1:]
 		b.mu.Unlock()
-		reply := b.handle(e.msg)
-		if e.done != nil {
+		if e.frame != 0 {
+			if w := b.windows[e.frame]; w != nil && w.s != nil {
+				w.s.frame()
+			}
+		} else if reply := b.handle(e.msg); e.done != nil {
 			e.done <- reply
 		}
 		did = true
@@ -421,7 +433,7 @@ func (b *Backend) ShowNotification(n *platform.Notification, done func(error)) {
 		done(errorOf(e.Error))
 	})
 	b.call(&wire.Notify{Req: req, NotificationID: n.ID, Title: n.Title, Subtitle: n.Subtitle, Body: n.Body,
-		Group: n.Group, Silent: n.Silent}, nil)
+		Group: n.Group, Silent: n.Silent, Level: int(n.Level)}, nil)
 }
 
 func (b *Backend) RemoveNotification(id string) {

@@ -11,23 +11,6 @@ func init() {
 	for k, v := range hantGeoRules {
 		hantTable[k] = v
 	}
-	for k, v := range jaResolveFlutter {
-		jaFlutter[k] = v
-	}
-	for k, v := range hantResolveFlutter {
-		hantFlutter[k] = v
-	}
-}
-
-// The phone's own words for a rule of addresses that looks names up.
-var jaResolveFlutter = map[string]string{
-	"解析域名": "名前解決",
-	"连接只带域名、没有 IP 时，先查 DNS 拿到 IP 再匹配；关闭时这样的连接直接交给下一条规则。打开后，前面规则没认出的每个域名都要多查一次 DNS。": "接続にドメインだけがあり IP がないときは、DNS で IP を調べてから照合します。オフのときは、そうした接続を次のルールに回します。オンにすると、前のルールに当てはまらなかったドメインごとに DNS の問い合わせが 1 回増えます。",
-}
-
-var hantResolveFlutter = map[string]string{
-	"解析域名": "解析網域",
-	"连接只带域名、没有 IP 时，先查 DNS 拿到 IP 再匹配；关闭时这样的连接直接交给下一条规则。打开后，前面规则没认出的每个域名都要多查一次 DNS。": "連線只帶網域、沒有 IP 時，先查 DNS 取得 IP 再比對；關閉時這樣的連線直接交給下一條規則。開啟後，前面規則沒認出的每個網域都要多查一次 DNS。",
 }
 
 var jaGeoRules = map[string]string{

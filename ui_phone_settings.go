@@ -4,14 +4,14 @@ package main
 // phonePage / phonePush，ui_phone_shell.go）。各页的正文就是桌面设置
 // 窗口的那几节（generalSection 等），它们的 optRow / optSwitch / optSeg
 // 在手机宽度下自己换成 52 高的行和底部面板（ui_settings.go）。只在
-// onPhone(c) 时画；桌面宽度下这里的东西都用不到。设计稿：
+// onPhone() 时画；桌面宽度下这里的东西都用不到。设计稿：
 // prototype/mobile-v2.html 的 settings()。
 
 import (
 	"fmt"
 	"strings"
-	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/oboo/moho/internal/i18n"
@@ -19,127 +19,122 @@ import (
 
 func init() {
 	phoneSettingsTab = (*UI).phoneSettingsHome
-	phonePage("/settings/sec/{id}", func(u *UI, c *ui.Context, p *pal, r *ui.Route) {
-		u.phoneSettingsPage(c, p, r, r.Param("id"))
+	phonePage("/settings/sec/{id}", func(u *UI, p *pal, r *ui.Route) {
+		u.phoneSettingsPage(p, r, r.Param("id"))
 	})
 }
 
-// phoneListRow 是设置首页上的一行：图标、标题和说明、右边的值、›。
-func phoneListRow(c *ui.Context, p *pal, key string, icon *ui.SVG, title, sub, value string) ui.Element {
-	return phoneRow(c.Key(key), p).FillWidth().Label(title).Children(func() {
+// phoneListRow 是设置首页上的一行：图标、标题和说明、右边的值（跟着
+// 它变）、›。
+func phoneListRow(p *pal, key string, icon *ui.SVG, title, sub string, value func() string) ui.Element {
+	return phoneRow(p).Key(key).Style(style.Width(style.Fill)).Label(title).Children(func() {
 		if icon != nil {
-			ui.Icon(c, icon).Size(20, 20).Shrink(0).TextColor(p.ink2)
+			ui.Icon(icon).Style(style.Width(20), style.Height(20), style.NoShrink(true), style.TextColor(p.ink2))
 		}
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
-			p.word(c, title).FontSize(16).FontWeight(500).TextColor(p.ink)
+		ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(2)).Children(func() {
+			p.word(title).Style(style.FontSize(phoneTextRow), style.FontWeight(500), style.TextColor(p.ink))
 			if sub != "" {
-				ui.Text(c, sub).FontSize(13).TextColor(p.mute).MaxLines(2).Ellipsis("…")
+				ui.Text(sub).Style(style.FontSize(phoneTextMeta), style.TextColor(p.mute), style.MaxLines(2), style.Ellipsis("…"))
 			}
 		})
-		if value != "" {
-			ui.Text(c, value).FontSize(15).TextColor(p.mute).NoWrap().Ellipsis("…").Shrink(1).MaxWidthPercent(45)
+		if value != nil {
+			ui.Text(value).Style(style.FontSize(phoneTextBody), style.TextColor(p.mute), style.NoWrap(true), style.Ellipsis("…"), style.Shrink(1), style.MaxWidth(style.Percent(45)))
 		}
-		phoneChevron(c, p.faint, false)
+		phoneChevron(p.faint, false)
 	})
 }
 
 // phoneBtn 是 44 高的按钮；primary 填主题色。
-func phoneBtn(c *ui.Context, p *pal, label string, primary bool) ui.Element {
+func phoneBtn(p *pal, label string, primary bool) ui.Element {
 	rad := p.r(12)
-	b := ui.ButtonBase(c).Row().Height(phoneTap).Padding(0, 16).AlignItems(ui.Center).Justify(ui.Center).Radius(rad).Label(label).Shrink(0)
+	b := ui.ButtonBase().Style(style.Direction(style.Horizontal), style.Height(phoneTap), style.Padding(0, 16), style.Align(style.Center), style.Justify(style.Center), style.Radius(rad), style.NoShrink(true)).Label(label)
 	col := p.ink
 	if primary {
-		lit(b.Background(p.accent), p)
+		lit(b.Style(style.Background(p.accent), style.Pressed(style.Opacity(.8))), p)
 		col = p.onAccent
 	} else {
-		b.Border(1, p.hair)
-	}
-	if b.Pressed() {
-		if primary {
-			b.Opacity(0.8)
-		} else {
-			b.Background(p.hair2)
-		}
+		b.Style(style.BorderWidth(1), style.BorderColor(p.hair), style.Pressed(style.Background(p.hair2)))
 	}
 	// As the desktop's pill: the skin's adornments, and capitals or a
 	// monospace a size smaller so a label stays one line.
-	size := float32(15)
+	size := float32(phoneTextBody)
 	if (p.caps || p.mono()) && latin(label) {
-		size = 14
+		size = phoneTextNote
 	}
 	return b.Children(func() {
-		adorn(c, p, "round-button", rad)
+		adorn(p, "round-button", rad)
 		if primary {
-			adorn(c, p, "primary-button", rad)
+			adorn(p, "primary-button", rad)
 		}
-		p.word(c, label).FontSize(size).FontWeight(600).TextColor(col).NoWrap()
+		p.word(label).Style(style.FontSize(size), style.FontWeight(600), style.TextColor(col), style.NoWrap(true))
 	})
 }
 
 // phoneBtnSmall 是放在一行里的次要按钮：34 高、描边，不和这一行的主角
-// 抢眼（首页出口那一行上的「换节点」）。
-func phoneBtnSmall(c *ui.Context, p *pal, label string) ui.Element {
+// 抢眼（首页出口那一行上的「换节点」）。按下时面变深。
+func phoneBtnSmall(p *pal, label string) ui.Element {
 	rad := p.r(10)
-	b := ui.ButtonBase(c).Row().Padding(0, 12).AlignItems(ui.Center).Justify(ui.Center).Label(label).Shrink(0)
-	fill := ui.Color{}
-	if b.Pressed() {
-		fill = p.hair2
-	}
-	touchFace(b, ctlTouchFace, fill, p.hair, 1, rad)
-	size := float32(13)
+	b := ui.ButtonBase().Style(style.Direction(style.Horizontal), style.Padding(0, 12), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Label(label)
+	// touchFace's face, with the press in its fill: the face is drawn, so
+	// the press is followed by hand.
+	down := ui.NewSignal(false)
+	b.OnPress(down.Set)
+	b.Style(style.Height(ctlTouch)).Draw(func(pt *ui.Painter, r ui.Rect) {
+		h := float32(ctlTouchFace)
+		f := ui.Rect{X: r.X, Y: r.Y + (r.H-h)/2, W: r.W, H: h}
+		rr := min(rad, h/2)
+		if down.Peek() {
+			pt.Fill(f, p.hair2, rr)
+		}
+		pt.Border(f, p.hair, 1, rr)
+	})
+	repaintOn(b, down.Get)
+	size := float32(phoneTextMeta)
 	if (p.caps || p.mono()) && latin(label) {
-		size = 12
+		size = phoneTextLabel
 	}
 	return b.Children(func() {
-		adorn(c, p, "round-button", rad)
-		p.word(c, label).FontSize(size).FontWeight(600).TextColor(p.ink).NoWrap()
+		adorn(p, "round-button", rad)
+		p.word(label).Style(style.FontSize(size), style.FontWeight(600), style.TextColor(p.ink), style.NoWrap(true))
 	})
 }
 
-// dialogW 是对话框内容的宽：桌面是 w；手机上不超过屏幕宽减去对话框的
-// 边距，免得伸出屏幕。
-func dialogW(c *ui.Context, w float32) float32 {
-	if !onPhone(c) {
-		return w
-	}
-	sw, _ := c.Size()
-	return max(200, min(w, sw-2*phoneX-48))
-}
-
 // phoneSheets 是各个面板开着没有，按 key 记；只在主线程读写。
-var phoneSheets = map[string]*bool{}
+var phoneSheets = map[string]*ui.Signal[bool]{}
 
-func phoneSheetOpen(key string) *bool {
-	b := phoneSheets[key]
-	if b == nil {
-		b = new(bool)
-		phoneSheets[key] = b
+// phoneSheetOpen 是 key 那个面板开着没有：同一个 key 同一个信号。
+func phoneSheetOpen(key string) *ui.Signal[bool] {
+	s := phoneSheets[key]
+	if s == nil {
+		s = ui.NewSignal(false)
+		phoneSheets[key] = s
 	}
-	return b
+	return s
 }
 
 // phoneChoice 是手机上的单选：一个显示当前值和 › 的按钮，点了从底部拉出
-// 外壳的 phonePick，当前项打勾，点一项就关。set 收到新选中的序号。
-func phoneChoice(c *ui.Context, p *pal, key, title string, labels []string, sel int, set func(int)) ui.Element {
+// 外壳的 phonePick，当前项打勾，点一项就关。sel 是选中的序号（跟着它
+// 变），set 收到新选中的序号。
+func phoneChoice(p *pal, key, title string, labels []string, sel func() int, set func(int)) ui.Element {
 	open := phoneSheetOpen("pick:" + key)
-	cur := ""
-	if sel >= 0 && sel < len(labels) {
-		cur = labels[sel]
+	cur := func() string {
+		if i := sel(); i >= 0 && i < len(labels) {
+			return labels[i]
+		}
+		return ""
 	}
-	b := ui.ButtonBase(c.Key(key)).Row().MinHeight(phoneTap).Padding(0, 4, 0, 10).Gap(4).AlignItems(ui.Center).Radius(p.r(8)).
-		Label(title + ", " + cur).Shrink(1).MinWidth(0)
-	if b.Pressed() {
-		b.Background(p.hair2)
-	}
-	b.OnClick(func() { *open = true }).Children(func() {
-		p.word(c, cur).FontSize(15).TextColor(p.mute).NoWrap().Ellipsis("…").Shrink(1).MinWidth(0)
-		phoneChevron(c, p.faint, false)
+	b := ui.ButtonBase().Key(key).Style(style.Direction(style.Horizontal), style.MinHeight(phoneTap), style.Padding(0, 4, 0, 10), style.Gap(4), style.Align(style.Center), style.Radius(p.r(radiusBox)), style.Shrink(1), style.MinWidth(0),
+		style.Pressed(style.Background(p.hair2))).
+		Label(func() string { return title + ", " + cur() })
+	b.OnClick(func() { open.Set(true) }).Children(func() {
+		p.wordOf(cur).Style(style.FontSize(phoneTextBody), style.TextColor(p.mute), style.NoWrap(true), style.Ellipsis("…"), style.Shrink(1), style.MinWidth(0))
+		phoneChevron(p.faint, false)
 	})
 	opts := make([]phoneOpt, len(labels))
 	for i, l := range labels {
 		opts[i] = phoneOpt{ID: fmt.Sprint(i), Label: l}
 	}
-	phonePick(c, p, open, title, opts, fmt.Sprint(sel), func(id string) {
+	phonePick(p, open, title, func() []phoneOpt { return opts }, func() string { return fmt.Sprint(sel()) }, func(id string) {
 		var i int
 		fmt.Sscan(id, &i)
 		set(i)
@@ -157,126 +152,113 @@ type phoneAction struct {
 }
 
 // phoneActions 是操作菜单：外壳的 phoneSheet 里一行一项，危险的红字、
-// 放最后、前面隔一条 8 高的色带。点一项就关并执行。
-func phoneActions(c *ui.Context, p *pal, open *bool, title, sub string, acts []phoneAction) {
-	phoneSheet(c, p, open, title, sub, func() {
-		band := false
-		for i, a := range acts {
-			if a.danger && !band && i > 0 {
-				band = true
-				ui.Box(c).Height(8).FillWidth().Background(p.paper2)
-			} else if i > 0 {
-				phoneRule(c, p)
+// 放最后、前面隔一条 8 高的色带。点一项就关并执行。acts 开着时跟着变。
+func phoneActions(p *pal, open *ui.Signal[bool], title, sub string, acts func() []phoneAction) {
+	need := func(w float32) float32 {
+		var rows []phoneLine
+		band := float32(0)
+		for i, a := range acts() {
+			rows = append(rows, phoneLine{a.label, phoneTextRow, a.sub})
+			if a.danger && i > 0 && band == 0 {
+				band = 8
 			}
-			col := p.ink
-			switch {
-			case a.off:
-				col = p.faint
-			case a.danger:
-				col = p.signal
-			}
-			a := a
-			r := phoneRow(c.Key(i), p).FillWidth().Label(a.label).Disabled(a.off)
-			r.OnClick(func() {
-				if a.off {
-					return
-				}
-				*open = false
-				if a.run != nil {
-					a.run()
-				}
-			}).Children(func() {
-				ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
-					p.word(c, a.label).FontSize(16).TextColor(col)
-					if a.sub != "" {
-						ui.Text(c, a.sub).FontSize(13).TextColor(p.mute).MaxLines(2).Ellipsis("…")
-					}
-				})
-			})
 		}
+		return phoneRowsNeed(p, w, 0, rows) + band
+	}
+	phoneSheetFit(p, open, title, sub, need, func() {
+		ui.Dynamic(func() {
+			band := false
+			for i, a := range acts() {
+				if a.danger && !band && i > 0 {
+					band = true
+					ui.Box().Style(style.Height(8), style.Width(style.Fill), style.Background(p.paper2))
+				} else if i > 0 {
+					phoneRule(p)
+				}
+				col := p.ink
+				switch {
+				case a.off:
+					col = p.faint
+				case a.danger:
+					col = p.signal
+				}
+				phoneRow(p).Key(i).Style(style.Width(style.Fill)).Label(a.label).Disabled(a.off).OnClick(func() {
+					if a.off {
+						return
+					}
+					open.Set(false)
+					if a.run != nil {
+						a.run()
+					}
+				}).Children(func() {
+					ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(2)).Children(func() {
+						p.word(a.label).Style(style.FontSize(phoneTextRow), style.TextColor(col))
+						if a.sub != "" {
+							ui.Text(a.sub).Style(style.FontSize(phoneTextMeta), style.TextColor(p.mute), style.MaxLines(2), style.Ellipsis("…"))
+						}
+					})
+				})
+			}
+		})
 	})
 }
 
-// phonePicked 是面板里刚选中、还没交给 optSeg 的序号：面板画在浮层里，
-// 点击在 optSeg 返回之后才到，下一帧再交出去。
-var phonePicked = map[string]int{}
-
-// optSeg 是设置里的单选：桌面是一排分段（actSeg），手机是 phoneChoice。
-// 返回这一帧改没改。
-func optSeg(c *ui.Context, p *pal, key, title string, sel *int, labels []string) bool {
-	if optTV || onPhone(c) {
-		changed := false
-		if v, ok := phonePicked[key]; ok {
-			delete(phonePicked, key)
-			if v >= 0 && v < len(labels) && v != *sel {
-				*sel, changed = v, true
-			}
-		}
-		if optTV { // the TV's list, at the right (ui_tv_settings.go)
-			optTVUI.tvChoiceBtn(c, p, key, title, labels, *sel, func(i int) { phonePicked[key] = i })
-		} else {
-			phoneChoice(c, p, key, title, labels, *sel, func(i int) { phonePicked[key] = i })
-		}
-		return changed
+// optSeg 是设置里的单选，sel 选中的序号（跟着它变），set 收到用户选的：
+// 桌面是一排分段（actSeg），手机和电视是一个点开的列表（phoneChoice、
+// tvChoiceBtn）。
+func optSeg(p *pal, key, title string, sel func() int, labels []string, set func(int)) {
+	switch {
+	case optTV: // the TV's list, at the right (ui_tv_settings.go)
+		optTVUI.tvChoiceBtn(p, key, title, labels, sel, set)
+	case ui.Untrack(onPhone):
+		phoneChoice(p, key, title, labels, sel, set)
+	default:
+		cur := ui.NewSignal(ui.Untrack(sel))
+		ui.Watch(sel, func(i, _ int) { cur.Set(i) })
+		actSeg(p, cur, labels).Key(key).OnChange(func() { set(cur.Peek()) })
 	}
-	return actSeg(c.Key(key), p, sel, labels).Changed()
 }
 
 // phoneSwitch 是手机上的开关行：整行都能点，至少 52 高，右边一个 51×31
-// 的开关。
-func (u *UI) phoneSwitch(c *ui.Context, p *pal, key, title, desc string, val, off bool, set func(bool)) {
-	if !optMatch(title, desc) {
+// 的开关。desc、val 和 off 跟着变；off 时不能点。
+func (u *UI) phoneSwitch(p *pal, key, title string, desc func() string, val, off func() bool, set func(bool)) {
+	if !optMatch(title, ui.Untrack(desc)) {
 		return
 	}
-	b := ui.ButtonBase(c.Key(key)).Row().FillWidth().MinHeight(phoneRowH).Padding(10, 0).Gap(12).AlignItems(ui.Center).
-		BorderWidth(0, 0, 1, 0).BorderColor(p.hair2).Role(ui.RoleSwitch).Label(title).Checked(val).Disabled(off)
-	if b.Pressed() && !off {
-		b.Background(p.hair2)
-	}
-	target := float32(0)
-	if val {
-		target = 1
-	}
-	pos := b.Animate("knob", target, 180*time.Millisecond)
+	b := ui.ButtonBase().Key(key).Style(style.Direction(style.Horizontal), style.Width(style.Fill), style.MinHeight(phoneRowH), style.Padding(10, 0), style.Gap(12), style.Align(style.Center), style.BorderColor(p.hair2), style.BorderWidth(0, 0, 1, 0),
+		style.When(func() bool { return !off() }, style.Pressed(style.Background(p.hair2)))).
+		Role(ui.RoleSwitch).Label(title).Checked(val).Disabled(off)
+	pos := ui.AnimateTo(func() float32 {
+		if val() {
+			return 1
+		}
+		return 0
+	}, motionShort)
 	b.OnClick(func() {
-		if !off {
-			set(!val)
+		if !ui.Untrack(off) {
+			set(!ui.Untrack(val))
 		}
 	}).Children(func() {
-		optLabel(c, p, title, desc).Grow(1).Basis(0).MinWidth(0)
-		phoneSwitchMark(c, p, pos, off)
+		optLabel(p, title, desc).Style(style.Grow(1), style.Basis(0), style.MinWidth(0))
+		ui.DynamicOn(off, func(dim bool) { phoneSwitchMark(p, pos.Get, dim) })
 	})
 }
 
 // phoneSwitchMark 画开关本身（不接点击，点击归它所在的行）；pos 0 关 1 开。
 // 样子与桌面的 switchOf 相同（switchFace），只是大到手指好认。
-func phoneSwitchMark(c *ui.Context, p *pal, pos float32, off bool) ui.Element {
-	return switchFace(ui.Box(c).Size(51, 31).Shrink(0).AccessHidden(true), p, pos, off)
+func phoneSwitchMark(p *pal, pos func() float32, off bool) ui.Element {
+	return switchFace(ui.Box().Style(style.Width(phoneSwitchW), style.Height(phoneSwitchH), style.NoShrink(true)).AccessHidden(true), p, pos, off)
 }
 
 // ---- 设置 tab ----
 
-// phoneSays is s, written for a Mac, as a phone says it: i18n has made the
-// Mac the computer off macOS (internal/i18n/computer.go); on Android the
-// computer is the phone.
-func phoneSays(s string) string {
-	if !onAndroid {
-		return s
-	}
-	return phoneWords.Replace(s)
-}
+// phoneSays and startHiddenDesc are in ui_phone.go: the settings call them.
 
-var phoneWords = strings.NewReplacer("电脑", "手机", "電腦", "手機", "パソコン", "スマホ", "computer", "phone", "Computer", "Phone")
-
-// startHiddenDesc is what 静默启动 does. Not on Android, which shows no
-// such row (generalSection).
-func startHiddenDesc() string {
-	return i18n.T("开机启动时只留在菜单栏，不打开窗口", "When opened at login, stay in the menu bar without a window")
-}
-
-// phoneSectionValue 是设置首页上一页的那一行右边显示的值。
+// phoneSectionValue 是设置首页上一页的那一行右边显示的值；在绑定里读，
+// 跟着设置和快照变。
 func (u *UI) phoneSectionValue(id string) string {
 	s := u.shownSettings()
+	snap := u.snap.Get()
 	switch id {
 	case "general":
 		return i18n.Names[s.Language]
@@ -285,7 +267,7 @@ func (u *UI) phoneSectionValue(id string) string {
 	case "inbound":
 		return fmt.Sprint(s.MixedPort)
 	case "dns":
-		if !s.DNS && u.snap.Takeover.Tun.Status != "on" {
+		if !s.DNS && snap.Takeover.Tun.Status != "on" {
 			return i18n.T("系统", "System")
 		}
 		return s.DNSMode
@@ -295,120 +277,130 @@ func (u *UI) phoneSectionValue(id string) string {
 		if !s.Tun {
 			return i18n.T("已关闭", "Off")
 		}
-		if u.snap.Takeover.On {
+		if snap.Takeover.On {
 			return i18n.T("生效中", "In use")
 		}
 		return i18n.T("接管时使用", "Used when on")
 	case "core":
-		cs := u.snap.Core
+		cs := snap.Core
 		if cs.Version != "" {
 			return cs.Version
 		}
 		return coreStateWord(cs.State)
 	case "about":
-		return u.snap.Version
+		return snap.Version
 	case "tailnet":
-		return tailnetStateWord(u.tailnetNow(s.Tailnet), u.snap.Core.State == "running")
+		return tailnetStateWord(u.tailnetNow(s.Tailnet), snap.Core.State == "running")
 	}
 	return ""
 }
 
-// phoneSettingsToasts 说出设置攒下的提示：手机上没有设置窗口来说它们。
-func (u *UI) phoneSettingsToasts(c *ui.Context) {
-	for _, m := range u.set.toasts {
-		c.Toast(m)
-	}
-	u.set.toasts = nil
-}
-
 // phoneSettingsHome 是设置 tab：大标题、分组列表，搜索在最下面（单手够得
 // 到）；搜索时列出相符的选项，像桌面一样能直接改。
-func (u *UI) phoneSettingsHome(c *ui.Context, p *pal) {
-	u.phoneSettingsList(c, p, u.phoneOpenSection, true)
+func (u *UI) phoneSettingsHome(p *pal) {
+	u.showSetToasts() // no settings window says them on a phone
+	u.phoneSettingsList(p, u.phoneOpenSection, true)
 }
 
 // phoneSettingsList 是设置首页的正文；open 打开一页，main 说它在主窗口
 // 的 tab 里（有接管、路由与规则；首次引导时的设置窗口里没有）。
-func (u *UI) phoneSettingsList(c *ui.Context, p *pal, open func(id string), main bool) {
-	u.phoneSettingsToasts(c)
-	words := searchWords(u.set.query)
-	ui.Column(c).Fill().Background(p.paper).Children(func() {
-		ui.Row(c).Shrink(0).AlignItems(ui.Center).Padding(0, phoneX, 0, 0).Children(func() {
-			phoneTitle(c, p, i18n.T("设置", "Settings")).Grow(1)
-			if busy := u.pending("settings"); busy {
-				shimmer(ui.Text(c, i18n.T("正在应用…", "Applying…")).FontSize(13).FontWeight(500).TextColor(p.mute), busy, p)
-			}
+func (u *UI) phoneSettingsList(p *pal, open func(id string), main bool) {
+	query := u.set.query
+	busy := func() bool { return u.pending("settings") }
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(p.paper)).Children(func() {
+		ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Padding(0, phoneX, 0, 0)).Children(func() {
+			phoneTitle(p, i18n.T("设置", "Settings")).Style(style.Grow(1))
+			ui.Show(busy, func() {
+				shimmer(ui.Text(i18n.T("正在应用…", "Applying…")).Style(style.FontSize(phoneTextMeta), style.FontWeight(500), style.TextColor(p.mute)), true, p)
+			})
 		})
-		ui.Scroll(c.Key("phone-set")).Grow(1).Basis(0).MinHeight(0).Padding(0, 0, space5, 0).Children(func() {
-			if len(words) > 0 {
-				ui.Column(c).Padding(0, phoneX).Children(func() { u.searchResults(c, p, words) })
-				return
-			}
-			if main {
-				// 路由组 and 提供商 are not settings: the board's 分组策略 and the
-				// 提供商 tab have them.
-				u.phoneTakeover(c, p)
-			}
-			for gi, g := range settingsGroups {
-				if g.zh != "" {
-					phoneSec(c, p, i18n.T(g.zh, g.en))
-				} else {
-					ui.Box(c).Height(space4)
+		at := ui.NewScrollState()
+		phoneTitleEdge(p, at)
+		ui.ScrollView().Key("phone-set").TrackScroll(at).Style(style.Grow(1), style.Basis(0), style.MinHeight(0), style.Padding(0, 0, space5, 0)).Children(func() {
+			// What the search finds, made anew as it changes; the list
+			// without one.
+			ui.DynamicOn(func() string { return strings.Join(searchWords(query.Get()), " ") }, func(q string) {
+				if q != "" {
+					ui.Column().Style(style.Padding(0, phoneX)).Children(func() { u.searchResults(p, strings.Fields(q)) })
+					return
 				}
-				ui.Column(c.Key(gi)).Children(func() {
-					for i, s := range groupSections(g.ids) {
-						if i > 0 {
-							phoneRule(c, p)
-						}
-						id := s.id
-						phoneListRow(c, p, "sec:"+id, s.icon, s.name(), "", u.phoneSectionValue(id)).OnClick(func() { open(id) })
-					}
-				})
-			}
-			cs := u.snap.Core
-			ui.Row(c).Gap(space2).Padding(space5, phoneX, 0, phoneX).AlignItems(ui.Center).Children(func() {
-				col := p.faint
-				switch cs.State {
-				case "running":
-					col = p.good
-				case "error":
-					col = p.signal
-				case "starting":
-					col = p.warn
-				}
-				ui.Box(c).Size(7, 7).Radius(p.r(4)).Background(col).Shrink(0)
-				ver := "mihomo"
-				if cs.Version != "" {
-					ver += " " + cs.Version
-				}
-				ui.Text(c, ver+" · "+coreStateWord(cs.State)).FontSize(13).TextColor(p.mute)
+				u.phoneSettingsGroups(p, open, main)
 			})
 		})
 		// The search at the bottom, within a thumb's reach: on the tab bar,
 		// and on the keyboard while it is up (the root keeps above it, and
 		// the tab bar hides). What it finds lists in the page above it.
-		ui.Row(c).Shrink(0).Padding(space2, phoneX, space2, phoneX).Background(p.paper).BorderWidth(1, 0, 0, 0).BorderColor(p.hair2).Children(func() {
-			ui.SearchField(c.Key("find"), &u.set.query).Bind(&u.set.findH).Height(phoneTap).FontSize(15).
-				Placeholder(i18n.T("搜索设置", "Search settings")).Label(i18n.T("搜索设置", "Search settings")).Grow(1).Basis(0).MinWidth(0)
+		ui.Row().Style(style.NoShrink(true), style.Padding(space2, phoneX, space2, phoneX), style.Background(p.paper), style.BorderColor(p.hair2), style.BorderWidth(1, 0, 0, 0)).Children(func() {
+			ui.SearchField(query).
+				Placeholder(i18n.T("搜索设置", "Search settings")).Key("find").Style(style.Height(phoneTap), style.FontSize(phoneTextBody), style.Grow(1), style.Basis(0), style.MinWidth(0)).Label(i18n.T("搜索设置", "Search settings"))
 		})
+	})
+}
+
+// phoneSettingsGroups 是设置首页的分组列表，和内核的状态。
+func (u *UI) phoneSettingsGroups(p *pal, open func(id string), main bool) {
+	if main {
+		// 路由组 and 提供商 are not settings: the board's 路由组 and the
+		// 提供商 tab have them.
+		u.phoneTakeover(p)
+	}
+	for gi, g := range settingsGroups { // fixed at init
+		if g.zh != "" {
+			phoneSec(p, i18n.T(g.zh, g.en))
+		} else {
+			ui.Box().Style(style.Height(space4))
+		}
+		ui.Column().Key(gi).Children(func() {
+			for i, s := range groupSections(g.ids) {
+				if i > 0 {
+					phoneRule(p)
+				}
+				id := s.id
+				phoneListRow(p, "sec:"+id, s.icon, s.name(), "", func() string { return u.phoneSectionValue(id) }).OnClick(func() { open(id) })
+			}
+		})
+	}
+	core := func() Core { return u.snap.Get().Core }
+	ui.Row().Style(style.Gap(space2), style.Padding(space5, phoneX, 0, phoneX), style.Align(style.Center)).Children(func() {
+		ui.Box().Style(style.Width(7), style.Height(7), style.Radius(p.r(radiusTag)), style.NoShrink(true), style.Background(func() style.Color {
+			switch core().State {
+			case "running":
+				return p.good
+			case "error":
+				return p.signal
+			case "starting":
+				return p.warn
+			}
+			return p.faint
+		}))
+		ui.Text(func() string {
+			cs := core()
+			ver := "mihomo"
+			if cs.Version != "" {
+				ver += " " + cs.Version
+			}
+			return ver + " · " + coreStateWord(cs.State)
+		}).Style(style.FontSize(phoneTextMeta), style.TextColor(p.mute))
 	})
 }
 
 // phoneTakeover 是设置首页最上面的「接管」：VPN（TUN）的总开关，和代理
 // 页上的那个是同一个。
-func (u *UI) phoneTakeover(c *ui.Context, p *pal) {
-	phoneSec(c, p, i18n.T("接管", "Takeover"))
-	on := u.snap.Takeover.On
-	sub := i18n.T("已关闭", "Off")
-	if on {
-		sub = i18n.T("生效中", "On")
+func (u *UI) phoneTakeover(p *pal) {
+	phoneSec(p, i18n.T("接管", "Takeover"))
+	on := func() bool { return u.snap.Get().Takeover.On }
+	sub := func() string {
+		if on() {
+			return i18n.T("生效中", "On")
+		}
+		return i18n.T("已关闭", "Off")
 	}
 	title := "VPN"
-	if !onAndroid {
+	if !onMobile {
 		title = i18n.T("接管流量", "Take over traffic")
 	}
-	ui.Column(c).Padding(0, phoneX).Children(func() {
-		u.phoneSwitch(c, p, "takeover", title, sub, on, u.pending("takeover"), func(v bool) {
+	ui.Column().Style(style.Padding(0, phoneX)).Children(func() {
+		u.phoneSwitch(p, "takeover", title, sub, on, func() bool { return u.pending("takeover") }, func(v bool) {
 			if u.app != nil {
 				u.do(func() error { return u.app.setTakeover(v) })
 			}
@@ -420,7 +412,7 @@ func (u *UI) phoneTakeover(c *ui.Context, p *pal) {
 // 那一页，在设置 tab 里推进它。
 func (u *UI) phoneShowSection(id string) {
 	if u.set.win.Load() != nil {
-		u.set.winSec = id
+		u.set.winSec.Set(id)
 		return
 	}
 	u.phonePush("/settings/sec/" + id)
@@ -428,24 +420,26 @@ func (u *UI) phoneShowSection(id string) {
 
 // phoneOpenSection 推进设置的一页。
 func (u *UI) phoneOpenSection(id string) {
-	u.set.section, u.set.lit = id, nil
+	u.phoneSetSection(id)
 	u.phonePush("/settings/sec/" + id)
 }
 
 // phoneSettingsPage 是设置的一页：桌面设置窗口那一节的正文，在一个滚动里。
-func (u *UI) phoneSettingsPage(c *ui.Context, p *pal, r *ui.Route, id string) {
+func (u *UI) phoneSettingsPage(p *pal, r *ui.Route, id string) {
 	sec := sectionByID(id)
 	r.Title(sec.name())
-	if u.phoneShown(r) {
-		u.phoneSettingsToasts(c)
-	}
-	ui.Scroll(c.Key("phone-sec:"+id)).Grow(1).Basis(0).MinHeight(0).Padding(0, phoneX, space5, phoneX).Children(func() {
-		if busy := u.pending("settings"); busy {
-			shimmer(ui.Text(c, i18n.T("正在应用…", "Applying…")).FontSize(13).FontWeight(500).TextColor(p.mute), busy, p).Padding(0, 0, space2, 0)
-		}
+	u.phoneSecBody(p, "phone-sec:"+id, sec, style.Padding(0, phoneX, space5, phoneX))
+}
+
+// phoneSecBody 是一节的正文，在一个滚动里，正在应用时上面说一声。
+func (u *UI) phoneSecBody(p *pal, key string, sec settingsSection, pad style.Attr) {
+	ui.ScrollView().Key(key).Style(style.Grow(1), style.Basis(0), style.MinHeight(0), pad).Children(func() {
+		ui.Show(func() bool { return u.pending("settings") }, func() {
+			shimmer(ui.Text(i18n.T("正在应用…", "Applying…")).Style(style.FontSize(phoneTextMeta), style.FontWeight(500), style.TextColor(p.mute)), true, p).Style(style.Padding(0, 0, space2, 0))
+		})
 		optLit = u.set.lighting(sec.id)
 		defer func() { optLit = nil }()
-		ui.Column(c).Children(func() { sec.body(u, c, p, u.shownSettings()) })
+		ui.Column().Children(func() { sec.body(u, p, ui.Untrack(u.shownSettings)) })
 	})
 }
 
@@ -453,40 +447,45 @@ func (u *UI) phoneSettingsPage(c *ui.Context, p *pal, r *ui.Route, id string) {
 
 // phoneSettingsWindow 是手机上单独打开的设置窗口：首次引导的「设置」开的
 // 就是它（那时还没有底部 tab）。首页和各页同设置 tab，自己管推进和返回：
-// u.set.winSec 是打开的那一页，"" 是首页。
-func (u *UI) phoneSettingsWindow(c *ui.Context, p *pal) {
-	top, _, bottom, _ := c.SafeArea()
-	ui.Column(c).Absolute().Fill().Background(p.paper).Padding(top, 0, 0, 0).Children(func() {
-		ui.Row(c).Height(52).Shrink(0).Padding(0, phoneX, 0, 4).Gap(4).AlignItems(ui.Center).Children(func() {
-			back := ui.ButtonBase(c.Key("back")).Size(phoneTap, phoneTap).Radius(p.r(22)).AlignItems(ui.Center).Justify(ui.Center).
-				Label(i18n.T("返回", "Back")).OnClick(func() {
-				if u.set.winSec != "" {
-					u.set.winSec = ""
-				} else {
-					u.closeWin(&u.set.win)
+// 设置的 winSec 是打开的那一页，"" 是首页。
+func (u *UI) phoneSettingsWindow(p *pal) {
+	u.showSetToasts()
+	safe := ui.Current().SafeArea()
+	ui.Column().Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(p.paper),
+		style.Padding(func() style.Edges { return style.Edges{Top: safe.Get().Top} })).Children(func() {
+		ui.DynamicOn(u.set.winSec.Get, func(id string) {
+			ui.Row().Style(style.Height(52), style.NoShrink(true), style.Padding(0, phoneX, 0, 4), style.Gap(4), style.Align(style.Center)).Children(func() {
+				ui.ButtonBase().Key("back").Style(style.Width(phoneTap), style.Height(phoneTap), style.Radius(p.r(radiusPill)), style.Align(style.Center), style.Justify(style.Center),
+					style.Pressed(style.Background(p.hair2))).
+					Label(i18n.T("返回", "Back")).OnClick(func() {
+					if id != "" {
+						u.set.winSec.Set("")
+					} else {
+						u.closeWin(&u.set.win)
+					}
+				}).Children(func() { phoneChevron(p.ink, true) })
+				title := ""
+				if id != "" {
+					title = sectionByID(id).name()
 				}
+				p.word(title).Style(style.FontSize(phoneTextHead), style.FontWeight(600), style.TextColor(p.ink), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.Shrink(1), style.MinWidth(0))
 			})
-			if back.Pressed() {
-				back.Background(p.hair2)
+			if id == "" {
+				ui.Column().Style(style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
+					u.phoneSettingsList(p, func(id string) { u.phoneSetSection(id); u.set.winSec.Set(id) }, false)
+				})
+				return
 			}
-			back.Children(func() { phoneChevron(c, p.ink, true) })
-			title := ""
-			if u.set.winSec != "" {
-				title = sectionByID(u.set.winSec).name()
-			}
-			p.word(c, title).FontSize(17).FontWeight(650).TextColor(p.ink).SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
-		})
-		if u.set.winSec == "" {
-			ui.Column(c).Grow(1).Basis(0).MinHeight(0).Children(func() {
-				u.phoneSettingsList(c, p, func(id string) { u.set.section, u.set.lit, u.set.winSec = id, nil, id }, false)
-			})
-			return
-		}
-		sec := sectionByID(u.set.winSec)
-		ui.Scroll(c.Key("win-sec:"+sec.id)).Grow(1).Basis(0).MinHeight(0).Padding(0, phoneX, space5+bottom, phoneX).Children(func() {
-			optLit = u.set.lighting(sec.id)
-			defer func() { optLit = nil }()
-			ui.Column(c).Children(func() { sec.body(u, c, p, u.shownSettings()) })
+			sec := sectionByID(id)
+			u.phoneSecBody(p, "win-sec:"+sec.id, sec, style.Padding(func() style.Edges {
+				return style.Edges{Right: phoneX, Bottom: space5 + safe.Get().Bottom, Left: phoneX}
+			}))
 		})
 	})
+}
+
+// phoneSetSection 记下打开的一页，清掉搜索点亮的那一项。
+func (u *UI) phoneSetSection(id string) {
+	u.set.section.Set(id)
+	u.set.lit = nil
 }

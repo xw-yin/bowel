@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/oboo/moho/internal/devtools"
@@ -21,8 +22,8 @@ import (
 
 // nested is what belongs to the row above it: set in, with a rule down
 // its left side, so that a list inside a list still reads as one.
-func nested(c *ui.Context, p *pal, content func()) {
-	ui.Column(c).Margin(2, 0, 10, 8).Padding(0, 0, 0, 16).BorderWidth(0, 0, 0, 2).BorderColor(p.hair).Children(content)
+func nested(p *pal, content func()) {
+	ui.Column().Style(style.Margin(2, 0, 10, 8), style.Padding(0, 0, 0, 16), style.BorderColor(p.hair), style.BorderWidth(0, 0, 0, 2)).Children(content)
 }
 
 // sourceRoute is the route group a source's official address goes by.
@@ -120,137 +121,190 @@ func sourcesLine(down []devtools.Source) string {
 
 // sourcesSection is the section of the expanded 模式 cell: one sentence,
 // the fix when one is needed, and a source to a row when asked for.
-func (u *UI) sourcesSection(c *ui.Context, p *pal) {
-	h := &u.home
-	list := u.snap.Sources
-	if len(list) == 0 {
+func (u *UI) sourcesSection(p *pal) {
+	if !devtools.SourcesSupported() || onMobile {
 		return
 	}
-	// A source can be changed in a terminal too: look again while shown.
-	if u.app != nil && c.Now().Sub(h.srcAt) > 3*time.Second {
-		h.srcAt = c.Now()
-		go func() {
-			u.app.refreshSources()
-			u.app.probeSourcesIfOlder(time.Minute)
-		}()
-	}
-	down := sourcesDown(list)
-	var fixable []devtools.Source
-	for _, s := range down {
-		if kind, _ := u.sourceFix(s); kind != "" {
-			fixable = append(fixable, s)
-		}
-	}
-	line, col := fmt.Sprintf(i18n.T("%d 个下载源都通", "All %d download sources answer"), len(list)), p.ink2
-	if len(down) > 0 {
-		line, col = sourcesLine(down), p.warn
-	}
-	label := i18n.T("查看", "Show")
-	if h.srcList {
-		label = i18n.T("收起", "Hide")
-	}
-	toggle := func() { h.srcList = !h.srcList }
-	secHead(c.Key("sources-head"), p, i18n.T("依赖源", "Download sources"), line, col, toggle, func() {
-		if len(fixable) > 0 {
-			secLink(c.Key("sources-fix"), p, i18n.T("一键修复", "Fix")).OnClick(func() {
-				for _, s := range fixable {
-					u.fixSource(s)
+	h := &u.hero
+	list := func() []devtools.Source { return u.snap.Get().Sources }
+	ui.Show(func() bool { return len(list()) > 0 }, func() {
+		// A source can be changed in a terminal too: look again while shown.
+		if u.app != nil {
+			c := ui.Current()
+			every(3*time.Second, func() {
+				if c.Now().Sub(h.srcAt) < 3*time.Second {
+					return
 				}
+				h.srcAt = c.Now()
+				go func() {
+					u.app.refreshSources()
+					u.app.probeSourcesIfOlder(time.Minute)
+				}()
 			})
 		}
-		btnChevron(c.Key("sources-toggle"), p, label, h.srcList).OnClick(toggle)
-	})
-	if !h.srcList {
-		return
-	}
-	rowsCard(c.Key("sources"), p, func() {
-		for i, s := range list {
-			u.sourceRow(c, p, s, i == 0)
+		fixable := func() []devtools.Source {
+			var out []devtools.Source
+			for _, s := range sourcesDown(list()) {
+				if kind, _ := u.sourceFix(s); kind != "" {
+					out = append(out, s)
+				}
+			}
+			return out
 		}
+		type head struct {
+			line      string
+			warn, fix bool
+		}
+		toggle := func() { h.srcList.Update(func(on bool) bool { return !on }) }
+		ui.DynamicOn(func() head {
+			all := list()
+			if down := sourcesDown(all); len(down) > 0 {
+				return head{sourcesLine(down), true, len(fixable()) > 0}
+			}
+			return head{fmt.Sprintf(i18n.T("%d 个下载源都通", "All %d download sources answer"), len(all)), false, false}
+		}, func(hd head) {
+			col := p.ink2
+			if hd.warn {
+				col = p.warn
+			}
+			secHead(p, i18n.T("依赖源", "Download sources"), hd.line, col, toggle, func() {
+				if hd.fix {
+					secLink(p, i18n.T("一键修复", "Fix")).OnClick(func() {
+						for _, s := range ui.Untrack(fixable) {
+							u.fixSource(s)
+						}
+					})
+				}
+				selectBtn(p, func() string {
+					if h.srcList.Get() {
+						return i18n.T("收起", "Hide")
+					}
+					return i18n.T("查看", "Show")
+				}, ctlS, h.srcList.Get).OnClick(toggle)
+			})
+		})
+		ui.Show(h.srcList.Get, func() {
+			type row struct {
+				src   devtools.Source
+				first bool
+			}
+			rows := func() []row {
+				var out []row
+				for i, s := range list() {
+					out = append(out, row{s, i == 0})
+				}
+				return out
+			}
+			rowsCard(p, func() {
+				ui.For(rows, func(r row) string { return r.src.ID }, func(r row) { u.sourceRow(p, r.src, r.first) })
+			})
+		})
 	})
+}
+
+// every runs fn now, then every d for as long as the component making it
+// lasts.
+func every(d time.Duration, fn func()) {
+	c := ui.Current()
+	var cancel func()
+	var tick func()
+	tick = func() {
+		fn()
+		cancel = c.After(d, tick)
+	}
+	tick()
+	ui.OnCleanup(func() { cancel() })
 }
 
 // sourceRow is one tool, on the tools' columns: what it downloads from
 // now and how that answers, the fix when it does not, and the other ways
-// only when asked for.
-func (u *UI) sourceRow(c *ui.Context, p *pal, src devtools.Source, first bool) {
-	h := &u.home
-	open := h.srcOpen == src.ID
-	busy := u.pending("source:" + src.ID)
+// only when asked for. A row is made again when its source changes.
+func (u *UI) sourceRow(p *pal, src devtools.Source, first bool) {
+	h := &u.hero
+	open := func() bool { return h.srcOpen.Get() == src.ID }
+	busy := func() bool { return u.pending("source:" + src.ID) }
 	now, measured := src.ProbeOf(src.Mirror)
-	way := u.wayName(src, src.Mirror)
-	if src.Mirror != "" {
-		way = fmt.Sprintf(i18n.T("镜像 %s", "Mirror %s"), way)
-	}
 	flip := func() {
-		if open {
-			h.srcOpen = ""
-		} else {
-			h.srcOpen = src.ID
-		}
+		h.srcOpen.Update(func(id string) string {
+			if id == src.ID {
+				return ""
+			}
+			return src.ID
+		})
 	}
-	ui.Column(c.Key(src.ID)).Children(func() {
-		gridRow(c, p, first, src.Tool, way, func() {
-			if busy {
-				shimmer(ui.Text(c, i18n.T("正在切换…", "Switching…")).FontSize(12).FontWeight(600).NoWrap(), true, p)
-				return
+	ui.Column().Key(src.ID).Children(func() {
+		// The way follows the route groups, which the settings change.
+		ui.DynamicOn(func() string { return u.wayName(src, src.Mirror) }, func(way string) {
+			if src.Mirror != "" {
+				way = fmt.Sprintf(i18n.T("镜像 %s", "Mirror %s"), way)
 			}
-			col := p.good
-			if src.Down() {
-				col = p.warn
-			}
-			ui.Text(c, msWord(now, measured)).FontSize(12).FontWeight(600).TextColor(col).NoWrap()
-		}, func() {
-			if busy {
-				return
-			}
-			if kind, m := u.sourceFix(src); kind != "" {
-				tb(c.Key("fix"), p, i18n.T("修复", "Fix"), true).Tooltip(fixWord(kind, m)).OnClick(func() { u.fixSource(src) })
-			}
-			label := i18n.T("换源", "Change")
-			if open {
-				label = i18n.T("收起", "Hide")
-			}
-			tb(c.Key("ways"), p, label, false).OnClick(flip)
-		}, func() {
-			if !open {
-				return
-			}
-			ui.Column(c).Margin(6, 0, 0, 0).Children(func() {
-				for _, m := range append([]string{""}, src.Mirrors...) {
-					u.sourceWay(c, p, src, m, busy)
-				}
-			})
-		}, flip)
+			gridRow(p, first, src.Tool, way, func() {
+				ui.Show(busy, func() {
+					shimmer(ui.Text(i18n.T("正在切换…", "Switching…")).Style(style.FontSize(textMeta), style.FontWeight(600), style.NoWrap(true)), true, p)
+				}, func() {
+					col := p.good
+					if src.Down() {
+						col = p.warn
+					}
+					ui.Text(msWord(now, measured)).Style(style.FontSize(textMeta), style.FontWeight(600), style.TextColor(col), style.NoWrap(true))
+				})
+			}, func() {
+				ui.Show(func() bool { return !busy() }, func() {
+					type fix struct{ kind, mirror string }
+					ui.DynamicOn(func() fix { k, m := u.sourceFix(src); return fix{k, m} }, func(f fix) {
+						if f.kind != "" {
+							tb(p, i18n.T("修复", "Fix"), true).Tooltip(fixWord(f.kind, f.mirror)).OnClick(func() { u.fixSource(src) })
+						}
+					})
+					ui.DynamicOn(open, func(open bool) {
+						label := i18n.T("换源", "Change")
+						if open {
+							label = i18n.T("收起", "Hide")
+						}
+						tb(p, label, false).OnClick(flip)
+					})
+				})
+			}, func() {
+				ui.Show(open, func() {
+					ui.Column().Style(style.Margin(6, 0, 0, 0)).Children(func() {
+						for _, m := range append([]string{""}, src.Mirrors...) {
+							u.sourceWay(p, src, m, busy)
+						}
+					})
+				})
+			}, flip)
+		})
 	})
 }
 
 // sourceWay is one way of reaching a source: pressing it uses it.
-func (u *UI) sourceWay(c *ui.Context, p *pal, src devtools.Source, mirror string, busy bool) {
+func (u *UI) sourceWay(p *pal, src devtools.Source, mirror string, busy func() bool) {
 	key := mirror
 	if key == "" {
 		key = "official"
 	}
 	pr, measured := src.ProbeOf(mirror)
-	ui.Row(c.Key(key)).Gap(12).MinHeight(36).Padding(4, 0).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(p.hair2).Children(func() {
-		name := ui.Text(c, u.wayName(src, mirror)).FontSize(12.5).TextColor(p.ink).SingleLine().Grow(1).Basis(0).MinWidth(0)
+	ui.Row().Key(key).Style(style.Gap(12), style.MinHeight(36), style.Padding(4, 0), style.Align(style.Center), style.BorderColor(p.hair2), style.BorderWidth(1, 0, 0, 0)).Children(func() {
+		name := []style.Attr{style.FontSize(textBody), style.TextColor(p.ink), style.SingleLine(true), style.Grow(1), style.Basis(0), style.MinWidth(0)}
 		if mirror != "" {
-			name.Font(actMono)
+			name = append(name, style.Font(actMono))
 		}
+		ui.Text(func() string { return u.wayName(src, mirror) }).Style(name...)
 		if w := msWord(pr, measured); w != "" {
 			col := p.mute
 			if !pr.OK {
 				col = p.signal
 			}
-			ui.Text(c, w).FontSize(12).TextColor(col).NoWrap()
+			ui.Text(w).Style(style.FontSize(textMeta), style.TextColor(col), style.NoWrap(true))
 		}
-		switch {
-		case mirror == src.Mirror:
-			ui.Text(c, i18n.T("使用中", "In use")).FontSize(12).FontWeight(600).TextColor(p.good).NoWrap().Padding(0, 11)
-		case !busy:
-			btn(c, p, i18n.T("用这个", "Use this")).OnClick(func() {
+		if mirror == src.Mirror {
+			ui.Text(i18n.T("使用中", "In use")).Style(style.FontSize(textMeta), style.FontWeight(600), style.TextColor(p.good), style.NoWrap(true), style.Padding(0, 11))
+			return
+		}
+		ui.Show(func() bool { return !busy() }, func() {
+			btn(p, i18n.T("用这个", "Use this")).OnClick(func() {
 				u.do(func() error { return u.app.setSource(src.ID, mirror) })
 			})
-		}
+		})
 	})
 }

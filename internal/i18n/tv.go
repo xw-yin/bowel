@@ -2,7 +2,7 @@ package i18n
 
 // The words of setting a TV up from a phone (tvreceive.go,
 // tvreceive_settings.go, ui_tv.go): most are the Flutter app's, which had
-// it first (flutter.go), with its {0} as the desktop's %s.
+// it first, with its {0} as the desktop's %s.
 
 func init() {
 	for k, v := range jaTV {

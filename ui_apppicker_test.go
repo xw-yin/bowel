@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"image"
 	"image/color"
+	"image/png"
 	"runtime"
 	"slices"
 	"strings"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/oboo/moho/internal/droidvpn"
 	"github.com/oboo/moho/internal/routes"
 )
 
@@ -20,10 +23,10 @@ import (
 // narrows the list.
 func TestRoutesPickApp(t *testing.T) {
 	withAppRules(t, true)
-	u := routesFixture()
+	u := routesFixture(t)
 	u.selectGroup("ai")
-	u.routes.svc = routes.MineID("ai")
-	u.routes.kind = routes.KindApp
+	u.routes.svc.Set(routes.MineID("ai"))
+	u.routes.kind.Set(routes.KindApp)
 	icon := image.NewNRGBA(image.Rect(0, 0, 36, 36))
 	for i := range icon.Pix {
 		icon.Pix[i] = 0xc0
@@ -67,8 +70,8 @@ func TestRoutesPickApp(t *testing.T) {
 	}
 	tt.Frame()
 	tt.Frame()
-	if !slices.Equal(u.routes.apps, []string{"Claude.app", "Telegram.exe"}) || !hasTextPart(tt, "添加后：Claude.app、Telegram.exe · 应用") {
-		t.Fatalf("after two presses: apps %q, %q", u.routes.apps, tt.Texts())
+	if !slices.Equal(u.routes.apps.Peek(), []string{"Claude.app", "Telegram.exe"}) || !hasTextPart(tt, "添加后：Claude.app、Telegram.exe · 应用") {
+		t.Fatalf("after two presses: apps %q, %q", u.routes.apps.Peek(), tt.Texts())
 	}
 	// The dropdown stays open for more.
 	if !tt.HasText(displayApp("Zed.app")) {
@@ -86,7 +89,7 @@ func TestRoutesPickApp(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("rules after 添加: %+v", got)
 	}
-	if len(u.routes.apps) != 0 {
+	if len(u.routes.apps.Peek()) != 0 {
 		t.Errorf("the picks stay after adding: %q", u.routes.apps)
 	}
 
@@ -100,12 +103,13 @@ func TestRoutesPickApp(t *testing.T) {
 	if !tt.HasText("Telegram.exe") || tt.HasText(displayApp("Zed.app")) || tt.HasText("有连接的应用") {
 		t.Errorf("typed tele: %q", tt.Texts())
 	}
-	u.routes.rule = ""
+	u.routes.rule.Set("")
 	tt.Frame()
 	typeInto(t, tt, "新规则", "zz")
 	if !hasTextPart(tt, "没有名字含「zz」的应用在运行") || !tt.HasText("使用「zz」") {
 		t.Errorf("typed zz: %q", tt.Texts())
 	}
+	noUntracked(t, tt)
 }
 
 // TestPickable: what is typed narrows the applications, without regard to
@@ -123,21 +127,18 @@ func TestPickable(t *testing.T) {
 // and no connections), the hint doesn't point at a list below.
 func TestRoutesPickAppNone(t *testing.T) {
 	withAppRules(t, true)
-	u := routesFixture()
+	u := routesFixture(t)
 	u.selectGroup("ai")
-	u.routes.svc = routes.MineID("ai")
-	u.routes.kind = routes.KindApp
+	u.routes.svc.Set(routes.MineID("ai"))
+	u.routes.kind.Set(routes.KindApp)
 	u.routes.picker = appPicker{at: time.Now()}
 	tt := ui.NewTester(u.view, 1060, 2200)
 	tt.Advance(time.Second)
 	if hasTextPart(tt, "在下面点一个正在运行的应用") || !hasTextPart(tt, "写应用或进程的名字") {
 		t.Errorf("hint with nothing to pick: %q", tt.Texts())
 	}
+	noUntracked(t, tt)
 }
-
-// webKitPath is where the core says the WebKit networking process is, on
-// macOS 27.2: under the system's cryptex, outside every app's bundle.
-const webKitPath = "/System/Volumes/Preboot/Cryptexes/OS/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.Networking.xpc/Contents/MacOS/com.apple.WebKit.Networking"
 
 // TestRoutesAppNoteSafari: a rule for Safari says, before it is added, that
 // it leaves Safari's pages out, and offers the WebKit process, which says
@@ -147,10 +148,10 @@ func TestRoutesAppNoteSafari(t *testing.T) {
 		t.Skip("bundles and the WebKit process are macOS's")
 	}
 	withAppRules(t, true)
-	u := routesFixture()
+	u := routesFixture(t)
 	u.selectGroup("ai")
-	u.routes.svc = routes.MineID("ai")
-	u.routes.kind = routes.KindApp
+	u.routes.svc.Set(routes.MineID("ai"))
+	u.routes.kind.Set(routes.KindApp)
 	u.routes.picker = appPicker{at: time.Now(), apps: []appChoice{{Name: "Safari.app", Bundle: "/Applications/Safari.app"}, {Name: "Zed.app", Bundle: "/Applications/Zed.app"}}}
 	tt := ui.NewTester(u.view, 1060, 2200)
 	tt.Advance(time.Second)
@@ -182,13 +183,14 @@ func TestRoutesAppNoteSafari(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
-	if !slices.Equal(u.routes.apps, []string{"Zed.app", routes.WebKitProcess}) {
+	if !slices.Equal(u.routes.apps.Peek(), []string{"Zed.app", routes.WebKitProcess}) {
 		t.Fatalf("picked %q, want Zed and the WebKit process in Safari's place", u.routes.apps)
 	}
 	if !hasTextPart(tt, "这条规则会把它们一起管到") || tt.HasText("改用 WebKit 网络进程") {
 		t.Errorf("the WebKit process's rule doesn't say what it takes: %q", tt.Texts())
 	}
 	shot(t, tt, "routes-app-note-webkit")
+	noUntracked(t, tt)
 }
 
 // TestActivityWebKitMenu: a page in Safari is the WebKit process's
@@ -199,7 +201,7 @@ func TestActivityWebKitMenu(t *testing.T) {
 		t.Skip("the WebKit process is macOS's")
 	}
 	withAppRules(t, true)
-	u := actUI()
+	u := actUI(t)
 	tt := ui.NewTester(u.view, 1060, 760)
 	tt.Advance(time.Second)
 	if err := tt.Click("www.bilibili.com:443"); err != nil {
@@ -218,4 +220,102 @@ func TestActivityWebKitMenu(t *testing.T) {
 		t.Errorf("the menu offers a rule for Safari.app: %q", m)
 	}
 	shot(t, tt, "activity-route-menu-webkit")
+	noUntracked(t, tt)
+}
+
+func TestPhoneAppSearch(t *testing.T) {
+	withAppRules(t, true)
+	old := unaskedFocus
+	unaskedFocus = false
+	t.Cleanup(func() { unaskedFocus = old })
+	u, tt := phoneFixture(t)
+	u.phoneAddRuleTo("ai")
+	u.routes.kind.Set(routes.KindApp)
+	apps := appChoices(nil, []string{"org.example.web"},
+		droidvpn.App{Package: "org.example.web", Name: "Browser"},
+		droidvpn.App{Package: "org.example.notes", Name: "Notes"})
+	u.routes.picker = appPicker{at: time.Now(), apps: apps}
+	phoneSettle(tt)
+	for _, label := range []string{"选择应用", "新规则"} {
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("missing %s", label)
+		}
+		at := ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
+		tt.FingerDown(at)
+		tt.Advance(80 * time.Millisecond)
+		tt.FingerUp(at)
+		phoneSettle(tt)
+	}
+	tt.SetInsets(32, 0, 300, 0)
+	phoneSettle(tt)
+	if on, _ := tt.TextInputActive(); !on {
+		t.Fatal("app search lost focus with keyboard up")
+	}
+	if !tt.HasText("Browser") || !tt.HasText("Notes") {
+		t.Fatal("missing launcher labels")
+	}
+	tt.Type("BRO")
+	phoneSettle(tt)
+	if !tt.HasText("org.example.web") || tt.HasText("Notes") {
+		t.Fatal("search did not filter apps")
+	}
+	if err := tt.Click("Browser · org.example.web，1 个连接"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.SetInsets(32, 0, 16, 0)
+	phoneSettle(tt)
+	if err := tt.Click("添加"); err != nil {
+		t.Fatal(err)
+	}
+	phoneSettle(tt)
+	got := u.shownSettings().Rules
+	if len(got) != 1 || got[0].Mihomo() != "PROCESS-NAME,org.example.web" {
+		t.Fatalf("saved rules: %+v", got)
+	}
+}
+
+// TestAndroidAppIcons: an app on Android's launcher has its package's icon
+// in the picker, read once; one only known by its connections, or whose
+// icon can't be read, keeps its initial (#551).
+func TestAndroidAppIcons(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 54, 54))
+	for i := range img.Pix {
+		img.Pix[i] = 0xc0
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	var asked []string
+	old := androidAppIcon
+	t.Cleanup(func() { androidAppIcon = old })
+	androidAppIcon = func(pkg string, px int) []byte {
+		asked = append(asked, pkg)
+		if pkg == "com.example.broken" {
+			return nil
+		}
+		return buf.Bytes()
+	}
+	apps := []appChoice{
+		{Name: "com.android.vending", Label: "Play Store"},
+		{Name: "com.example.broken", Label: "Broken"},
+		{Name: "com.example.service", Conns: 2},
+	}
+	tried := map[string]bool{}
+	icons := appIcons(apps, tried)
+	if len(icons) != 1 || icons["com.android.vending"] == nil {
+		t.Fatalf("icons of %v", icons)
+	}
+	if again := appIcons(apps, tried); len(again) != 0 || !slices.Equal(asked, []string{"com.android.vending", "com.example.broken"}) {
+		t.Errorf("read %q, then %v", asked, again)
+	}
+
+	withAppRules(t, true)
+	u := routesFixture(t)
+	u.appsListed(apps, tried, icons)
+	if pk := &u.routes.picker; pk.icons[apps[0].iconKey()] == nil || pk.icons[apps[1].iconKey()] != nil || pk.icons[apps[2].iconKey()] != nil {
+		t.Errorf("picker has %v", pk.icons)
+	}
 }

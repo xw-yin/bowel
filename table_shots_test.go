@@ -37,53 +37,53 @@ func TestTableShots(t *testing.T) {
 		ui   func() *UI
 		open func(u *UI, tt *ui.Tester)
 	}{
-		{"conns", 1060, 760, actUI, nil},
-		{"conns-narrow", 960, 660, actUI, nil},
-		{"conns-tablet", 880, 660, actUI, nil},
-		{"conns-open", 1060, 760, actUI, func(u *UI, tt *ui.Tester) {
+		{"conns", 1060, 760, func() *UI { return actUI(t) }, nil},
+		{"conns-narrow", 960, 660, func() *UI { return actUI(t) }, nil},
+		{"conns-tablet", 880, 660, func() *UI { return actUI(t) }, nil},
+		{"conns-open", 1060, 760, func() *UI { return actUI(t) }, func(u *UI, tt *ui.Tester) {
 			b, _ := findPart(tt, "registry-1.docker.io")
-			tt.ClickAt(b.X, b.Y+b.H/2)
+			tt.ClickAt(ui.Point{X: b.X, Y: b.Y + b.H/2})
 			tt.Advance(time.Second)
 			b, _ = findPart(tt, "www.youtube.com")
-			tt.Move(b.X, b.Y+b.H/2) // a row under the pointer too
+			tt.MoveTo(ui.Point{X: b.X, Y: b.Y + b.H/2}) // a row under the pointer too
 		}},
-		{"logs", 1060, 760, actUI, func(u *UI, tt *ui.Tester) { u.act.showLogs() }},
+		{"logs", 1060, 760, func() *UI { return actUI(t) }, func(u *UI, tt *ui.Tester) { u.act.showLogs() }},
 		{"devices", 1060, 760, func() *UI {
-			u := gatewayFixture()
+			u := gatewayFixture(t)
 			now := time.Now()
-			u.snap.Devices = []DeviceView{
-				{IP: "192.168.31.101", MAC: "a4:83:e7:01:02:03", Name: "Living-Room-TV", Via: "auto", Online: true, Conns: 3, Down: 6_100_000_000, Up: 41_000_000, Seen: now},
-				{IP: "192.168.31.40", Via: "manual", Online: true, Conns: 7, Down: 1_300_000_000, Up: 90_000_000, Seen: now},
-				{IP: "192.168.31.102", Name: "MiTV", Via: "auto", Seen: now.Add(-2 * time.Hour)},
-			}
-			u.page = "activity"
+			u.editSnap(func(s *Snapshot) {
+				s.Devices = []DeviceView{
+					{IP: "192.168.31.101", MAC: "a4:83:e7:01:02:03", Name: "Living-Room-TV", Via: "auto", Online: true, Conns: 3, Down: 6_100_000_000, Up: 41_000_000, Seen: now},
+					{IP: "192.168.31.40", Via: "manual", Online: true, Conns: 7, Down: 1_300_000_000, Up: 90_000_000, Seen: now},
+					{IP: "192.168.31.102", Name: "MiTV", Via: "auto", Seen: now.Add(-2 * time.Hour)},
+				}
+			})
+			u.page.Set("activity")
 			u.act.showDevices()
 			return u
 		}, nil},
-		{"providers", 1060, 760, providersUIFixture, nil},
-		{"providers-narrow", 960, 660, providersUIFixture, nil},
+		{"providers", 1060, 760, func() *UI { return providersUIFixture(t) }, nil},
+		{"providers-narrow", 960, 660, func() *UI { return providersUIFixture(t) }, nil},
 		{"traffic", 1060, 760, func() *UI {
 			u := fixtureUI()
-			u.home.ana.spent = fixtureSpent(time.Minute)
-			u.home.x = "traffic"
+			u.hero.ana.spent.Set(fixtureSpent(time.Minute))
+			u.home.x.Set("traffic")
 			return u
 		}, func(u *UI, tt *ui.Tester) {
 			tt.Advance(time.Second)
-			tt.Move(600, 480)
-			tt.Scroll(600, 480, 0, 230)
+			tt.Scroll(ui.Point{X: 600, Y: 480}, 0, 230)
 			tt.Advance(time.Second)
-			tt.Move(1, 1)
+			tt.MoveTo(ui.Point{X: 1, Y: 1})
 		}},
-		{"route-nodes", 1060, 760, fixtureUI, func(u *UI, tt *ui.Tester) { u.home.x, u.home.sub = "routes", "ai" }},
+		{"route-nodes", 1060, 760, fixtureUI, func(u *UI, tt *ui.Tester) { u.home.open("routes", "ai") }},
 		{"route-nodes-scrolled", 1060, 760, fixtureUI, func(u *UI, tt *ui.Tester) {
-			u.home.x, u.home.sub = "routes", "ai"
+			u.home.open("routes", "ai")
 			tt.Advance(time.Second)
-			tt.Move(450, 600)
-			tt.Scroll(450, 600, 0, 260)
+			tt.Scroll(ui.Point{X: 450, Y: 600}, 0, 260)
 			tt.Advance(time.Second)
-			tt.Move(1, 1)
+			tt.MoveTo(ui.Point{X: 1, Y: 1})
 		}},
-		{"route-rules", 1060, 760, fixtureUI, func(u *UI, tt *ui.Tester) { u.home.x, u.home.sub, u.home.dtab = "routes", "ai", "rules" }},
+		{"route-rules", 1060, 760, fixtureUI, func(u *UI, tt *ui.Tester) { u.home.open("routes", "ai"); u.home.dtab.Set("rules") }},
 	}
 	looks := []struct {
 		skin string
@@ -99,13 +99,12 @@ func TestTableShots(t *testing.T) {
 		}
 		for _, lk := range looks {
 			u := tb.ui()
-			u.snap.Settings = settings.Defaults.Clone()
-			skinPick(&u.snap.Settings, lk.skin)
+			u.editSnap(func(s *Snapshot) { s.Settings = settings.Defaults.Clone(); skinPick(&s.Settings, lk.skin) })
 			dark := lk.dark
 			if f := skinByID(lk.skin).fixed(); f != "" {
 				dark = f == "dark"
 			}
-			tt := ui.NewTesterWith(u.view, tb.w, tb.h, ui.TesterOptions{Dark: dark, Preferences: ui.Preferences{ReduceMotion: true}})
+			tt := ui.NewTesterWith(u.view, float32(tb.w), float32(tb.h), ui.TesterOptions{Dark: dark, ReduceMotion: true})
 			tt.Advance(time.Second)
 			if tb.open != nil {
 				tb.open(u, tt)

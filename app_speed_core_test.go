@@ -325,16 +325,46 @@ func TestCoreTestProvider(t *testing.T) {
 	if want == 0 || len(got) != 1 || got["/t/default"] != want {
 		t.Errorf("requests: %v, want %d on /t/default and nothing else", got, want)
 	}
-	mu.Lock()
-	if len(pings) != want {
-		t.Errorf("pinged %v, want %d nodes", pings, want)
+	pinged := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(pings)
 	}
-	mu.Unlock()
+	for end := time.Now().Add(10 * time.Second); pinged() < want && time.Now().Before(end); { // they may still be going
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := pinged(); got != want {
+		t.Errorf("%d pings, want %d", got, want)
+	}
 	if a.busy("test-provider:" + id) {
 		t.Errorf("still marked as testing")
 	}
 	if err := a.testProvider(context.Background(), "nope"); err == nil {
 		t.Errorf("a provider without nodes was tested")
+	}
+}
+
+// Issue 580: a 测速 is over once its nodes answered the target. Servers that
+// ignore a ping keep theirs open for seconds each, and those that come late
+// show as they come.
+func TestCoreTestDoesNotWaitForPings(t *testing.T) {
+	a, n, _ := speedApp(t, nil)
+	hold := make(chan struct{})
+	t.Cleanup(func() { close(hold) })
+	a.pinger = speed.New(1, func(string) bool { <-hold; return true })
+	id := providerOf(n["JP"].Name)
+	for what, test := range map[string]func(context.Context) error{
+		"test-provider:" + id: func(ctx context.Context) error { return a.testProvider(ctx, id) },
+		"test:ai":             func(ctx context.Context) error { return a.testRoute(ctx, "ai") },
+	} {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		if err := test(ctx); err != nil {
+			t.Errorf("%s waits for the pings: %v", what, err)
+		}
+		cancel()
+		if a.busy(what) {
+			t.Errorf("%s is still marked as testing", what)
+		}
 	}
 }
 

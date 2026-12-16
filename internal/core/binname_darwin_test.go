@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -95,6 +98,11 @@ func TestDetachedCoreNamesProcess(t *testing.T) {
 		t.Fatalf("start: %v\n%s", err, m.logs.last(10))
 	}
 	defer m.Stop()
+
+	ready := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer ready.Close()
+	proxy, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", port))
+	awaitForwarding(t, &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(proxy), DisableKeepAlives: true}}, ready.URL)
 
 	// Somewhere to connect to, and a connection held open through the core.
 	l, err := net.Listen("tcp4", "127.0.0.1:0")

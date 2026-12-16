@@ -72,7 +72,17 @@ func Internal(r Route, name string) bool { return strings.HasPrefix(name, r.Name
 
 // NodeGroups says whether the core has groups of nodes for r. The default
 // route keeps its own while it goes direct: global mode still uses them.
-func (r Route) NodeGroups() bool { return !r.Direct || r.ID == Default && r.Policy.Direct }
+func (r Route) NodeGroups() bool {
+	return !r.Direct && !r.Follows() || r.ID == Default && r.Policy.Direct
+}
+
+// Follows says whether r leaves by whatever the default route uses now
+// (Policy.Follow): it has a group of its own in the core holding the
+// default route's group, or DIRECT while that goes direct, and is Direct
+// then too.
+func (r Route) Follows() bool {
+	return r.Policy.Follow && !r.Policy.Direct && !r.Locked && CanFollow(r.ID)
+}
 
 // OwnExit says whether a route that goes direct by the user's choice keeps
 // a group of its own in the core, holding DIRECT alone: the core then names

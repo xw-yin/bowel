@@ -21,6 +21,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -31,7 +32,7 @@ const Format = 1
 // EngineVersion changes whenever the same pack would draw differently:
 // the engine's drawing, or the app around it in bowel skin render
 // --surface app. With a pack's Digest it keys a cache of its previews.
-const EngineVersion = 1
+const EngineVersion = 2
 
 // Digest is the sha256 of the pack in dir, hex: of each file's path,
 // relative and with '/', and contents, in path order. It changes whenever
@@ -154,12 +155,12 @@ type Look struct {
 // Palette is a pack's light or dark palette.
 type Palette struct {
 	Dark                       bool
-	Paper, Paper2, Card, Sheet ui.Color
-	Ink, Ink2, Mute, Faint     ui.Color
-	Hair, Hair2, Hover         ui.Color
-	Signal, Good, Warn         ui.Color
-	Route                      map[string]ui.Color
-	Glow                       ui.Color
+	Paper, Paper2, Card, Sheet style.Color
+	Ink, Ink2, Mute, Faint     style.Color
+	Hair, Hair2, Hover         style.Color
+	Signal, Good, Warn         style.Color
+	Route                      map[string]style.Color
+	Glow                       style.Color
 }
 
 // Symbol is a reusable drawing.
@@ -346,7 +347,7 @@ func (p *Pack) parse() error {
 		if !ok {
 			continue
 		}
-		pal := &Palette{Dark: dark, Route: map[string]ui.Color{}}
+		pal := &Palette{Dark: dark, Route: map[string]style.Color{}}
 		for _, t := range tokens {
 			c, _ := fixedColor(po.Get(t))
 			*pal.field(t) = c
@@ -444,7 +445,7 @@ func framesFPS(items []any) float32 {
 	return fps
 }
 
-func (pal *Palette) field(t string) *ui.Color {
+func (pal *Palette) field(t string) *style.Color {
 	switch t {
 	case "paper":
 		return &pal.Paper
@@ -479,7 +480,7 @@ func (pal *Palette) field(t string) *ui.Color {
 }
 
 // Token is the palette's color by name ("ink", "route.media", "glow").
-func (pal *Palette) Token(name string) (ui.Color, bool) {
+func (pal *Palette) Token(name string) (style.Color, bool) {
 	if id, ok := strings.CutPrefix(name, "route."); ok {
 		c, ok := pal.Route[id]
 		return c, ok
@@ -490,7 +491,7 @@ func (pal *Palette) Token(name string) (ui.Color, bool) {
 	if f := pal.field(name); f != nil {
 		return *f, true
 	}
-	return ui.Color{}, false
+	return style.Color{}, false
 }
 
 func strMap(v any) map[string]string {
@@ -506,28 +507,28 @@ func strMap(v any) map[string]string {
 }
 
 // fixedColor parses "#rrggbb", "#rrggbbaa" and either with "@alpha".
-func fixedColor(v any) (ui.Color, error) {
+func fixedColor(v any) (style.Color, error) {
 	s, ok := v.(string)
 	if !ok {
 		if v == nil {
-			return ui.Color{}, errors.New("no color")
+			return style.Color{}, errors.New("no color")
 		}
-		return ui.Color{}, fmt.Errorf("%v is not a color", v)
+		return style.Color{}, fmt.Errorf("%v is not a color", v)
 	}
 	hex, alpha, hasAlpha := strings.Cut(s, "@")
 	if !strings.HasPrefix(hex, "#") || (len(hex) != 7 && len(hex) != 9) {
-		return ui.Color{}, fmt.Errorf("%q is not #rrggbb or #rrggbbaa", s)
+		return style.Color{}, fmt.Errorf("%q is not #rrggbb or #rrggbbaa", s)
 	}
 	for _, r := range hex[1:] {
 		if !strings.ContainsRune("0123456789abcdefABCDEF", r) {
-			return ui.Color{}, fmt.Errorf("%q is not #rrggbb or #rrggbbaa", s)
+			return style.Color{}, fmt.Errorf("%q is not #rrggbb or #rrggbbaa", s)
 		}
 	}
-	c := ui.Hex(hex)
+	c := style.Hex(hex)
 	if hasAlpha {
 		a, err := parseAlpha(alpha)
 		if err != nil {
-			return ui.Color{}, fmt.Errorf("%q: %v", s, err)
+			return style.Color{}, fmt.Errorf("%q: %v", s, err)
 		}
 		c = c.Alpha(a)
 	}

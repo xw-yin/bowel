@@ -29,6 +29,10 @@ var settingTexts = map[string]settingText{
 		name:  words{"皮肤", "Skin"},
 		about: words{"整个界面的颜色、字体、圆角与质感", "The whole interface's colors, type, corners and texture"},
 	},
+	"largeText": {
+		name:  words{"字号", "Text size"},
+		about: words{"将桌面文字放大到 125%", "Enlarge desktop text to 125%"},
+	},
 	"skinStill": {
 		name:  words{"皮肤静止", "Still skin"},
 		about: words{"关闭皮肤里的飘雪和闪烁等动效", "Hold skin decorations still, such as falling snow and twinkling lights"},
@@ -81,6 +85,14 @@ var settingTexts = map[string]settingText{
 		name:  words{"下载测速文件", "Download test file"},
 		about: words{"「测下载」经节点下载的文件", "The file Downloads fetches through each node"},
 	},
+	"webdavKeepBackups": {
+		name:  words{"保留备份数量", "Backups to keep"},
+		about: words{"WebDAV 上只留最近几份带时间的备份；null 是 20 份，0 是全部保留", "How many timestamped WebDAV backups stay, the newest; null keeps 20, 0 keeps them all"},
+	},
+	"subscriptionUserAgent": {
+		name:  words{"订阅 User-Agent", "Subscription User-Agent"},
+		about: words{"下载订阅时发送的客户端标识；有的服务商会按它放行", "The client identity sent when downloading subscriptions; some services use it to allow access"},
+	},
 	"routeTargets": {
 		name:  words{"路由测速站点", "Route test sites"},
 		about: words{"各路由组自定义的测速站点", "Test sites customized for each route group"},
@@ -104,6 +116,10 @@ var settingTexts = map[string]settingText{
 	"traySpeedTwoLines": {
 		name:  words{"网速分两行显示", "Show the speed on two lines"},
 		about: words{"上传在上、下载在下，在菜单栏里占的宽度更窄", "Upload on top and download below, which takes less room in the menu bar"},
+	},
+	"vpnOnDemand": {
+		name:  words{"断线后自动接管", "Reconnect automatically"},
+		about: words{"iPhone 和 iPad 上，网络恢复或切换后 VPN 自动重连", "On an iPhone or iPad, the VPN reconnects when the network returns or changes"},
 	},
 	"toggleShortcut": {
 		name:  words{"全局快捷键", "Global shortcut"},

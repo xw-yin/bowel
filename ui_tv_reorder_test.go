@@ -2,6 +2,7 @@ package main
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,11 +25,11 @@ func tvKeys(t *testing.T, tt *ui.Tester, want string, keys ...ui.Key) {
 func tvFullFixture(t *testing.T, page string, setup func(u *UI)) (*UI, *ui.Tester) {
 	t.Helper()
 	asTV(t)
-	ui.SpatialFocus = true
-	t.Cleanup(func() { ui.SpatialFocus = false })
+	tvRemote.Store(true)
+	t.Cleanup(func() { tvRemote.Store(false) })
 	u := fixtureUI()
-	u.page = page
-	u.tvs().full = page
+	u.page.Set(page)
+	u.tvs().full.Set(page)
 	if setup != nil {
 		setup(u)
 	}
@@ -45,7 +46,7 @@ func TestTVReorderProviders(t *testing.T) {
 	u, tt := tvFullFixture(t, "providers", nil)
 	ids := func() []string {
 		var out []string
-		for _, pv := range u.snap.Providers {
+		for _, pv := range u.snap.Peek().Providers {
 			out = append(out, pv.ID)
 		}
 		return out
@@ -71,11 +72,14 @@ func TestTVReorderProviders(t *testing.T) {
 // rule sets and theirs; each moves by OK, the focus staying with it.
 func TestTVReorderGroupsAndRuleSets(t *testing.T) {
 	u, tt := tvFullFixture(t, "home", func(u *UI) {
-		st := &u.snap.Settings
-		st.Routing.AddRuleSet(st.Rules, "ai", "规则集一", "https://example.com/one.list")
-		st.Routing.AddRuleSet(st.Rules, "ai", "规则集二", "https://example.com/two.list")
+		u.editSnap(func(s *Snapshot) {
+			st := &s.Settings
+			st.Routing.AddRuleSet(st.Rules, "ai", "规则集一", "https://example.com/one.list")
+			st.Routing.AddRuleSet(st.Rules, "ai", "规则集二", "https://example.com/two.list")
+		})
 		u.openGroup("ai")
-		u.home.x, u.home.dtab = "routes", "rules"
+		u.home.x.Set("routes")
+		u.home.dtab.Set("rules")
 	})
 	order := func() []string { return u.shownSettings().Routing.GroupOrder() }
 	if got := order(); !slices.Equal(got, []string{"default", "reject", "ai", "media", "dev", "direct"}) {
@@ -102,7 +106,7 @@ func TestTVReorderGroupsAndRuleSets(t *testing.T) {
 		}
 		return out
 	}
-	tvKeys(t, tt, "当前分组的代理策略", ui.KeyRight)
+	tvKeys(t, tt, "出口", ui.KeyRight)
 	for i := 0; i < 4 && tvFocused(tt) != "规则集一"; i++ {
 		tvPress(tt, ui.KeyDown)
 	}
@@ -111,4 +115,57 @@ func TestTVReorderGroupsAndRuleSets(t *testing.T) {
 	if got := sets(); !slices.Equal(got, []string{"规则集二", "规则集一"}) {
 		t.Fatalf("down: the rule sets are %v", got)
 	}
+}
+
+// A row's ↑ and ↓ on their own: OK moves the row, made anew where it
+// went, with the focus on the button pressed, or on the other once the
+// row reaches the end.
+func TestTVMovesKeepFocus(t *testing.T) {
+	u := snapUI()
+	order := ui.NewSignal("A B C")
+	move := func(i, j int) func() {
+		return func() {
+			o := strings.Fields(order.Peek())
+			o[i], o[j] = o[j], o[i]
+			order.Set(strings.Join(o, " "))
+		}
+	}
+	tt := ui.NewTester(func() {
+		u.tvs().c = ui.Current()
+		p := palette()
+		ui.DynamicOn(order.Get, func(key string) {
+			o := strings.Fields(key)
+			ui.Column().Children(func() {
+				for i, name := range o {
+					var up, down func()
+					if i > 0 {
+						up = move(i, i-1)
+					}
+					if i < len(o)-1 {
+						down = move(i, i+1)
+					}
+					ui.Row().Key(name).Children(func() {
+						ui.Text(name)
+						u.tvMoves(p, name, name, up, down)
+					})
+				}
+			})
+		})
+	}, 400, 400)
+	tt.Advance(time.Second)
+	if err := tt.Click("下移 A"); err != nil {
+		t.Fatalf("%v: %q", err, tt.Texts())
+	}
+	tt.Advance(time.Second)
+	if order.Peek() != "B A C" || tvFocused(tt) != "下移 A" {
+		t.Fatalf("down: order %q, focus on %q", order.Peek(), tvFocused(tt))
+	}
+	if err := tt.Click("下移 A"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	if order.Peek() != "B C A" || tvFocused(tt) != "上移 A" {
+		t.Fatalf("down to the end: order %q, focus on %q, want 上移 A", order.Peek(), tvFocused(tt))
+	}
+	noUntracked(t, tt)
 }

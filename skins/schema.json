@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://bowel.dev/skins/schema.json",
   "title": "Bowel skin pack (skin.json)",
-  "description": "A skin is data, not code: a folder skins/<id>/ holding this file and the images it names. Both the desktop (Go) and phone (Flutter) engines draw it. The full contract is docs/skin-format.md; skins/AGENTS.md walks through writing one. Check with `bowel skin check <dir>`, look with `bowel skin render <dir> -o out.png`.",
+  "description": "A skin is data, not code: a folder skins/<id>/ holding this file and the images it names. The app draws it, on the desktop and on phones, with one engine. The full contract is docs/skin-format.md; skins/AGENTS.md walks through writing one. Check with `bowel skin check <dir>`, look with `bowel skin render <dir> -o out.png`.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -275,7 +275,35 @@
         },
         "tab-bar": {
           "$ref": "#/$defs/items",
-          "description": "The phone's bottom tab bar where Flutter draws it (Android); the desktop has none. $radius is 0. A pack that uses it sets minApp to the release that ships it."
+          "description": "The Flutter app's bottom tab bar, which the Go app does not have. $radius is 0. A pack that uses it sets minApp to the release that ships it."
+        },
+        "cell": {
+          "$ref": "#/$defs/items",
+          "description": "Under the content of each cell of the board; when.cell tells them apart."
+        },
+        "button": {
+          "$ref": "#/$defs/items",
+          "description": "A button's whole face, in place of the app's fill and border; when.on is the primary one."
+        },
+        "picked": {
+          "$ref": "#/$defs/items",
+          "description": "The mark of a chosen tab, segment or mode, in place of the brackets; needs look.pick \"bracket\"."
+        },
+        "exit": {
+          "$ref": "#/$defs/items",
+          "description": "The box round the exit's name, in place of the brackets; needs look.pick \"bracket\"."
+        },
+        "pill": {
+          "$ref": "#/$defs/items",
+          "description": "The status pill's whole face, in place of the app's; when.on is something needing attention."
+        },
+        "switch-track": {
+          "$ref": "#/$defs/items",
+          "description": "A switch's track, in place of the app's; when.on is on."
+        },
+        "switch-knob": {
+          "$ref": "#/$defs/items",
+          "description": "A switch's knob, in a square as tall as the track, at the end it is on; when.on is on."
         }
       },
       "additionalProperties": false,
@@ -855,11 +883,33 @@
           "type": "number",
           "minimum": 0
         },
+        "maxHeight": {
+          "description": "Only when the area is shorter than this many DIPs. Needs minApp 0.5.7.",
+          "type": "number",
+          "minimum": 0
+        },
         "platform": {
           "description": "Only on the desktop app or only on the phones.",
           "enum": [
             "desktop",
             "mobile"
+          ]
+        },
+        "on": {
+          "description": "In adorn: true only where the control is on or chosen (picked, switch-track, switch-knob) or is the primary one (button); false only where it is not.",
+          "type": "boolean"
+        },
+        "cell": {
+          "description": "In adorn's cell: only in this cell of the board.",
+          "enum": [
+            "hero",
+            "map",
+            "mode",
+            "takeover",
+            "groups",
+            "traffic",
+            "apps",
+            "events"
           ]
         },
         "tabBar": {
@@ -971,6 +1021,22 @@
             "radius": {
               "$ref": "#/$defs/number",
               "description": "Corner radius; \"$radius\" in adorn is the control's own."
+            },
+            "cut": {
+              "description": "Cuts the corners off at 45 degrees: one length for all, or [top left, top right, bottom right, bottom left]. Used instead of radius.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/number"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/number"
+                  },
+                  "minItems": 4,
+                  "maxItems": 4
+                }
+              ]
             },
             "fill": {
               "$ref": "#/$defs/paint",

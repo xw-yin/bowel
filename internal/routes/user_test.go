@@ -156,6 +156,35 @@ func TestExplain(t *testing.T) {
 	}
 }
 
+// A rule of addresses that resolves has the core look the name up before
+// the rules after it: what the name resolves to decides, so a later rule's
+// answer is not sure. Where it doesn't resolve, or the address is given,
+// the answer is.
+func TestExplainResolveBefore(t *testing.T) {
+	later := UserRule{Kind: KindSuffix, Value: "example.com", Route: "direct"}
+	for _, first := range []UserRule{
+		{Kind: KindIP, Value: "93.184.0.0/16", Route: "ai", Resolve: true},
+		{Kind: KindGeoIP, Value: "us", Route: "ai", Resolve: true},
+	} {
+		user := []UserRule{first, later}
+		if id, rule, _, mine, sure := ExplainConn(Conn{Host: "www.example.com"}, user, Template(), nil); sure || id != "direct" || rule != "DOMAIN-SUFFIX,example.com" || !mine {
+			t.Errorf("%s resolves first: %s %s %v, want direct unsure", first.Mihomo(), id, rule, sure)
+		}
+		first.Resolve = false
+		user = []UserRule{first, later}
+		if id, _, _, _, sure := ExplainConn(Conn{Host: "www.example.com"}, user, Template(), nil); !sure || id != "direct" {
+			t.Errorf("%s without resolve: %s %v, want direct sure", first.Mihomo(), id, sure)
+		}
+	}
+	user := []UserRule{{Kind: KindIP, Value: "93.184.0.0/16", Route: "ai", Resolve: true}, later}
+	if id, _, _, _, sure := ExplainConn(Conn{Host: "93.184.1.1"}, user, Template(), nil); !sure || id != "ai" {
+		t.Errorf("an address in it: %s %v, want ai sure", id, sure)
+	}
+	if id, _, _, _, sure := ExplainConn(Conn{Host: "api.anthropic.com"}, user, Template(), nil); sure || id != "ai" {
+		t.Errorf("a template rule after it: %s %v, want ai unsure", id, sure)
+	}
+}
+
 // asOn makes applications bundles, as on macOS, or not, for the test.
 func asOn(t *testing.T, macOS bool) {
 	old := bundles

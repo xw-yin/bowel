@@ -1,4 +1,4 @@
-//go:build !android
+//go:build !android && !ios
 
 package main
 
@@ -15,6 +15,9 @@ func platformSetup(*App) {}
 
 // platformStart does nothing on desktops.
 func platformStart(*App) {}
+
+// platformTakeOver does nothing on desktops: only an update leaves a core.
+func platformTakeOver(*App) {}
 
 // platformUseCore does nothing on desktops: the core makes its own device.
 func platformUseCore(*App, settings.Settings) {}

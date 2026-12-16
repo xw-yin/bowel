@@ -17,18 +17,21 @@ func TestTVDrawsNoMap(t *testing.T) {
 		var you bool
 		mapTrace = func(ui.Rect, []mapName) { you = true }
 		defer func() { mapTrace = nil }()
-		tt.Frame()
+		tt.Advance(100 * time.Millisecond) // the map paints again on a timer of its own (AnimationFrameRate)
 		return you, tt
 	}
-	if you, _ := drawn(); !you {
+	you, tt := drawn()
+	if !you {
 		t.Fatal("desktop: the home draws no map; the test finds nothing")
 	}
+	noUntracked(t, tt)
 	asTV(t)
-	you, tt := drawn()
+	you, tt = drawn()
 	if you {
 		t.Fatal("TV: the home still draws the map")
 	}
 	if !tt.HasText("B/s") {
 		t.Fatal("TV: the speed over the map is gone with it")
 	}
+	noUntracked(t, tt)
 }

@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/oboo/moho/internal/i18n"
@@ -208,8 +209,8 @@ func skinRender(dir string, flags map[string]string, out io.Writer) error {
 	if surface == "card" {
 		paper = pp.Card
 	}
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		ui.Box(c).Fill().Background(paper).Draw(func(p *ui.Painter, r ui.Rect) {
+	tt := ui.NewTesterWith(func() {
+		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(paper)).Draw(func(p *ui.Painter, r ui.Rect) {
 			if surface == "adorn" {
 				renderAdorn(p, r, pk, pp, env)
 				return
@@ -223,7 +224,7 @@ func skinRender(dir string, flags map[string]string, out io.Writer) error {
 				}
 			}
 		})
-	}, w, h, ui.TesterOptions{Dark: dark, Now: time.Unix(0, 0)})
+	}, float32(w), float32(h), ui.TesterOptions{Dark: dark, Now: time.Unix(0, 0)})
 	tt.SetScale(float32(scale))
 	tt.Frame()
 	return savePNG(dest, tt.Image(), out, fmt.Sprintf("%s: %s %s %dx%d at %gx\n", dest, pk.ID, surface, w, h, scale))
@@ -269,16 +270,25 @@ func renderApp(dir, id string, mapOpen, dark bool, lang string, w, h int, scale 
 	demoNow, uiNow = at, at
 
 	u := fixtureUI()
-	u.snap.Settings = settings.Defaults.Clone()
-	skinPick(&u.snap.Settings, id)
-	u.snap.Settings.Appearance = map[bool]string{false: "light", true: "dark"}[dark]
-	tt := ui.NewTesterWith(u.view, w, h, ui.TesterOptions{Dark: dark, Now: time.Unix(0, 0),
-		Preferences: ui.Preferences{ReduceMotion: true}})
+	u.editSnap(func(s *Snapshot) {
+		s.Settings = settings.Defaults.Clone()
+		skinPick(&s.Settings, id)
+		s.Settings.Appearance = map[bool]string{false: "light", true: "dark"}[dark]
+	})
+	view := u.view
+	if mapOpen {
+		// The map opens as the window does: a view writes no signal, so
+		// the change is posted.
+		view = func() {
+			u.view()
+			ui.Current().Post(func() { u.home.x.Set("map") })
+		}
+	}
+	tt := ui.NewTesterWith(view, float32(w), float32(h), ui.TesterOptions{Dark: dark, Now: time.Unix(0, 0),
+		ReduceMotion: true})
 	tt.SetScale(scale)
 	tt.Advance(time.Second)
 	if mapOpen {
-		u.home.x = "map"
-		tt.Frame()
 		tt.Advance(2 * time.Second)
 	}
 	tt.Frame()
@@ -296,7 +306,7 @@ func renderAdorn(p *ui.Painter, r ui.Rect, pk *skinpack.Pack, pp *skinpack.Palet
 		target string
 		w, h   float32
 		radius float32
-		fill   ui.Color
+		fill   style.Color
 	}
 	controls := []control{
 		{"tab-track", 220, 32, 16, pp.Paper2},
@@ -309,7 +319,7 @@ func renderAdorn(p *ui.Painter, r ui.Rect, pk *skinpack.Pack, pp *skinpack.Palet
 	for _, c := range controls {
 		box := ui.Rect{X: x, Y: y, W: c.w, H: c.h}
 		p.Fill(box, c.fill, c.radius)
-		p.Stroke(box, pp.Hair, c.radius, 1)
+		p.Border(box, pp.Hair, 1, c.radius)
 		e := *env
 		e.Radius = c.radius
 		pk.DrawAdorn(p, box, c.target, &e)
@@ -317,11 +327,11 @@ func renderAdorn(p *ui.Painter, r ui.Rect, pk *skinpack.Pack, pp *skinpack.Palet
 	}
 }
 
-func parseHex(s string) (ui.Color, error) {
+func parseHex(s string) (style.Color, error) {
 	if !regexp.MustCompile(`^#[0-9a-fA-F]{6}$`).MatchString(s) {
-		return ui.Color{}, fmt.Errorf("not #rrggbb: %q", s)
+		return style.Color{}, fmt.Errorf("not #rrggbb: %q", s)
 	}
-	return ui.Hex(s), nil
+	return style.Hex(s), nil
 }
 
 func flagOr(flags map[string]string, name, def string) string {

@@ -41,6 +41,10 @@ on:
         description: The release's tag, such as v0.4.9
         required: true
         type: string
+      repair_packaging:
+        description: Use this workflow ref's Dockerfile and .dockerignore instead of the tag's
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -63,6 +67,12 @@ jobs:
         with:
           ref: ${{ inputs.tag != '' && format('refs/tags/{0}', inputs.tag) || github.sha }}
           path: src
+
+      # Repair only the packaging; keep the application, fetch-core script,
+      # version and revision from the tag. Normal rebuilds keep its recipe too.
+      - name: Apply the packaging fix to the tagged build context
+        if: github.event_name == 'workflow_dispatch' && inputs.repair_packaging
+        run: cp Dockerfile .dockerignore src/
 
       - name: Check the tag and Docker Hub's secrets, and choose the tags
         id: tags

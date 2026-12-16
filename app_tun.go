@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"sync"
 	"time"
+
+	"github.com/egoist/mygo"
 
 	"github.com/oboo/moho/internal/core"
 	"github.com/oboo/moho/internal/i18n"
@@ -45,23 +48,66 @@ func attachTun(bin string, pid int) core.Process {
 // login) nobody saw it, and Windows cancelled it after about two minutes.
 // So the window comes forward to own it, flashes where it cannot take the
 // front, and says what it waits for (Entry.Asking) until it is answered.
+// A hidden window goes back to the tray afterwards, unless the user showed
+// it again while the prompt waited.
 func (a *App) tunPrompt() (owner uintptr, answered func()) {
-	a.tunAsking.Store(true)
-	a.emit()
 	a.mu.Lock()
 	win := a.win
 	a.mu.Unlock()
-	if win != nil && !a.isQuitting() {
-		a.showWindow()
-		win.FlashFrame(true)
-		owner = win.NativeHandle()
+	var w promptWindow
+	if win != nil {
+		w = win
 	}
+	return a.tunPromptWindow(w, mygo.RunOnMain, mygo.App.Focus, func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.win == win
+	})
+}
+
+// tunPromptWindow keeps the visibility decision, the show and the owner
+// HWND in one main-thread transition. onMain and focus are parameters for
+// tests; sameWindow says the window is still the app's main window.
+func (a *App) tunPromptWindow(win promptWindow, onMain func(func()), focus func(), sameWindow func() bool) (owner uintptr, answered func()) {
+	a.tunAsking.Store(true)
+	a.emit()
+	prompting := false
+	wasHidden := false
+	var generation uint64
+	if win != nil {
+		onMain(func() {
+			if a.leaving || a.isQuitting() {
+				return
+			}
+			prompting = true
+			wasHidden = !win.IsVisible()
+			minimized := win.IsMinimized()
+			if wasHidden {
+				win.Show()
+			}
+			if wasHidden || !minimized {
+				win.Focus()
+				focus()
+			}
+			generation = a.showGen.Load()
+			win.FlashFrame(true)
+			owner = win.NativeHandle()
+		})
+	}
+	var once sync.Once
 	return owner, func() {
-		if owner != 0 {
-			win.FlashFrame(false)
-		}
-		a.tunAsking.Store(false)
-		a.emit()
+		once.Do(func() {
+			if prompting {
+				onMain(func() {
+					win.FlashFrame(false)
+					if wasHidden && a.showGen.Load() == generation && sameWindow() {
+						win.Hide()
+					}
+				})
+			}
+			a.tunAsking.Store(false)
+			a.emit()
+		})
 	}
 }
 

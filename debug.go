@@ -4,6 +4,9 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
+	"runtime/pprof"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,8 +44,10 @@ func (a *App) separateFromRelease() {
 // set under `mygo dev`, it runs the command written to <dir>/cmd and
 // writes "ok" or an error to <dir>/out. Commands: "shot" (the main window
 // to shot.png), "page <home|activity|providers>", "x <cell>" (expand a
-// cell, "" to collapse), "sub <route>", "tools" (the developer tools list,
-// past the first-run screen). Off otherwise.
+// cell, "" to collapse), "drawer <route>" (its node drawer, "" to put it
+// away), "sub <route>", "tools" (the developer tools list, past the
+// first-run screen), "demo" (the demo's load), "cpu <seconds>" (a CPU
+// profile to cpu.pprof). Off otherwise.
 func (a *App) debugDriver() {
 	dir := os.Getenv("MOHO_DEBUG_DIR")
 	if dir == "" || !mygo.IsDev() {
@@ -77,18 +82,70 @@ func (a *App) debugRun(dir, cmd string) string {
 			return "error: " + err.Error()
 		}
 	case "page":
-		u.win.Update(func() { u.page = arg })
+		u.win.Update(func() { u.page.Set(arg) })
 	case "x":
-		u.win.Update(func() { u.home.x, u.home.sub = arg, "" })
+		u.win.Update(func() { u.home.open(arg, "") })
 	case "sub":
-		u.win.Update(func() { u.home.x, u.home.sub = "routes", arg })
+		u.win.Update(func() { u.openRoutes(arg, "") })
+	case "drawer": // a group's node drawer; "" puts it away
+		u.win.Update(func() {
+			if arg == "" {
+				u.drawer.close()
+				return
+			}
+			u.openDrawer(arg)
+		})
 	case "tools":
 		u.win.Update(func() {
-			u.setup.on = false
-			u.page, u.home.x, u.home.sub, u.home.toolsList = "home", "mode", "", true
+			u.setup.on.Set(false)
+			u.page.Set("home")
+			u.takeGo("tools")
 		})
 	case "show":
-		a.showWindow()
+		mygo.RunOnMain(a.showWindow)
+	case "demo":
+		// The demo state, taking over, with a tick a second as the monitor
+		// sends: the same load every run, to measure frames under.
+		if u.demo.Swap(true) {
+			return "ok"
+		}
+		s := fixture()
+		s.Settings = a.settings.Get()
+		u.win.Update(func() { u.setup.on.Set(false); u.snap.Set(s); u.snapSeq++ })
+		go func() {
+			i := 0
+			for range time.Tick(time.Second) {
+				t := fixtureTick(i)
+				i++
+				u.win.Update(func() { u.tick.Set(t); u.home.pushTick(t) })
+			}
+		}()
+	case "cpu":
+		// "cpu 8" profiles the next eight seconds to cpu.pprof.
+		secs, err := strconv.Atoi(arg)
+		if err != nil {
+			return "error: " + err.Error()
+		}
+		f, err := os.Create(filepath.Join(dir, "cpu.pprof"))
+		if err != nil {
+			return "error: " + err.Error()
+		}
+		runtime.SetCPUProfileRate(500) // a frame is 16 ms; StartCPUProfile's 100 sees one sample of it
+		if err := pprof.StartCPUProfile(f); err != nil {
+			return "error: " + err.Error()
+		}
+		time.AfterFunc(time.Duration(secs)*time.Second, func() { pprof.StopCPUProfile(); _ = f.Close() })
+	case "skin":
+		u.win.Update(func() {
+			u.setOpt(func(s *settings.Settings) { skinPick(s, arg) })
+			u.snap.Update(func(s *Snapshot) { skinPick(&s.Settings, arg) })
+		})
+	case "hide":
+		mygo.RunOnMain(func() {
+			if a.win != nil {
+				a.win.Hide()
+			}
+		})
 	default:
 		return "error: unknown command"
 	}

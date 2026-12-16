@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -875,5 +876,140 @@ func TestMoveOrder(t *testing.T) {
 	p.ChangePolicy("ai", func(q *Policy) { q.Order = nil })
 	if p.ShiftOrder("ai", "a", 1) || p.MoveOrder("ai", "a", "b") {
 		t.Error("moved in an empty order")
+	}
+}
+
+// TestRestoreGroup: a template group deleted by mistake comes back with
+// its id, name and place, and its built-in services with the user's rules
+// in them; the rules handed on from its 我添加的 and the other groups stay
+// as they are.
+func TestRestoreGroup(t *testing.T) {
+	var p Plan
+	g := p.AddGroup(nil, "我的")
+	users := []UserRule{
+		{Kind: KindSuffix, Value: "yt.example", Route: "media", Service: "youtube"},
+		{Kind: KindSuffix, Value: "mine.example", Route: "media"},
+		{Kind: KindSuffix, Value: "ai.example", Route: "ai"},
+	}
+	if got := p.Restorable(); len(got) != 0 {
+		t.Fatalf("restorable before a delete: %q", got)
+	}
+	if !p.DeleteGroup(users, "media", Default) {
+		t.Fatal("media not deleted")
+	}
+	if got := p.Restorable(); !slices.Equal(got, []string{"media"}) {
+		t.Fatalf("restorable %q, want media", got)
+	}
+	if !p.RestoreGroup(users, "media") {
+		t.Fatal("media not restored")
+	}
+	all := Build(p, users)
+	var ids []string
+	for _, r := range all {
+		ids = append(ids, r.ID)
+	}
+	if want := []string{Default, Reject, "ai", "media", "dev", g, "direct"}; !slices.Equal(ids, want) {
+		t.Errorf("groups %q, want %q", ids, want)
+	}
+	media := groupOf(t, all, "media")
+	if media.Name != "流媒体" || media.Label != "" || media.Color != "--r-media" || media.Custom {
+		t.Errorf("media came back as %+v", media)
+	}
+	yt, ok := serviceIn(media, "youtube")
+	if !ok {
+		t.Fatalf("YouTube not back: %+v", media.Services)
+	}
+	if users[0].Route != "media" || !slices.ContainsFunc(yt.Rules, func(r Rule) bool { return r.Value == "yt.example" }) {
+		t.Errorf("the rule in YouTube didn't come back with it: %+v", users[0])
+	}
+	if users[1].Route != Default || users[2].Route != "ai" {
+		t.Errorf("rules that were not in a built-in service moved: %+v", users[1:])
+	}
+	if slices.ContainsFunc(p.Services, func(s ServiceConf) bool { return s.ID == "youtube" }) {
+		t.Errorf("YouTube's entry stayed: %+v", p.Services)
+	}
+	if len(p.Restorable()) != 0 || p.RestoreGroup(users, "media") {
+		t.Error("media restored twice")
+	}
+	for _, id := range []string{Default, "direct", Reject, g, "nope"} {
+		if p.RestoreGroup(users, id) {
+			t.Errorf("%s restored", id)
+		}
+	}
+	// A group of the user's took its name meanwhile: it comes back numbered,
+	// as a new group would.
+	p.DeleteGroup(users, "dev", Default)
+	p.RenameGroup(g, "开发")
+	if !p.RestoreGroup(users, "dev") || Title(groupOf(t, Build(p, users), "dev")) != "开发 2" {
+		t.Errorf("dev came back as %q", Title(groupOf(t, Build(p, users), "dev")))
+	}
+	// With none of the template's movable groups before it left, it goes
+	// after 拦截, as shipped.
+	p.DeleteGroup(users, "ai", Default)
+	if !p.RestoreGroup(users, "ai") || !slices.Equal(p.GroupOrder()[:3], []string{Default, Reject, "ai"}) {
+		t.Errorf("ai came back at %q", p.GroupOrder())
+	}
+}
+
+// TestGroupsFollowDefault: a group can leave by whatever the default route
+// uses now, keeping its own strategy for when it stops. It has no node
+// groups of its own, goes direct while the default route does, and stops
+// following when locked or sent direct by itself. The default route, 直连
+// and 拦截 can't follow. A file from before the setting reads as before.
+func TestGroupsFollowDefault(t *testing.T) {
+	var p Plan
+	p.SetStrategy("ai", ModeFixed, "jp")
+	p.ChangePolicy("ai", func(q *Policy) { q.Follow = true })
+	for _, id := range []string{Default, "direct", Reject} { // a hand-edited file
+		p.ChangePolicy(id, func(q *Policy) { q.Follow = true })
+	}
+	route := func(id string) Route {
+		all := Build(p, nil)
+		return all[slices.IndexFunc(all, func(r Route) bool { return r.ID == id })]
+	}
+	if ai := route("ai"); !ai.Follows() || ai.Direct || ai.NodeGroups() || ai.OwnExit() || ai.Policy.Mode != ModeFixed || ai.Policy.Fixed != "jp" {
+		t.Errorf("ai: %+v", ai)
+	}
+	for _, id := range []string{Default, "direct", Reject} {
+		if r := route(id); r.Follows() || CanFollow(id) {
+			t.Errorf("%s follows", id)
+		}
+	}
+	if !route(Default).NodeGroups() {
+		t.Error("the default route lost its node groups")
+	}
+	p.ChangePolicy(Default, func(q *Policy) { q.Direct = true })
+	if ai := route("ai"); !ai.Follows() || !ai.Direct || ai.NodeGroups() {
+		t.Errorf("ai while the default route goes direct: %+v", ai)
+	}
+	p.ChangePolicy(Default, func(q *Policy) { q.Direct = false })
+	p.ChangePolicy("ai", func(q *Policy) { q.Mode, q.DownloadEvery = ModeAuto, 6 })
+	if ai := route("ai"); ai.Policy.ByDownload() {
+		t.Error("a group that follows runs its own download tests")
+	}
+	p.ChangePolicy("ai", func(q *Policy) { q.Direct = true })
+	if ai := route("ai"); ai.Follows() || !ai.OwnExit() {
+		t.Errorf("going direct by itself doesn't win: %+v", ai)
+	}
+	p.ChangePolicy("ai", func(q *Policy) { q.Direct, q.Follow = false, true })
+	if !p.SetLocked("ai", true) || p.Policy("ai").Follow {
+		t.Error("the lock leaves it following")
+	}
+	if ai := route("ai"); ai.Follows() || !ai.NodeGroups() {
+		t.Errorf("ai locked: %+v", ai)
+	}
+	p.ChangePolicy("media", func(q *Policy) { q.Follow = true })
+	if p.PickNode("media", "hk"); p.Policy("media").Follow || p.Policy("media").Fixed != "hk" {
+		t.Errorf("a node picked by hand leaves it following: %+v", p.Policy("media"))
+	}
+	var old Plan
+	if err := json.Unmarshal([]byte(`{"groups":[{"id":"default"},{"id":"ai","policy":{"mode":"fixed","fixed":"jp"}}]}`), &old); err != nil {
+		t.Fatal(err)
+	}
+	if ai := groupOf(t, Build(old, nil), "ai"); ai.Follows() || !ai.NodeGroups() || ai.Policy.Mode != ModeFixed {
+		t.Errorf("an old file: %+v", ai)
+	}
+	if err := p.Check(); err != nil {
+		t.Error(err)
 	}
 }

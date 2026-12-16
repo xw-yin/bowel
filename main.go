@@ -14,6 +14,10 @@ import (
 	"github.com/oboo/moho/internal/tun"
 )
 
+// platformData moves the data folder before the app opens it: iOS keeps it
+// in the App Group folder its VPN tunnel shares (app_ios.go).
+var platformData = func() {}
+
 func main() {
 	// On Windows a copy of this program, elevated, starts TUN's core and
 	// ends it with the app (tun.Launch): before anything else, so that
@@ -23,6 +27,15 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == tun.ServiceArg {
 		os.Exit(tun.RunService(os.Args[2:]))
+	}
+	// The components, each live over sample data (ui_design_page.go): no
+	// core, no settings and no system proxy behind it, so it runs beside
+	// the app.
+	if len(os.Args) > 1 && os.Args[1] == "design" {
+		if err := runDesignPage(); err != nil {
+			log.Fatal(err)
+		}
+		return
 	}
 	// A data folder other than the user's default, for every way in.
 	if dir := os.Getenv(dataDirEnv); dir != "" {
@@ -43,6 +56,7 @@ func main() {
 	if !mygo.App.RequestSingleInstanceLock() {
 		return
 	}
+	platformData()
 	limitMemory()
 	app, err := newApp()
 	if err != nil {

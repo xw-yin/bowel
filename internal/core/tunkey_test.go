@@ -5,14 +5,15 @@ import (
 
 	"github.com/oboo/moho/internal/devnet"
 	"github.com/oboo/moho/internal/routes"
+	"gopkg.in/yaml.v3"
 )
 
 // tunKeyOf is the key of the config Android's app would build for in: the
 // device handed in as a descriptor.
 func tunKeyOf(t *testing.T, in Input) string {
 	t.Helper()
-	defer func(fd int) { TunFD = fd }(TunFD)
-	TunFD = 3
+	defer func(fd int, leaks bool) { TunFD, ipv6Leaks = fd, leaks }(TunFD, ipv6Leaks)
+	TunFD, ipv6Leaks = 3, false
 	b, err := BuildConfig(in)
 	if err != nil {
 		t.Fatal(err)
@@ -88,5 +89,59 @@ func TestTunKeyDefaults(t *testing.T) {
 	}
 	if k := TunKey([]byte("tun: [")); k == "" || k == a {
 		t.Errorf("unreadable: %q", k)
+	}
+}
+
+// TestSystemTunIPv6: the iOS tunnel takes IPv6 whatever the network has and
+// the setting says, so that none goes out beside it, and a network that gets
+// or loses IPv6 doesn't start the VPN anew. DNS keeps to what is there.
+// Android's VPN refuses IPv6 by itself and stays on IPv4.
+func TestSystemTunIPv6(t *testing.T) {
+	defer func(fd int, leaks bool) { TunFD, ipv6Leaks = fd, leaks }(TunFD, ipv6Leaks)
+	TunFD = 3
+	read := func(mode IPv6Mode, usable bool) (core, dns, addr bool, key string) {
+		t.Helper()
+		in := tunInput()
+		in.Options.IPv6, in.IPv6Usable = mode, usable
+		b, err := BuildConfig(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var c struct {
+			IPv6 bool `yaml:"ipv6"`
+			DNS  struct {
+				IPv6 bool `yaml:"ipv6"`
+			} `yaml:"dns"`
+			Tun struct {
+				Inet6 []string `yaml:"inet6-address"`
+			} `yaml:"tun"`
+		}
+		if err := yaml.Unmarshal(b, &c); err != nil {
+			t.Fatal(err)
+		}
+		return c.IPv6, c.DNS.IPv6, len(c.Tun.Inet6) > 0, TunKey(b)
+	}
+
+	ipv6Leaks = true
+	var first string
+	for _, c := range []struct {
+		mode        IPv6Mode
+		usable, dns bool
+	}{{IPv6Off, false, false}, {IPv6Auto, false, false}, {IPv6Auto, true, true}, {IPv6On, false, true}} {
+		core, dns, addr, key := read(c.mode, c.usable)
+		if !core || !addr || dns != c.dns {
+			t.Errorf("iOS, %s, usable %v: ipv6 %v, address %v, dns %v; want true, true, %v", c.mode, c.usable, core, addr, dns, c.dns)
+		}
+		if first == "" {
+			first = key
+		}
+		if key != first {
+			t.Errorf("iOS, %s, usable %v: the VPN would start anew", c.mode, c.usable)
+		}
+	}
+
+	ipv6Leaks = false
+	if core, dns, addr, _ := read(IPv6Off, false); core || dns || addr {
+		t.Errorf("Android, off: ipv6 %v, dns %v, address %v; want none", core, dns, addr)
 	}
 }

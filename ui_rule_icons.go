@@ -8,6 +8,7 @@ package main
 import (
 	"slices"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/oboo/moho/internal/i18n"
@@ -67,9 +68,9 @@ func kindIcon(kind string) *ui.SVG {
 
 // kindMark is a rule's kind in front of it: its mark, the kind in words on
 // the pointer and to assistive technology.
-func kindMark(c *ui.Context, col ui.Color, kind string) ui.Element {
+func kindMark[C style.ColorValue](col C, kind string) ui.Element {
 	name := routes.KindName(kind)
-	return ui.Icon(c, kindIcon(kind)).Size(14, 14).Shrink(0).TextColor(col).Label(name).Tooltip(name)
+	return ui.Icon(kindIcon(kind)).Style(style.Width(14), style.Height(14), style.NoShrink(true), style.TextColor(col)).Label(name).Tooltip(name)
 }
 
 // serviceSource is where service s's rules come from, as a mark and its
@@ -87,58 +88,64 @@ func serviceSource(s routes.Service) (*ui.SVG, string) {
 }
 
 // sourceMark is serviceSource as a mark, its words on the pointer.
-func sourceMark(c *ui.Context, col ui.Color, s routes.Service, size float32) ui.Element {
+func sourceMark(col style.Color, s routes.Service, size float32) ui.Element {
 	glyph, word := serviceSource(s)
-	return ui.Icon(c, glyph).Size(size, size).Shrink(0).TextColor(col).Label(word).Tooltip(word)
+	return ui.Icon(glyph).Style(style.Width(size), style.Height(size), style.NoShrink(true), style.TextColor(col)).Label(word).Tooltip(word)
 }
 
-// kindSelect chooses a rule's kind into *kind, each kind with its mark, as
-// the rules list shows them.
-func kindSelect(c *ui.Context, p *pal, kind *string) (ui.Element, bool) {
-	return kindPicker(c, p, kind, false)
+// kindSelect chooses a rule's kind into kind, each kind with its mark, as
+// the rules list shows them; changed runs after a choice that changes it.
+func kindSelect(p *pal, kind *ui.Signal[string], changed func()) ui.Element {
+	return kindPicker(p, kind, false, changed)
 }
 
 // kindPicker is kindSelect, or, inline, kindLabel: the label at the start
 // of a field, its own part of the field's box, without one of its own.
-// It reports whether a choice changed *kind.
-func kindPicker(c *ui.Context, p *pal, kind *string, inline bool) (ui.Element, bool) {
-	picked := false
+func kindPicker(p *pal, kind *ui.Signal[string], inline bool, changed func()) ui.Element {
 	kinds := routeKinds()
 	labels := routeKindLabels()
-	if !slices.Contains(kinds, *kind) {
-		*kind = ""
-	}
-	name := func(k string) string { return labels[max(0, slices.Index(kinds, k))] }
-	b := ui.ButtonBase(c)
-	if inline {
-		b.Row().AlignItems(ui.Center).Shrink(0).Gap(ctlGap).Padding(0, 8, 0, 10).Background(p.hair2).BorderWidth(0, 1, 0, 0).BorderColor(p.hair)
-		if b.Pressed() {
-			b.Background(p.hair)
-		} else if b.Hovered() {
-			b.Background(p.hover)
+	// A kind it has no choice for is none.
+	ui.Watch(func() bool { return slices.Contains(kinds, kind.Get()) }, func(known, _ bool) {
+		if !known {
+			kind.Set("")
 		}
+	})
+	name := func(k string) string { return labels[max(0, slices.Index(kinds, k))] }
+	b := ui.ButtonBase()
+	if inline {
+		b.Style(style.Direction(style.Horizontal), style.Align(style.Center), style.NoShrink(true), style.Gap(ctlGap), style.Padding(0, 8, 0, 10),
+			style.Background(p.hair2), style.BorderWidth(0, 1, 0, 0), style.BorderColor(p.hair),
+			style.Pressed(style.Background(p.hair)))
 	} else {
 		ctlFrame(b, p, ctlPlain, ctlM)
-		b.Width(140).PaddingRight(ctlPadX(ctlM) - 2)
+		b.Style(style.Width(140), style.PaddingRight(ctlPadX(ctlM)-2))
 	}
 	b.Label(i18n.T("匹配方式", "Match"))
 	b.Children(func() {
-		ui.Icon(c, kindIcon(*kind)).Size(ctlIcon, ctlIcon).Shrink(0).TextColor(p.ink2)
-		w := p.word(c, name(*kind)).FontSize(ctlFont).TextColor(p.ink).SingleLine()
+		ui.DynamicOn(kind.Get, func(k string) {
+			ui.Icon(kindIcon(k)).Style(style.Width(ctlIcon), style.Height(ctlIcon), style.NoShrink(true), style.TextColor(p.ink2))
+		})
+		w := p.wordOf(func() string { return name(kind.Get()) }).Style(style.FontSize(ctlFont), style.TextColor(p.ink), style.SingleLine(true))
 		if inline {
-			w.NoWrap()
+			w.Style(style.NoWrap(true))
 		} else {
-			w.Grow(1).Basis(0).MinWidth(0)
+			w.Style(style.Grow(1), style.Basis(0), style.MinWidth(0))
 		}
-		chevron(c, p.mute, false)
+		chevron(p.mute, false)
 	})
 	// The system's menu, as every menu here.
 	b.Menu(func(m *ui.Menu) {
+		now := kind.Peek()
 		for _, k := range kinds {
-			if m.Item(name(k)).Radio(k == *kind).Chosen() && k != *kind {
-				*kind, picked = k, true
-			}
+			m.Item(name(k)).Radio(k == now).OnClick(func() {
+				if k != kind.Peek() {
+					kind.Set(k)
+					if changed != nil {
+						changed()
+					}
+				}
+			})
 		}
 	})
-	return b, picked
+	return b
 }

@@ -25,7 +25,9 @@ package main
 
 import (
 	"slices"
+	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/oboo/moho/internal/i18n"
@@ -103,7 +105,7 @@ func draftSame(a, b routes.Policy) bool {
 }
 
 // savedPolicy is route rid's policy as the settings have it, a draft
-// aside: what is in effect.
+// aside: what is in effect. Read in a binding, it follows them.
 func (u *UI) savedPolicy(rid string) routes.Policy {
 	q := u.shownSettings().Routing.Policy(rid)
 	if q.Mode == "" {
@@ -112,51 +114,73 @@ func (u *UI) savedPolicy(rid string) routes.Policy {
 	return q
 }
 
-// draft is group rid's unapplied changes, nil if it has none. One that the
-// settings have caught up with, or whose group is gone, is forgotten here.
+// draft is group rid's unapplied changes, nil if it has none: one that the
+// settings have caught up with, or whose group is gone, is none, and is
+// dropped by the next change of the drafts (setDraft). Read in a binding,
+// it follows the drafts and the settings.
 func (u *UI) draft(rid string) *policyDraft {
-	d := u.routes.drafts[rid]
-	if d == nil {
-		return nil
-	}
-	saved := u.savedPolicy(rid)
-	if !slices.Contains(u.shownSettings().Routing.GroupOrder(), rid) || draftSame(draftOnto(saved, d.base, d.cur), saved) {
-		delete(u.routes.drafts, rid)
+	d := u.routes.drafts.Get()[rid]
+	if d == nil || u.staleDraft(rid, d) {
 		return nil
 	}
 	return d
 }
 
-// drafted says whether group rid has changes that are not applied.
+// draftNow is draft, read once.
+func (u *UI) draftNow(rid string) *policyDraft {
+	return ui.Untrack(func() *policyDraft { return u.draft(rid) })
+}
+
+// staleDraft says whether d, group rid's draft, is no draft: the settings
+// have what it changes, or the group is gone.
+func (u *UI) staleDraft(rid string, d *policyDraft) bool {
+	saved := u.savedPolicy(rid)
+	return !slices.Contains(u.shownSettings().Routing.GroupOrder(), rid) || draftSame(draftOnto(saved, d.base, d.cur), saved)
+}
+
+// setDraft makes d group rid's draft, or, nil, forgets the group's. The
+// map is made anew, without the drafts that are none any more.
+func (u *UI) setDraft(rid string, d *policyDraft) {
+	next := map[string]*policyDraft{}
+	for id, o := range u.routes.drafts.Peek() {
+		if id != rid && !ui.Untrack(func() bool { return u.staleDraft(id, o) }) {
+			next[id] = o
+		}
+	}
+	if d != nil && !ui.Untrack(func() bool { return u.staleDraft(rid, d) }) {
+		next[rid] = d
+	}
+	u.routes.drafts.Set(next)
+}
+
+// drafted says whether group rid has changes that are not applied. Read in
+// a binding, it follows them.
 func (u *UI) drafted(rid string) bool { return u.draft(rid) != nil }
 
 // draftPolicy changes group rid's nodes in its draft, which begins here if
 // there is none. Nothing reaches the settings or the core until applyDraft.
 func (u *UI) draftPolicy(rid string, fn func(*routes.Policy)) {
-	saved := u.savedPolicy(rid)
-	d := u.draft(rid)
-	if d == nil {
+	saved := ui.Untrack(func() routes.Policy { return u.savedPolicy(rid) })
+	var d *policyDraft
+	if old := u.draftNow(rid); old == nil {
 		d = &policyDraft{base: clonePolicy(saved), cur: clonePolicy(saved)}
 	} else {
 		// From the policy there is now: what changed under the draft is
 		// no longer the draft's to put back.
-		d = &policyDraft{base: clonePolicy(saved), cur: draftOnto(saved, d.base, d.cur)}
+		d = &policyDraft{base: clonePolicy(saved), cur: draftOnto(saved, old.base, old.cur)}
 	}
 	fn(&d.cur)
-	if u.routes.drafts == nil {
-		u.routes.drafts = map[string]*policyDraft{}
-	}
-	u.routes.drafts[rid] = d
-	u.draft(rid) // gone again if this took the last change back
+	u.setDraft(rid, d) // none if this took the last change back
 }
 
 // undraft takes back part of group rid's draft: fn is given the policy the
 // draft began from and the draft's, to make the second as the first where
 // it should no longer differ.
 func (u *UI) undraft(rid string, fn func(base routes.Policy, cur *routes.Policy)) {
-	if d := u.draft(rid); d != nil {
+	if old := u.draftNow(rid); old != nil {
+		d := &policyDraft{base: clonePolicy(old.base), cur: clonePolicy(old.cur)}
 		fn(d.base, &d.cur)
-		u.draft(rid)
+		u.setDraft(rid, d)
 	}
 }
 
@@ -184,86 +208,104 @@ func (u *UI) undraftScope(rid string) {
 }
 
 // discardDraft forgets group rid's unapplied changes.
-func (u *UI) discardDraft(rid string) {
-	delete(u.routes.drafts, rid)
-}
+func (u *UI) discardDraft(rid string) { u.setDraft(rid, nil) }
 
 // applyDraft puts group rid's draft in the settings, in one change: the
 // one reload of the core's config. The draft's fields go on the policy
 // the settings have when the change is made, which may be newer than the
-// one the page shows. If the change fails, the draft is back.
+// one the page shows. If the change fails, the draft is back. It is
+// changeRouting, but for that.
 func (u *UI) applyDraft(rid string) {
-	d := u.draft(rid)
+	d := u.draftNow(rid)
 	if d == nil {
+		if u.routes.drafts.Peek()[rid] != nil { // one that is none any more: forgotten
+			u.setDraft(rid, nil)
+		}
 		return
 	}
 	base, cur := clonePolicy(d.base), clonePolicy(d.cur)
-	delete(u.routes.drafts, rid)
+	u.setDraft(rid, nil)
 	fn := func(s *settings.Settings) {
 		s.Routing.ChangePolicy(rid, func(q *routes.Policy) { *q = draftOnto(*q, base, cur) })
 	}
-	next := u.shownSettings().Clone()
+	next := u.settingsNow().Clone()
 	fn(&next)
-	u.set.over = &next
-	u.set.seq++
+	u.over.Set(&next)
+	u.overSeq++
 	if u.app == nil {
 		return
 	}
-	seq := u.set.seq
+	seq := u.overSeq
 	go func() {
 		err := u.app.updateSettings(fn)
 		saved := u.app.settings.Get()
 		u.win.Update(func() {
-			u.snap.Settings = saved
-			if u.set.seq == seq {
-				u.set.over = nil
+			u.snap.Update(func(s *Snapshot) { s.Settings = saved })
+			if u.overSeq == seq {
+				u.over.Set(nil)
 			}
 			if err != nil {
-				u.toasts = append(u.toasts, err.Error())
-				if u.routes.drafts[rid] == nil { // not over a draft begun since
-					if u.routes.drafts == nil {
-						u.routes.drafts = map[string]*policyDraft{}
-					}
-					u.routes.drafts[rid] = &policyDraft{base: base, cur: cur}
+				u.toasts.Update(func(m []string) []string { return append(m, err.Error()) })
+				if u.routes.drafts.Peek()[rid] == nil { // not over a draft begun since
+					u.setDraft(rid, &policyDraft{base: base, cur: cur})
 				}
 			}
 		})
 	}()
 }
 
-// draftBar is under a group's strategy while its nodes have changes that
-// are not applied: what applying costs, and 放弃 and 应用. Both are
-// buttons, reached and pressed from the keyboard or a remote as any other.
-func (u *UI) draftBar(c *ui.Context, p *pal, rid string) {
-	if !u.drafted(rid) {
-		return
-	}
-	ui.Row(c.Key("draft:"+rid)).Shrink(0).Gap(space3).Padding(space3, paneX).AlignItems(ui.Center).
-		Background(p.sheet).BorderWidth(1, 0, 0, 0).BorderColor(p.hair).Children(func() {
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, i18n.T("节点的更改还没有应用", "Node changes not applied yet")).FontSize(12.5).FontWeight(600).TextColor(p.ink)
-			ui.Text(c, i18n.T("应用时会重新加载一次内核配置，所有经过代理节点的连接会断开一次，其他路由组的也一样。",
-				"Applying reloads the core's config once, which drops every connection through a proxy node once, in the other route groups too.")).
-				FontSize(11.5).TextColor(p.mute)
+// draftCost is what applying a draft does, said before it is pressed.
+func draftCost() string {
+	return i18n.T("应用时会重新加载一次内核配置，所有经过代理节点的连接会断开一次，其他路由组的也一样。",
+		"Applying reloads the core's config once, which drops every connection through a proxy node once, in the other route groups too.")
+}
+
+// draftButtons are 放弃 and 应用, h high.
+func (u *UI) draftButtons(p *pal, rid string, h float32) {
+	button(p, i18n.T("放弃更改", "Discard"), ctlPlain, h).Key("discard").Style(style.NoShrink(true)).
+		Tooltip(i18n.T("放弃这些更改，回到正在生效的设置", "Drop these changes and go back to what is in effect")).
+		OnClick(func() { u.discardDraft(rid) })
+	button(p, i18n.T("应用更改", "Apply"), ctlPrimary, h).Key("apply").Style(style.NoShrink(true)).
+		Tooltip(i18n.T("应用这些更改：经过代理节点的连接会断开一次", "Apply these changes: connections through proxy nodes are dropped once")).
+		OnClick(func() { u.applyDraft(rid) })
+}
+
+// draftActions is at the end of a group's tabs on a desktop while its
+// nodes have changes that are not applied. The tabs' row is as high
+// without it, so the nodes don't move from under the pointer as the first
+// change is made.
+func (u *UI) draftActions(p *pal, rid string) {
+	ui.Show(u.drafting(rid), func() {
+		ui.Row().Key("draft:"+rid).Style(style.Gap(space2), style.Align(style.Center), style.AlignSelf(style.Start), style.Shrink(1), style.MinWidth(0)).Children(func() {
+			ui.Text(i18n.T("应用后，连接会断开一次", "Applying drops connections once")).Style(style.FontSize(textMeta), style.TextColor(p.mute), style.SingleLine(true), style.Shrink(1), style.MinWidth(0)).Tooltip(draftCost())
+			u.draftButtons(p, rid, ctlS)
 		})
-		button(c.Key("draft-discard"), p, i18n.T("放弃更改", "Discard"), ctlPlain, ctlM).Shrink(0).
-			Tooltip(i18n.T("放弃这些更改，回到正在生效的设置", "Drop these changes and go back to what is in effect")).
-			OnClick(func() { u.discardDraft(rid) })
-		button(c.Key("draft-apply"), p, i18n.T("应用更改", "Apply"), ctlPrimary, ctlM).Shrink(0).
-			Tooltip(i18n.T("应用这些更改：经过代理节点的连接会断开一次", "Apply these changes: connections through proxy nodes are dropped once")).
-			OnClick(func() { u.applyDraft(rid) })
+	})
+}
+
+// draftBar is the same on a phone, under the group's nodes: what applying
+// costs, and 放弃 and 应用. Both are buttons, reached and pressed from the
+// keyboard or a remote as any other.
+func (u *UI) draftBar(p *pal, rid string) {
+	ui.Show(u.drafting(rid), func() {
+		ui.Row().Key("draft:"+rid).Style(style.NoShrink(true), style.Gap(space3), style.Padding(space3, paneX), style.Align(style.Center), style.Background(p.sheet), style.BorderColor(p.hair), ruleT(p)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(2)).Children(func() {
+				ui.Text(i18n.T("节点的更改还没有应用", "Node changes not applied yet")).Style(style.FontSize(textBody), style.FontWeight(600), style.TextColor(p.ink))
+				ui.Text(draftCost()).
+					Style(style.FontSize(textMeta), style.TextColor(p.mute))
+			})
+			u.draftButtons(p, rid, ctlM)
+		})
 	})
 }
 
 // draftMark is beside a group's name in the list while it has changes
 // that are not applied.
-func (u *UI) draftMark(c *ui.Context, p *pal, rid string) {
-	if !u.drafted(rid) {
-		return
-	}
-	ui.Text(c.Key("draft-mark"), i18n.T("未应用", "Unapplied")).FontSize(10.5).FontWeight(600).TextColor(p.ink2).NoWrap().Shrink(0).
-		Padding(1, 5).Radius(p.r(4)).Background(p.warn.Alpha(.22)).
-		Tooltip(i18n.T("这个路由组的节点有更改还没有应用，打开它来应用或放弃", "This group's nodes have changes not applied yet: open it to apply or discard them"))
+func (u *UI) draftMark(p *pal, rid string) {
+	ui.Show(u.drafting(rid), func() {
+		ui.Text(i18n.T("未应用", "Unapplied")).Key("draft-mark").Style(style.FontSize(textLabel), style.FontWeight(600), style.TextColor(p.ink2), style.NoWrap(true), style.NoShrink(true), style.Padding(1, 5), style.Radius(p.r(radiusTag)), style.Background(p.warn.Alpha(.22))).
+			Tooltip(i18n.T("这个路由组的节点有更改还没有应用，打开它来应用或放弃", "This group's nodes have changes not applied yet: open it to apply or discard them"))
+	})
 }
 
 // orderDrag is a node of a group's order being dragged to another's place.
@@ -271,83 +313,72 @@ type orderDrag struct{ rid, node string }
 
 // sortsOrder makes row b, node name of group rid's order, the place of a
 // node of that order dragged to it. mark, called among the row's children,
-// draws the edge the dragged node would come in at.
-func (u *UI) sortsOrder(c *ui.Context, p *pal, b ui.Element, rid, name string, order []string) (mark func()) {
-	if d, ok := ui.Drop[orderDrag](b); ok && d.rid == rid && d.node != name {
-		u.draftPolicy(rid, func(q *routes.Policy) { q.MoveOrder(d.node, name) })
-	}
-	d, over := ui.DragOver[orderDrag](b)
-	return func() {
-		if !over || d.rid != rid || d.node == name {
-			return
-		}
-		line := ui.Box(c.Key("drop")).Absolute().Left(0).Right(0).Height(2).Radius(1).Background(p.accentLine).IgnoreInput(true).AccessHidden(true)
-		if slices.Index(order, d.node) < slices.Index(order, name) {
-			line.Bottom(0)
-		} else {
-			line.Top(0)
-		}
-	}
+// draws the edge the dragged node would come in at. order is the order as
+// the row is made.
+func (u *UI) sortsOrder(p *pal, b ui.Element, rid, name string, order []string) (mark func()) {
+	sortsByKey(b, func(by int) { u.shiftOrder(rid, name, by) })
+	return sortsRow(p, b, func(d orderDrag) bool { return d.rid == rid && d.node != name },
+		func(d orderDrag) bool { return slices.Index(order, d.node) < slices.Index(order, name) },
+		func(d orderDrag) { u.draftPolicy(rid, func(q *routes.Policy) { q.MoveOrder(d.node, name) }) })
 }
 
 // orderGrip is the handle row b of group rid's order is dragged by: the
 // row's left edge, as a group's (groupGrip). While it drags, the row fades
 // where it was.
-func (u *UI) orderGrip(c *ui.Context, p *pal, b ui.Element, rid, name string) ui.Element {
-	g := ui.Column(c.Key("grip")).Absolute().Left(0).Top(0).Bottom(0).Width(orderGripW).Padding(0, 0, 0, 1).Justify(ui.Center).AlignItems(ui.Start).
-		Drag(orderDrag{rid, name}).Cursor(ui.CursorGrab).Tooltip(i18n.T("拖动调整顺序", "Drag to reorder")).AccessHidden(true)
-	col := p.faint
-	if b.Hovered() || g.Hovered() || g.Dragging() {
-		col = p.ink2
-	}
-	if g.Dragging() {
-		b.Opacity(.35)
-		g.Cursor(ui.CursorGrabbing)
-	}
-	return g.Children(func() { grip(c, col, 8) })
+func (u *UI) orderGrip(p *pal, b ui.Element, rid, name string) ui.Element {
+	return dragGrip(p, b, orderDrag{rid, name}, orderGripW(), 5)
 }
 
 // orderGripW is how wide a row's handle is: the row's inset and its place.
-const orderGripW = nodeRowX + 14
+func orderGripW() float32 { return nodeX() + 14 }
 
-// orderKey names a button of a row of an order: "up" or "down" of node in
-// group rid.
+// orderKey names a button of a row of an order: "up", "down" or, on a phone
+// with no room for them, "grip" of node in group rid.
 func orderKey(rid, node, what string) string { return rid + "\x00" + node + "\x00" + what }
 
 // focusOrder gives the keyboard focus to button what of node's row in
 // group rid's order, once that button is there to take it: a row that
-// moved is another element of the list, built where it now is in the frame
-// after the one its button was pressed in, and it can take the focus only
-// in the frame after that (takesOrderFocus).
+// moved may be made anew where it now is (takesOrderFocus).
 func (u *UI) focusOrder(rid, node, what string) {
-	u.routes.orderFocus, u.routes.orderFocusFrames = orderKey(rid, node, what), 12
+	u.routes.orderFocus.Set(orderKey(rid, node, what))
 }
 
 // takesOrderFocus gives button b, what of node's row in group rid's order,
-// the focus focusOrder asked for it: in each frame until it has it, asking
-// for the next frame meanwhile, and for no more frames than focusOrder
-// allows, so that a button that cannot take it does not keep the window
-// drawing.
-func (u *UI) takesOrderFocus(c *ui.Context, b ui.Element, rid, node, what string) {
+// the focus focusOrder asked for it: after the change that moved it is
+// laid out, as it is made or as it is asked.
+func (u *UI) takesOrderFocus(b ui.Element, rid, node, what string) {
+	c := ui.Current()
 	r := &u.routes
-	if r.orderFocus != orderKey(rid, node, what) {
-		return
-	}
-	if b.Focused() || r.orderFocusFrames <= 0 {
-		r.orderFocus, r.orderFocusFrames = "", 0
-		return
-	}
-	b.Focus()
-	r.orderFocusFrames--
-	c.Invalidate()
+	key := orderKey(rid, node, what)
+	ui.Watch(func() bool { return r.orderFocus.Get() == key }, func(asked, _ bool) {
+		if !asked {
+			return
+		}
+		// The list makes the row moved anew as it lays it out, after the
+		// button asked first took the focus: the ask stays a moment, for
+		// the new one to take it too.
+		c.Post(func() {
+			if b.Valid() && r.orderFocus.Peek() == key {
+				b.Focus()
+			}
+		})
+		c.After(orderFocusFor, func() {
+			if r.orderFocus.Peek() == key {
+				r.orderFocus.Set("")
+			}
+		})
+	})
 }
+
+// orderFocusFor is how long focusOrder's ask lasts.
+const orderFocusFor = 200 * time.Millisecond
 
 // shiftOrder moves node by places in group rid's order, in its draft, and
 // keeps the focus on the row: on the button pressed, or on the other one
 // where the row came to an end of the list and that button is gone.
 func (u *UI) shiftOrder(rid, node string, by int) {
 	u.draftPolicy(rid, func(q *routes.Policy) { q.ShiftOrder(node, by) })
-	order := u.policy(rid).Order
+	order := u.policyNow(rid).Order
 	what := "up"
 	if by > 0 {
 		what = "down"

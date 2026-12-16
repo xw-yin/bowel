@@ -2,7 +2,6 @@ package gl
 
 import (
 	"fmt"
-	"math"
 	"runtime"
 	"strings"
 	"sync"
@@ -20,6 +19,10 @@ var (
 	glGetString             func(name uint32) uintptr
 	glGetError              func() uint32
 	glGetIntegerv           func(name uint32, data *int32)
+	glFinish                func()
+	glProgramParameteri     func(program, name uint32, v int32)
+	glGetProgramBinary      func(program uint32, size int32, length *int32, format *uint32, binary unsafe.Pointer)
+	glProgramBinary         func(program, format uint32, binary unsafe.Pointer, length int32)
 	glCreateShader          func(typ uint32) uint32
 	glShaderSource          func(shader uint32, count int32, sources **byte, lengths *int32)
 	glCompileShader         func(shader uint32)
@@ -101,6 +104,10 @@ func load() error {
 		gl(&glGetString, "glGetString")
 		gl(&glGetError, "glGetError")
 		gl(&glGetIntegerv, "glGetIntegerv")
+		gl(&glFinish, "glFinish")
+		gl(&glProgramParameteri, "glProgramParameteri")
+		gl(&glGetProgramBinary, "glGetProgramBinary")
+		gl(&glProgramBinary, "glProgramBinary")
 		gl(&glCreateShader, "glCreateShader")
 		gl(&glShaderSource, "glShaderSource")
 		gl(&glCompileShader, "glCompileShader")
@@ -158,42 +165,16 @@ func load() error {
 		gl(&glCheckFramebufferState, "glCheckFramebufferStatus")
 		gl(&glDeleteFramebuffers, "glDeleteFramebuffers")
 		gl(&glBlitFramebuffer, "glBlitFramebuffer")
-		if runtime.GOARCH == "arm" {
-			softFloatArgs(gl)
-		}
 		if len(missing) > 0 {
 			errLoad = fmt.Errorf("gl: libGLESv3 lacks %s", strings.Join(missing, ", "))
 			return
 		}
+		if runtime.GOARCH == "arm" {
+			softFloatArgs(gl)
+		}
 		errLoad = loadEGL()
 	})
 	return errLoad
-}
-
-// softFloatArgs registers the functions taking floats again for 32-bit
-// ARM, passing each float's bits as an integer. Android's armeabi-v7a
-// libraries take floats in the core registers (softfp), while purego,
-// under Go's hard-float GOARM=7, puts them in the VFP ones: the library
-// read zeros, glClearColor cleared to transparent and glUniform2f scaled
-// every vertex to the origin, so the window showed nothing (a Mali-G52
-// television, Android 10).
-func softFloatArgs(gl func(f any, name string)) {
-	var clearColor func(r, g, b, a uint32)
-	var uniform2f func(location int32, x, y uint32)
-	var uniform1f func(location int32, v uint32)
-	gl(&clearColor, "glClearColor")
-	gl(&uniform2f, "glUniform2f")
-	gl(&uniform1f, "glUniform1f")
-	if clearColor == nil || uniform2f == nil || uniform1f == nil {
-		return
-	}
-	glClearColor = func(r, g, b, a float32) {
-		clearColor(math.Float32bits(r), math.Float32bits(g), math.Float32bits(b), math.Float32bits(a))
-	}
-	glUniform2f = func(location int32, x, y float32) {
-		uniform2f(location, math.Float32bits(x), math.Float32bits(y))
-	}
-	glUniform1f = func(location int32, v float32) { uniform1f(location, math.Float32bits(v)) }
 }
 
 func currentContext() uintptr {
@@ -245,6 +226,9 @@ func versionString() string { return goString(glGetString(glVersion)) }
 // rendererString names the current context's renderer.
 func rendererString() string { return goString(glGetString(glRenderer)) }
 
+// RendererName names the GPU of the current context, as its driver does.
+func RendererName() string { return rendererString() }
+
 // setShaderSource sets the source of a shader.
 func setShaderSource(s uint32, src string) {
 	b := append([]byte(src), 0)
@@ -270,3 +254,14 @@ func infoLog(obj uint32, get func(uint32, uint32, *int32), read func(uint32, int
 
 // uploadElement is for browsers' video elements, which Android has none of.
 func uploadElement(uintptr) bool { return false }
+
+// classPrograms has batches draw with the programs of their classes
+// (classSets). Phones' GPUs are what they are for.
+const classPrograms = true
+
+// dualSource has the shaders write a second color, the alpha of each
+// channel, where the driver blends with one: glyphs antialiased by
+// subpixel need it, and no others do.
+// Android draws none (internal/text's textParams), and a phone's or a
+// TV's GPU pays for the second color at every pixel of everything else.
+const dualSource = false

@@ -35,6 +35,9 @@ const NodeSep = "​‹"
 // ProbeGroup is the selector the location probe points at a node.
 const ProbeGroup = "MOHO-PROBE"
 
+// ProbeListener is the listener that leaves by ProbeGroup.
+const ProbeListener = "moho-probe"
+
 // ProviderRef is an enabled provider and its file.
 type ProviderRef struct {
 	ID   string
@@ -218,7 +221,11 @@ func BuildConfig(in Input) ([]byte, error) {
 	// addresses while IPv6 is off (the dns section's ipv6), so that apps
 	// keep to IPv4 as they did. Off, IPv6 isn't probed, so whether this
 	// network has it is unknown here; without it nothing more gets out.
-	coreIPv6 := ipv6 || ipv6Leaks && in.Tun && in.locks()
+	// The iOS tunnel takes IPv6 whatever the network has (TunFD, where
+	// IPv6 leaks): it is set up once, before the app knows of a network
+	// changed while it sleeps, and the core reads what it is handed.
+	systemTunIPv6 := TunFD > 0 && ipv6Leaks
+	coreIPv6 := ipv6 || ipv6Leaks && in.Tun && (systemTunIPv6 || in.locks())
 	dev := in.Dev
 	// The core ignores rules outside rule mode, and with them the way to
 	// this machine's own networks; see rulesFor.
@@ -240,6 +247,7 @@ func BuildConfig(in Input) ([]byte, error) {
 		"disable-keep-alive":  o.DisableKeepAlive,
 		"profile":             map[string]any{"store-selected": true},
 		"geodata-mode":        true,
+		"geodata-loader":      "memconservative",
 		"geo-auto-update":     o.GeoAutoUpdate,
 		"geo-update-interval": o.GeoUpdateInterval,
 		"geox-url":            map[string]any{"geoip": o.GeoIPURL, "geosite": o.GeoSiteURL, "mmdb": o.MMDBURL},
@@ -366,7 +374,12 @@ func BuildConfig(in Input) ([]byte, error) {
 	}
 	var entries []any
 	for _, e := range in.Entries {
-		g := map[string]any{"name": EntryGroup(e.ID), "hidden": true, "use": []string{providerName(e.Provider)}}
+		// A group the core finds no node in is given COMPATIBLE, which goes
+		// direct: while the entry's subscription hasn't come in, or once its
+		// node is gone from it, this machine would dial the landing itself
+		// (#481). empty-fallback names what the group is then, without
+		// REJECT being a member a select would start on.
+		g := map[string]any{"name": EntryGroup(e.ID), "hidden": true, "use": []string{providerName(e.Provider)}, "empty-fallback": "REJECT"}
 		full := make([]string, len(e.Nodes))
 		for i, n := range e.Nodes {
 			full[i] = n + NodeSep + e.Provider
@@ -375,6 +388,7 @@ func BuildConfig(in Input) ([]byte, error) {
 		case len(full) == 0:
 			g["type"], g["proxies"] = "select", []string{"REJECT"}
 			delete(g, "use")
+			delete(g, "empty-fallback")
 		case e.Fastest:
 			g["type"], g["filter"], g["url"], g["interval"], g["lazy"] = "url-test", exactly(full), in.TestURL, o.URLTestInterval, true
 			// The same tolerance the route groups get: without it the core moves
@@ -443,7 +457,7 @@ func BuildConfig(in Input) ([]byte, error) {
 	cfg["proxy-groups"] = groups
 	cfg["rules"] = rules
 	listeners := []any{map[string]any{
-		"name": "moho-probe", "type": "mixed", "listen": "127.0.0.1", "port": in.ProbePort, "proxy": ProbeGroup,
+		"name": ProbeListener, "type": "mixed", "listen": "127.0.0.1", "port": in.ProbePort, "proxy": ProbeGroup,
 	}}
 	// A provider's own routing has none of the route groups: there a port
 	// names one of the config's own groups. One that names nothing that is
@@ -490,6 +504,10 @@ func BuildConfig(in Input) ([]byte, error) {
 			// and DNS are the ones VpnService gave the device.
 			tun["stack"], tun["mtu"] = "gvisor", 1500
 			tun["inet4-address"] = []string{"198.18.0.1/30"}
+			if systemTunIPv6 {
+				// What PacketTunnelProvider.swift gives the device.
+				tun["inet6-address"] = []string{"fdfe:dcba:9876::1/126"}
+			}
 			tun["dns-hijack"] = []string{"any:53"}
 		}
 		if len(dev.TunExclude) > 0 {
@@ -685,9 +703,25 @@ const (
 // templateRouting is the groups and rules of Moho's own route groups.
 func templateRouting(in Input, o Options, dev devnet.Overlay, cfg map[string]any, use []string, withNodes func(map[string]any, ...string) map[string]any) ([]any, []string, error) {
 	var groups []any
+	var def routes.Route
+	for _, r := range in.Routes {
+		if r.ID == routes.Default {
+			def = r
+		}
+	}
+	if def.Name == "" {
+		return nil, nil, errors.New(i18n.T("模板里没有默认路由", "The template has no default route"))
+	}
 	for _, r := range in.Routes {
 		if r.OwnExit() {
 			groups = append(groups, map[string]any{"name": routes.Group(r), "type": "select", "proxies": []string{"DIRECT"}})
+		}
+		if r.Follows() {
+			to := routes.Group(def)
+			if def.Direct {
+				to = "DIRECT"
+			}
+			groups = append(groups, map[string]any{"name": routes.Group(r), "type": "select", "proxies": []string{to}})
 		}
 		if !r.NodeGroups() {
 			continue
@@ -809,15 +843,6 @@ func templateRouting(in Input, o Options, dev devnet.Overlay, cfg map[string]any
 		top, section := deviceRules(in, held, guard)
 		mine = append(top, mine...)
 		rest = slices.Concat(rest[:devAt], section, rest[devAt:])
-	}
-	var def routes.Route
-	for _, r := range in.Routes {
-		if r.ID == routes.Default {
-			def = r
-		}
-	}
-	if def.Name == "" {
-		return nil, nil, errors.New(i18n.T("模板里没有默认路由", "The template has no default route"))
 	}
 	match := routes.Group(def)
 	if def.Direct {
@@ -1060,6 +1085,7 @@ func exitOf(all []routes.Route, id string, guard bool) (string, bool) {
 		case r.Reject:
 			return "REJECT", true
 		case r.OwnExit(): // DIRECT, by its own group
+		case r.Follows(): // the default route's way, by its own group
 		case r.Direct:
 			return "DIRECT", true
 		}

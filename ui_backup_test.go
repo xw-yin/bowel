@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/oboo/moho/internal/i18n"
-	"github.com/oboo/moho/internal/settings"
 )
 
 // TestBackupRows: 备份与恢复 holds the configuration's rows and the WebDAV
@@ -17,8 +16,7 @@ func TestBackupRows(t *testing.T) {
 	defer i18n.Set("zh")
 	for _, lang := range i18n.Languages {
 		i18n.Set(lang)
-		u := fixtureUI()
-		u.snap.Settings = settings.Defaults.Clone()
+		u := snapUI()
 		tt := ui.NewTesterWith(u.settingsView, 760, 900, ui.TesterOptions{})
 		tt.Advance(time.Second)
 		if err := tt.Click(i18n.T("备份与恢复", "Backup & restore")); err != nil {
@@ -40,8 +38,8 @@ func TestBackupRows(t *testing.T) {
 		if tt.HasText(undo) {
 			t.Errorf("%s: undo is offered with nothing to undo", lang)
 		}
-		u.snap.CanUndoImport = true
-		tt.Frame()
+		u.editSnap(func(s *Snapshot) { s.CanUndoImport = true })
+		tt.Advance(time.Second)
 		if !tt.HasText(undo) {
 			t.Errorf("%s: undo is not offered", lang)
 		}
@@ -51,5 +49,6 @@ func TestBackupRows(t *testing.T) {
 		if lang == "zh" || lang == "en" {
 			shot(t, tt, "settings-backup-"+lang)
 		}
+		noUntracked(t, tt)
 	}
 }

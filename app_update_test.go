@@ -13,10 +13,13 @@ import (
 )
 
 // fakeUpdates replaces what installs updates, and reports each relaunch.
+// The system it runs on can take any update: a Linux running the tests
+// may have no GTK 4.
 func fakeUpdates(t *testing.T) chan struct{} {
 	t.Helper()
-	saved, settle := osUpdate, updateSettle
-	t.Cleanup(func() { osUpdate, updateSettle = saved, settle })
+	saved, settle, blocked := osUpdate, updateSettle, updateBlocked
+	t.Cleanup(func() { osUpdate, updateSettle, updateBlocked = saved, settle, blocked })
+	updateBlocked = func() string { return "" }
 	relaunched := make(chan struct{}, 1)
 	osUpdate.relaunch = func() { relaunched <- struct{}{} }
 	return relaunched
@@ -415,4 +418,67 @@ func TestChangelogHasThisVersion(t *testing.T) {
 		}
 	}
 	t.Errorf("CHANGELOG.md has no section for %s", cfg.Version)
+}
+
+// TestUpdateWaitsForGTK: on a Linux whose GTK is older than the update
+// needs, starting the update installs nothing and says why; it installs
+// once the system has it.
+func TestUpdateWaitsForGTK(t *testing.T) {
+	fakeUpdates(t)
+	saved := updateBlocked
+	t.Cleanup(func() { updateBlocked = saved })
+	have := gtkFound{minor: 8, micro: 3, gtk4: true, gtk3: true}
+	updateBlocked = func() string { return gtkTooOld(have) }
+	a := updateApp(t)
+	installed := 0
+	offer(a, func(context.Context, func(int64, int64)) error { installed++; return nil })
+	a.startUpdate()
+	v := a.updateView()
+	if installed != 0 || v == nil || v.Status != updateFailed || !strings.Contains(v.Error, "4.14") || !strings.Contains(v.Error, "4.8.3") {
+		t.Fatalf("GTK 4.8.3: installed %d times, view %+v", installed, v)
+	}
+	if a.upd.done != nil {
+		t.Fatal("GTK 4.8.3: a download started")
+	}
+	have = gtkFound{minor: 14, micro: 2, gtk4: true}
+	a.startUpdate()
+	waitDone(t, a)
+	if v := a.updateView(); installed != 1 || v == nil || v.Status != updateReady {
+		t.Fatalf("GTK 4.14.2: installed %d times, view %+v", installed, v)
+	}
+}
+
+// TestGTKInstalled: the version is read off the libraries' names, the
+// newest of them, and a system without GTK 4 in the usual places is
+// blocked only where GTK 3 is there to show they are the usual places.
+func TestGTKInstalled(t *testing.T) {
+	lib := func(names ...string) []string {
+		dir := t.TempDir()
+		for _, n := range names {
+			if err := os.WriteFile(filepath.Join(dir, n), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return []string{filepath.Join(dir, "none"), dir}
+	}
+	for _, c := range []struct {
+		files   []string
+		want    gtkFound
+		blocked bool
+	}{
+		{[]string{"libgtk-4.so", "libgtk-4.so.1", "libgtk-4.so.1.2400.1", "libgtk-3.so.0.2420.32"}, gtkFound{24, 1, true, true}, false},
+		{[]string{"libgtk-4.so.1.1400.2"}, gtkFound{14, 2, true, false}, false},
+		{[]string{"libgtk-4.so.1.800.3", "libgtk-3.so.0"}, gtkFound{8, 3, true, true}, true},
+		{[]string{"libgtk-4.so.1.600.9", "libgtk-4.so.1.1200.1"}, gtkFound{12, 1, true, false}, true},
+		{[]string{"libgtk-3.so.0.2409.32"}, gtkFound{gtk3: true}, true},
+		{nil, gtkFound{}, false},
+	} {
+		got := gtkInstalled(lib(c.files...))
+		if got != c.want {
+			t.Errorf("%q: %+v, want %+v", c.files, got, c.want)
+		}
+		if why := gtkTooOld(got); (why != "") != c.blocked {
+			t.Errorf("%q: blocked %q, want blocked %v", c.files, why, c.blocked)
+		}
+	}
 }

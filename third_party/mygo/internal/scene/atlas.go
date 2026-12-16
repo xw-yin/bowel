@@ -69,18 +69,63 @@ func (a *Atlas) Changes(gen, version uint64) (rects []image.Rectangle, full bool
 	if len(a.log) == 0 || a.log[0].version > version+1 {
 		return nil, true
 	}
-	var union image.Rectangle
 	for _, c := range a.log {
 		if c.version > version {
 			rects = append(rects, c.r)
-			union = union.Union(c.r)
 		}
 	}
-	// Many small uploads cost more than one larger one.
 	if len(rects) > 32 {
-		return []image.Rectangle{union}, false
+		rects = joinNear(rects, a.BPP)
 	}
 	return rects, false
+}
+
+// joinSlack is how many pixels a join may add to those of the two
+// rectangles it joins, to save an upload: 64 KB of an atlas of masks, a
+// byte a pixel, and 256 KB of one of colors, four. Timed on Android's
+// emulator, an upload costs about a millisecond however small, as much as
+// 64 KB to 250 KB do.
+const joinSlack = 1 << 16
+
+// joinWorth is how many bytes uploading apart has to save for each upload
+// more than the one: by the same timing, where a megabyte costs 4 ms to
+// 15 ms, 256 KB cost no less than an upload does, so that what is
+// uploaded apart is never slower than the one rectangle was.
+const joinWorth = 1 << 18
+
+// joinNear joins the rectangles lying near each other, as the bitmaps
+// put side by side on a shelf do, and those on shelves next to each
+// other: many small uploads cost more than one larger one, while a join
+// adds no more than joinSlack pixels to those of the two it joins. The
+// rectangle around them all is most of the atlas when a frame puts
+// bitmaps on several shelves, the lasting ones at the top and the
+// transient ones at the bottom; it is still what is uploaded, as it was
+// before, where more than 32 rectangles are left apart, as no more than
+// 32 are uploaded apart, and where apart they would not save joinWorth
+// bytes, at bpp a pixel, for each upload more than the one.
+func joinNear(rects []image.Rectangle, bpp int) []image.Rectangle {
+	slices.SortFunc(rects, func(a, b image.Rectangle) int {
+		return cmp.Or(cmp.Compare(a.Min.Y, b.Min.Y), cmp.Compare(a.Min.X, b.Min.X),
+			cmp.Compare(a.Max.Y, b.Max.Y), cmp.Compare(a.Max.X, b.Max.X))
+	})
+	all, out := rects[0], rects[:1]
+	for _, r := range rects[1:] {
+		all = all.Union(r)
+		last := &out[len(out)-1]
+		if u := last.Union(r); u.Dx()*u.Dy()-last.Dx()*last.Dy()-r.Dx()*r.Dy() <= joinSlack {
+			*last = u
+			continue
+		}
+		out = append(out, r)
+	}
+	saved := all.Dx() * all.Dy()
+	for _, r := range out {
+		saved -= r.Dx() * r.Dy()
+	}
+	if len(out) > 32 || saved*bpp <= (len(out)-1)*joinWorth {
+		return append(out[:0], all)
+	}
+	return out
 }
 
 // Alloc reserves a lasting w×h rectangle, keeping a pixel of padding to its
@@ -101,29 +146,47 @@ func (a *Atlas) alloc(shelves *[]shelf, up bool, w, h int) (x, y int, ok bool) {
 	if pw > a.W || ph > a.H {
 		return 0, 0, false
 	}
+	maxH := ph + ph/4 + 2
+	if ph >= 128 && pw*2 <= ph {
+		// Tall narrow strips (such as tiled vertical edges) waste almost an
+		// entire atlas row if each distinct height opens its own shelf; pack
+		// them side-by-side into an existing taller shelf up to 4x their height.
+		maxH = ph * 4
+	}
 	best := -1
 	for i, s := range *shelves {
-		if s.h >= ph && s.h <= ph+ph/4+2 && a.W-s.x >= pw && (best < 0 || s.h < (*shelves)[best].h) {
+		if s.h >= ph && s.h <= maxH && a.W-s.x >= pw && (best < 0 || s.h < (*shelves)[best].h) {
 			best = i
 		}
 	}
 	if best < 0 {
 		if a.bottom+ph > a.top {
-			return 0, 0, false
-		}
-		// A shelf a little taller than its first bitmap takes the next
-		// ones, which are often a little taller (larger text, shapes).
-		step := max(4, ph/8)
-		sh := min((ph+step-1)/step*step, a.top-a.bottom)
-		y := a.bottom
-		if up {
-			a.top -= sh
-			y = a.top
+			// No room for a new shelf: reuse the shortest existing shelf that
+			// fits (for example a tall shelf holding thin vertical strips)
+			// instead of declaring a mostly empty atlas full.
+			for i, s := range *shelves {
+				if s.h >= ph && a.W-s.x >= pw && (best < 0 || s.h < (*shelves)[best].h) {
+					best = i
+				}
+			}
+			if best < 0 {
+				return 0, 0, false
+			}
 		} else {
-			a.bottom += sh
+			// A shelf a little taller than its first bitmap takes the next
+			// ones, which are often a little taller (larger text, shapes).
+			step := max(4, ph/8)
+			sh := min((ph+step-1)/step*step, a.top-a.bottom)
+			y := a.bottom
+			if up {
+				a.top -= sh
+				y = a.top
+			} else {
+				a.bottom += sh
+			}
+			*shelves = append(*shelves, shelf{y: y, h: sh})
+			best = len(*shelves) - 1
 		}
-		*shelves = append(*shelves, shelf{y: y, h: sh})
-		best = len(*shelves) - 1
 	}
 	s := &(*shelves)[best]
 	x, y = s.x, s.y
@@ -227,6 +290,22 @@ func (a *Atlas) Reset() {
 	a.shelves = a.shelves[:0]
 	a.bottom = 0
 	a.ResetTransient()
+	a.changedAll()
+}
+
+// Shrink empties the atlas and reallocates its backing slice down to w×h when
+// it had grown larger, releasing the old megabyte buffer for GC while hidden.
+func (a *Atlas) Shrink(w, h int) {
+	if a.W > w || a.H > h {
+		a.W, a.H = w, h
+		a.Pix = make([]byte, w*h*a.BPP)
+	} else {
+		clear(a.Pix)
+	}
+	a.shelves = a.shelves[:0]
+	a.transient = a.transient[:0]
+	a.bottom = 0
+	a.top = a.H
 	a.changedAll()
 }
 

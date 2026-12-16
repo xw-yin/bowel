@@ -34,4 +34,5 @@ dependencies {
     api("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     // What the app's plugins bring (mygo-plugin.json).
     providers.gradleProperty("mygoPluginDependencies").orNull?.split(',')?.filter { it.isNotEmpty() }?.forEach { implementation(it) }
+    testImplementation("junit:junit:4.13.2")
 }

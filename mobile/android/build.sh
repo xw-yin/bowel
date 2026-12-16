@@ -1,35 +1,21 @@
 #!/bin/bash
-# Builds what the Android app ships besides Dart and Kotlin, for 64-bit ARM
-# phones (arm64-v8a) and the 32-bit ARM userspace many TV boxes run, even on
-# 64-bit chips (armeabi-v7a):
-#   jniLibs/<abi>/libmihomo.so    mihomo itself, as its own executable,
+# Builds mihomo for the Android app (internal/droidvpn), which hands it the
+# TUN descriptor itself, for 64-bit ARM phones (arm64-v8a) and the 32-bit ARM
+# userspace many TV boxes run, even on 64-bit chips (armeabi-v7a):
+#   <JNI_DIR>/<abi>/libmihomo.so  mihomo itself, as its own executable,
 #                                 with the owner module to tell apps apart
-#   jniLibs/<abi>/liblauncher.so  hands it the TUN descriptor
-#   libs/bridge.aar               mobile/bridge, which does not link mihomo
+#   <JNI_DIR>/<abi>/liblauncher.so  hands it the descriptor (launcher/)
 #
-# ./build.sh          everything
-# ./build.sh core     only the two executables
-# ./build.sh mihomo   mihomo alone, for the MyGo app (internal/droidvpn),
-#                     which hands it the TUN descriptor itself
-# JNI_DIR puts the executables in <JNI_DIR>/<abi> in place of the Flutter app's.
+# JNI_DIR=… ./build.sh mihomo
 set -euo pipefail
-mode="${1:-all}"
+[ "${1:-}" = mihomo ] || { echo "usage: JNI_DIR=<dir> $0 mihomo" >&2; exit 2; }
+: "${JNI_DIR:?JNI_DIR names where the executables go, as internal/droidvpn/kotlin/src/main/jniLibs}"
 
-MIHOMO_VERSION=v1.19.33
+MIHOMO_VERSION=v1.19.34
 NDK_VERSION=28.2.13676358
 
 here="$(cd "$(dirname "$0")" && pwd)"
-# The SDK Flutter builds with, whatever the shell's ANDROID_HOME says. A fresh
-# checkout, as in CI, has no local.properties yet and goes by ANDROID_HOME.
-props="$here/../flutter/android/local.properties"
-sdk=""
-[ ! -f "$props" ] || sdk="$(sed -n 's/^sdk.dir=//p' "$props")"
-# A local.properties that names only Flutter's SDK leaves ANDROID_HOME alone.
-[ -z "$sdk" ] || ANDROID_HOME="$sdk"
-export ANDROID_HOME ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
-
-app="$here/../flutter/android/app"
-mkdir -p "$app/libs"
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
 
 # The NDK names its prebuilt toolchains darwin-x86_64, linux-x86_64 and
 # windows-x86_64. uname -s says Darwin or Linux, but MINGW64_NT-10.0-… under
@@ -80,34 +66,23 @@ cp "$here/owner/_mihomo/owner_android.go" "$patched/"
 	-require=github.com/oboo/moho/mobile/android/owner@v0.0.0 \
 	-replace=github.com/oboo/moho/mobile/android/owner="$here/owner")
 
-# build_for abi compiler goenv... builds both executables into jniLibs/<abi>.
+# build_for abi compiler goenv... builds mihomo into <JNI_DIR>/<abi>.
 build_for() {
 	local abi="$1" cc="$clang/$2"
 	shift 2
 	local build_env=(GOOS=android CGO_ENABLED=1 CC="$cc" "$@")
-	local jni="${JNI_DIR:-$app/src/main/jniLibs}/$abi"
+	local jni="$JNI_DIR/$abi"
 	mkdir -p "$jni"
 
 	echo "building mihomo $MIHOMO_VERSION for $abi"
 	(cd "$patched" && env "${build_env[@]}" go build -trimpath -buildmode=pie -tags with_gvisor \
 		-ldflags "-s -w -X github.com/metacubex/mihomo/constant.Version=$MIHOMO_VERSION" \
 		-o "$jni/libmihomo.so" .)
-	[ "$mode" != mihomo ] || return 0
 
 	echo "building launcher for $abi"
-	(cd "$here/launcher" && env "${build_env[@]}" go build -trimpath -buildmode=pie \
-		-ldflags "-s -w" -o "$jni/liblauncher.so" .)
+	"$cc" -std=c11 -Wall -Wextra -Werror -Os -s -fPIE -pie -D_GNU_SOURCE \
+		-o "$jni/liblauncher.so" "$here/launcher/launcher.c"
 }
 build_for arm64-v8a aarch64-linux-android24-clang GOARCH=arm64
 build_for armeabi-v7a armv7a-linux-androideabi24-clang GOARCH=arm GOARM=7
 
-[ "$mode" = all ] || exit 0
-
-echo "building bridge.aar"
-# gomobile runs go from temporary folders, where auto-switching picks an older
-# toolchain: pin the one in use here.
-root="$(go env GOROOT)"
-export PATH="$root/bin:$HOME/go/bin:$PATH" GOTOOLCHAIN=local
-cd "$here/../bridge"
-gomobile bind -target=android/arm64,android/arm -androidapi 24 -trimpath -ldflags="-s -w" \
-	-o "$app/libs/bridge.aar" .

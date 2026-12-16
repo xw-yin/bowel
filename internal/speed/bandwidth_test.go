@@ -2,9 +2,11 @@ package speed
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -26,25 +28,47 @@ func paced(chunk, n int, tick time.Duration) http.HandlerFunc {
 	}
 }
 
-func TestDownloadMeasuresPastTheWarmup(t *testing.T) {
-	// 10 KB every 10 ms is 8 Mbit/s; a slow first 100 ms must not count.
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write(make([]byte, 100))
-		w.(http.Flusher).Flush()
+// slowStart is a body of 100 bytes at once, nothing for 100 ms, then 10 KB
+// every 10 ms, 40 times: 8 Mbit/s once under way.
+type slowStart struct{ reads int }
+
+func (b *slowStart) Read(p []byte) (int, error) {
+	b.reads++
+	switch {
+	case b.reads == 1:
+		return copy(p, make([]byte, 100)), nil
+	case b.reads == 2:
 		time.Sleep(100 * time.Millisecond)
-		paced(10_000, 40, 10*time.Millisecond)(w, r)
-	}))
-	defer srv.Close()
-	got, err := download(context.Background(), srv.Client(), srv.URL, 5*time.Second, 1<<30, 120*time.Millisecond)
-	if err != nil {
-		t.Fatal(err)
+	case b.reads <= 41:
+		time.Sleep(10 * time.Millisecond)
+	default:
+		return 0, io.EOF
 	}
-	if mbps := float64(got.BitsPerSec) / 1e6; mbps < 5 || mbps > 11 {
-		t.Errorf("rate %.1f Mbit/s, want about 8", mbps)
-	}
-	if got.Bytes != 100+400_000 {
-		t.Errorf("bytes %d", got.Bytes)
-	}
+	return copy(p, make([]byte, 10_000)), nil
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// On synctest's clock, with no socket in between: on the real one, a busy
+// machine stretches the 10 ms and the rate with it.
+func TestDownloadMeasuresPastTheWarmup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(&slowStart{})}, nil
+		})}
+		got, err := download(t.Context(), client, "http://speed.test/", 5*time.Second, 1<<30, 120*time.Millisecond)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.BitsPerSec != 8_000_000 {
+			t.Errorf("rate %d bit/s, want 8000000", got.BitsPerSec)
+		}
+		if got.Bytes != 100+400_000 {
+			t.Errorf("bytes %d", got.Bytes)
+		}
+	})
 }
 
 func TestDownloadStopsAtTheCapAndTheTime(t *testing.T) {

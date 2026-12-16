@@ -7,23 +7,22 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// On Android no field takes the focus the user did not ask for: the focus
-// brings the on-screen keyboard up over the page (focusUnasked).
 func TestNoUnaskedFocus(t *testing.T) {
 	unaskedFocus = false
 	t.Cleanup(func() { unaskedFocus = !onAndroid })
 	u := fixtureUI()
-	u.snap.Providers = nil
-	u.page = "home"
+	u.editSnap(func(s *Snapshot) { s.Providers = nil })
+	u.page.Set("home")
 	tt := ui.NewTesterWith(u.view, 960, 640, ui.TesterOptions{})
 	tt.Advance(time.Second)
 	for _, page := range []string{"providers", "home", "routes", "activity", "settings", "providers"} {
-		u.page = page
+		u.page.Set(page)
 		tt.Advance(time.Second)
 		if on, _ := tt.TextInputActive(); on {
 			t.Errorf("%s: a field has the focus unasked", page)
 		}
 	}
+	noUntracked(t, tt)
 }
 
 // As the tablet had it: the first step, 稍后再添加, then 提供商 in the
@@ -32,8 +31,8 @@ func TestNoUnaskedFocusTouch(t *testing.T) {
 	unaskedFocus, railTest = false, true
 	t.Cleanup(func() { unaskedFocus, railTest = !onAndroid, false })
 	u := fixtureUI()
-	u.snap.Providers = nil
-	u.page = "home"
+	u.editSnap(func(s *Snapshot) { s.Providers = nil })
+	u.page.Set("home")
 	tt := ui.NewTesterWith(u.view, 960, 640, ui.TesterOptions{})
 	tt.Advance(time.Second)
 	tap := func(s string) {
@@ -41,10 +40,10 @@ func TestNoUnaskedFocusTouch(t *testing.T) {
 		if !ok {
 			t.Fatalf("no %q: %q", s, tt.Texts())
 		}
-		x, y := r.X+r.W/2, r.Y+r.H/2
-		tt.TouchDown(1, x, y)
+		at := ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
+		tt.FingerDown(at)
 		tt.Advance(80 * time.Millisecond)
-		tt.TouchUp(1, x, y)
+		tt.FingerUp(at)
 		tt.Advance(time.Second)
 		if on, _ := tt.TextInputActive(); on {
 			t.Errorf("after %s: a field has the focus unasked", s)
@@ -56,6 +55,7 @@ func TestNoUnaskedFocusTouch(t *testing.T) {
 	tap("提供商")
 	tap("主控")
 	tap("提供商")
+	noUntracked(t, tt)
 }
 
 // A tablet upright (640 wide): the add bar fits, its placeholder the short
@@ -64,8 +64,8 @@ func TestProviderAddBarUpright(t *testing.T) {
 	railTest = true
 	t.Cleanup(func() { railTest = false })
 	u := fixtureUI()
-	u.snap.Providers = nil
-	u.page = "providers"
+	u.editSnap(func(s *Snapshot) { s.Providers = nil })
+	u.page.Set("providers")
 	tt := ui.NewTesterWith(u.view, 640, 960, ui.TesterOptions{Dark: true})
 	tt.Advance(time.Second)
 	tt.Advance(time.Second)
@@ -74,6 +74,7 @@ func TestProviderAddBarUpright(t *testing.T) {
 		t.Errorf("添加 at %v, want inside the page", r)
 	}
 	shot(t, tt, "providers-upright")
+	noUntracked(t, tt)
 }
 
 // A tablet upright: 活动's search hint ends on a whole key, and with no
@@ -82,8 +83,8 @@ func TestActivityUpright(t *testing.T) {
 	railTest = true
 	t.Cleanup(func() { railTest = false })
 	u := fixtureUI()
-	u.page = "activity"
-	u.act.q = "zzz-no-such-host"
+	u.page.Set("activity")
+	u.act.q.Set("zzz-no-such-host")
 	tt := ui.NewTesterWith(u.view, 640, 960, ui.TesterOptions{Dark: true})
 	tt.Advance(time.Second)
 	tt.Advance(time.Second)
@@ -93,8 +94,9 @@ func TestActivityUpright(t *testing.T) {
 		}
 	}
 	shot(t, tt, "activity-upright")
-	u.act.q = ""
+	u.act.q.Set("")
 	tt.Frame()
 	tt.Frame()
 	shot(t, tt, "activity-upright-hint")
+	noUntracked(t, tt)
 }

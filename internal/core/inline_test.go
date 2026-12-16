@@ -88,7 +88,7 @@ func TestProviderPayload(t *testing.T) {
 		if r, err := http.Get(fmt.Sprintf("http://%s/providers/proxies/p-abc", addr)); err == nil {
 			err = json.NewDecoder(r.Body).Decode(&v)
 			r.Body.Close()
-			if err == nil {
+			if err == nil && len(v.Proxies) > 0 { // none until the core has loaded the file
 				for _, p := range v.Proxies {
 					got = append(got, p.Name)
 				}

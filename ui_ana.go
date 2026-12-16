@@ -2,10 +2,12 @@ package main
 
 import (
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/oboo/moho/internal/i18n"
@@ -16,38 +18,23 @@ import (
 // traffic under it: the last 90 seconds, then what a range of time carried
 // by route, by exit and by site. The map's pane is one element in every
 // view, so it grows and shrinks with the cell rather than being drawn anew.
-func (u *UI) anaCell(c *ui.Context, p *pal, v string, box ui.Rect) ui.Element {
-	if !onPhone(c) {
-		return ui.Column(c.Key("ana")).Fill().Children(func() {
-			ui.Box(c.Key("map-pane")).Fill().Children(func() { u.mapCell(c, p, v, box) })
+// v and box are the cell's as the board built it; it builds the cell
+// again when they change.
+func (u *UI) anaCell(p *pal, v string, box ui.Rect) ui.Element {
+	if !ui.Untrack(onPhone) {
+		return ui.Column().Key("ana").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Box().Key("map-pane").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() { u.mapCell(p, v, box) })
 		})
 	}
 	// A phone's board keeps the map and 明细 together in this cell.
 	if v == "expanded" {
-		return u.anaPhone(c, p, box)
+		return u.anaPhone(p, box)
 	}
-	mh := box.H
-	if v == "expanded" {
-		mh = max(min(box.H, 300), box.H*.7)
-	}
-	return ui.Column(c.Key("ana")).Fill().Children(func() {
-		pane := ui.Box(c.Key("map-pane")).Shrink(0)
+	return ui.Column().Key("ana").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		// Folding back from the phone's page, a pane of its own: it
 		// shrinks from the height it had there (phonePaneH).
-		pane.Height(u.phonePaneH(pane, v, mh))
-		pane.Children(func() { u.mapCell(c, p, v, ui.Rect{X: box.X, Y: box.Y, W: box.W, H: mh}) })
-		if v != "expanded" {
-			return
-		}
-		ui.Box(c).Height(1).Shrink(0).Background(p.hair)
-		in := ui.Scroll(c.Key("ana-detail")).Grow(1).Padding(14, 26, 22, 26)
-		open := motion
-		open.Delay = 110 * time.Millisecond
-		q := in.AnimateTo("open", 1, open)
-		in.Opacity(q).Children(func() {
-			u.speedDetail(c, p)
-			u.anaDetail(c, p, box.W-52)
-		})
+		h, _ := u.phonePaneH(v, box.H)
+		ui.Box().Key("map-pane").Style(s.NoShrink(true), s.Height(h.Get)).Children(func() { u.mapCell(p, v, box) })
 	})
 }
 
@@ -57,58 +44,65 @@ func (u *UI) anaCell(c *ui.Context, p *pal, v string, box ui.Rect) ui.Element {
 // It opens as the desktop's does: the map grows from the height it had on
 // the board, laid out at its final size, and 明细 fades in under it a
 // moment later.
-func (u *UI) anaPhone(c *ui.Context, p *pal, box ui.Rect) ui.Element {
+func (u *UI) anaPhone(p *pal, box ui.Rect) ui.Element {
 	mh := min(max(box.H*.42, 220), 340)
-	return ui.Scroll(c.Key("ana")).Fill().Children(func() {
-		ui.Column(c).Children(func() {
-			pane := ui.Box(c.Key("map-pane")).Shrink(0).Clip()
-			pane.Height(u.phonePaneH(pane, "expanded", mh)).
-				Children(func() { u.mapCell(c, p, "expanded", ui.Rect{X: box.X, Y: box.Y, W: box.W, H: mh}) })
-			ui.Box(c).Height(1).Shrink(0).Background(p.hair)
-			// Last in the column, so its fade covers nothing after it.
-			in := ui.Column(c.Key("ana-detail")).Shrink(0).Padding(14, anaPhonePad, 22, anaPhonePad)
+	return ui.ScrollView().Key("ana").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		ui.Column().Children(func() {
+			h, fresh := u.phonePaneH("expanded", mh)
+			ui.Box().Key("map-pane").Style(s.NoShrink(true), s.Overflow(s.Clip), s.Height(h.Get)).
+				Children(func() { u.mapCell(p, "expanded", ui.Rect{X: box.X, Y: box.Y, W: box.W, H: mh}) })
+			ui.Box().Style(s.Height(1), s.NoShrink(true), s.Background(p.hair))
+			// Last in the column, so its fade covers nothing after it; a
+			// new view's fades in, the same view made again stays.
 			open := motion
 			open.Delay = 110 * time.Millisecond
-			if u.home.ana.fresh {
-				in.Jump("open", 0)
+			var from float32 = 1
+			if fresh {
+				from = 0
 			}
-			in.Opacity(in.AnimateTo("open", 1, open)).Children(func() {
-				u.speedDetail(c, p)
-				u.anaDetail(c, p, box.W-2*anaPhonePad)
+			q := animateIn(from, 1, open)
+			ui.Column().Key("ana-detail").Style(s.NoShrink(true), s.Padding(14, anaPhonePad, 22, anaPhonePad), ui.LiveOpacity(q)).Children(func() {
+				u.speedDetail(p)
+				u.anaDetail(p, box.W-2*anaPhonePad)
 			})
 		})
 	})
 }
 
 // phonePaneH is the height of the map's pane at a phone's width, moving to
-// target. The pane is a new element when the view changes (the board's
-// column, the expanded page's scroll), so it starts from the height the
-// last view's pane had rather than at its target.
-func (u *UI) phonePaneH(pane ui.Element, v string, target float32) float32 {
-	a := &u.home.ana
-	a.fresh = a.paneView != v
-	if a.fresh && a.paneH > 0 {
-		pane.Jump("h", a.paneH)
+// target, and whether the pane is a new view's. The pane is a new element
+// when the view changes (the board's column, the expanded page's scroll),
+// so it starts from the height the last view's pane had rather than at
+// its target.
+func (u *UI) phonePaneH(v string, target float32) (h *ui.Animated, fresh bool) {
+	a := &u.hero.ana
+	fresh = a.paneView != v
+	from := target
+	if fresh && a.paneH > 0 {
+		from = a.paneH
 	}
 	a.paneView = v
-	a.paneH = pane.AnimateTo("h", target, motion)
-	return a.paneH
+	h = animateIn(from, target, motion)
+	ui.Effect(func() { a.paneH = h.Get() })
+	return h, fresh
 }
 
 // anaPhonePad is the phone's margin of 明细.
 const anaPhonePad = 16
 
 // anaState is what the expanded 分析 remembers: the range chosen, and what
-// the app last said that range carried.
+// the app last said a range carried.
 type anaState struct {
-	rng   int // an index of anaRanges
-	spent Spent
-	at    time.Time // when spent was asked for
+	rng   *ui.Signal[int] // an index of anaRanges
+	spent *ui.Signal[Spent]
 	// At a phone's width (phonePaneH): the view the map's pane was last
-	// drawn in, its height then, and whether this frame is a new view's.
+	// made for, and its height, as it moves.
 	paneView string
 	paneH    float32
-	fresh    bool
+}
+
+func newAnaState() anaState {
+	return anaState{rng: ui.NewSignal(0), spent: ui.NewSignalFunc(Spent{}, func(a, b Spent) bool { return reflect.DeepEqual(a, b) })}
 }
 
 var anaRanges = []time.Duration{time.Minute, 10 * time.Minute, time.Hour, 24 * time.Hour}
@@ -120,209 +114,271 @@ func anaRangeLabels() []string {
 // anaHosts is how many sites 流量最多的网站 lists.
 const anaHosts = 8
 
-// spentNow is what the chosen range carried, asked of the app at most once
-// a second; ok is false while nothing is known for that range.
+// spentNow is what the chosen range carried; ok is false while nothing is
+// known for that range. Read in a binding, it follows both.
 func (u *UI) spentNow() (Spent, bool) {
-	a := &u.home.ana
-	d := anaRanges[a.rng]
-	if u.app != nil && (a.spent.Range != d || time.Since(a.at) >= time.Second) {
-		a.spent, a.at = u.app.spent(d, anaHosts), time.Now()
+	a := &u.hero.ana
+	sp := a.spent.Get()
+	return sp, sp.Range == anaRanges[a.rng.Get()]
+}
+
+// askSpent asks the app what the chosen range carried: now, every second
+// while the component making it lasts, and as the range changes.
+func (u *UI) askSpent() {
+	if u.app == nil {
+		return
 	}
-	return a.spent, a.spent.Range == d
+	a := &u.hero.ana
+	ask := func() { a.spent.Set(u.app.spent(anaRanges[a.rng.Peek()], anaHosts)) }
+	every(time.Second, ask)
+	ui.Watch(a.rng.Get, func(int, int) { ask() })
 }
 
 // speedDetail is the top of the open 流量: how fast now, and the
 // last 90 seconds by route.
-func (u *UI) speedDetail(c *ui.Context, p *pal) {
-	t := u.tick
-	ui.Column(c.Key("speed-detail")).Children(func() {
-		u.share(c, speedMatch{}, "speed", func(c *ui.Context) ui.Element { return speedLine(c, p, t) }).Margin(0, 0, 10, 0)
-		u.sharedBars(c, p, 110)
-		ui.Text(c, i18n.T("最近 90 秒 · 按路由着色", "Last 90 seconds · Colored by route")).FontSize(11).TextColor(p.mute).Margin(6, 0, 0, 0)
+func (u *UI) speedDetail(p *pal) {
+	ui.Column().Key("speed-detail").Children(func() {
+		u.speed(p, textPage, true).Style(s.Margin(0, 0, 10, 0))
+		u.sharedBars(p, 110)
+		ui.Text(func() string {
+			if u.hasRoutesTab() && u.snap.Get().Mode != "rule" {
+				return i18n.T("最近 90 秒", "Last 90 seconds")
+			}
+			return i18n.T("最近 90 秒 · 按路由着色", "Last 90 seconds · Colored by route")
+		}).Style(s.FontSize(textLabel), s.TextColor(p.mute), s.Margin(6, 0, 0, 0))
 	})
 }
 
 // anaDetail is 明细: today and this month, the range, and what the range
 // carried by route, by exit and by site. w is the room it has.
-func (u *UI) anaDetail(c *ui.Context, p *pal, w float32) {
-	t := u.tick
-	a := &u.home.ana
-	sp, ok := u.spentNow()
-	phone := onPhone(c)
+func (u *UI) anaDetail(p *pal, w float32) {
+	a := &u.hero.ana
+	u.askSpent()
+	phone := ui.Untrack(onPhone)
+	totals := func(f string) func() string {
+		return func() string {
+			t := u.tick.Get()
+			return fmt.Sprintf(f, fmtBytes(t.TodayDown), fmtBytes(t.TodayUp), fmtBytes(t.MonthDown))
+		}
+	}
+	// The ledger lives in memory: a range longer than the app has been
+	// counting says where it starts.
+	since := func() string {
+		if sp, ok := u.spentNow(); ok && sp.Since.After(time.Now().Add(-sp.Range+time.Minute)) {
+			return fmt.Sprintf(i18n.T("从 %s 开始计", "Counted from %s"), sp.Since.Format("15:04"))
+		}
+		return ""
+	}
+	rng := func() ui.Element {
+		return actSeg(p, a.rng, anaRangeLabels())
+	}
 	if phone {
 		// The words over the range: on a phone they don't fit side by side.
-		ui.Column(c.Key("ana-head")).Gap(8).Margin(18, 0, 0, 0).Shrink(0).Children(func() {
-			kicker(c, p, i18n.T("明细", "Details"))
-			ui.Text(c, fmt.Sprintf(i18n.T("今日 ↓ %s ↑ %s · 本月 ↓ %s", "Today ↓ %s ↑ %s · This month ↓ %s"), fmtBytes(t.TodayDown), fmtBytes(t.TodayUp), fmtBytes(t.MonthDown))).
-				FontSize(13).FontFeatures("tnum").TextColor(p.ink2)
-			if ok && sp.Since.After(time.Now().Add(-sp.Range+time.Minute)) {
-				ui.Text(c, fmt.Sprintf(i18n.T("从 %s 开始计", "Counted from %s"), sp.Since.Format("15:04"))).FontSize(12).TextColor(p.mute)
-			}
-			actSeg(c.Key("ana-range"), p, &a.rng, anaRangeLabels()).AlignSelf(ui.Start)
+		ui.Column().Key("ana-head").Style(s.Gap(8), s.Margin(18, 0, 0, 0), s.NoShrink(true)).Children(func() {
+			kicker(p, i18n.T("明细", "Details"))
+			ui.Text(totals(i18n.T("今日 ↓ %s ↑ %s · 本月 ↓ %s", "Today ↓ %s ↑ %s · This month ↓ %s"))).
+				Style(s.FontSize(textBody), s.FontFeatures("tnum"), s.TextColor(p.ink2))
+			ui.Show(func() bool { return since() != "" }, func() {
+				ui.Text(since).Style(s.FontSize(textMeta), s.TextColor(p.mute))
+			})
+			rng().Style(s.AlignSelf(s.Start))
 		})
 	} else {
-		ui.Row(c.Key("ana-head")).Gap(12).Margin(18, 0, 0, 0).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Gap(10).AlignItems(ui.Baseline).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-				kicker(c, p, fmt.Sprintf(i18n.T("明细 · 今日 ↓ %s ↑ %s · 本月 ↓ %s", "Details · Today ↓ %s ↑ %s · This month ↓ %s"), fmtBytes(t.TodayDown), fmtBytes(t.TodayUp), fmtBytes(t.MonthDown))).Shrink(1).MinWidth(0)
-				// The ledger lives in memory: a range longer than the app has
-				// been counting says where it starts.
-				if ok && sp.Since.After(time.Now().Add(-sp.Range+time.Minute)) {
-					ui.Text(c, fmt.Sprintf(i18n.T("从 %s 开始计", "Counted from %s"), sp.Since.Format("15:04"))).FontSize(11).TextColor(p.mute).NoWrap().Shrink(0).
+		ui.Row().Key("ana-head").Style(s.Gap(12), s.Margin(18, 0, 0, 0), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(s.Gap(10), s.Align(s.Baseline), s.Grow(1), s.Shrink(1), s.MinWidth(0)).Children(func() {
+				p.wordOf(totals(i18n.T("明细 · 今日 ↓ %s ↑ %s · 本月 ↓ %s", "Details · Today ↓ %s ↑ %s · This month ↓ %s"))).
+					Style(s.FontSize(textLabel), s.FontWeight(600), s.LetterSpacing(trackKicker), s.TextColor(p.mute), s.Shrink(1), s.MinWidth(0))
+				ui.Show(func() bool { return since() != "" }, func() {
+					ui.Text(since).Style(s.FontSize(textLabel), s.TextColor(p.mute), s.NoWrap(true), s.NoShrink(true)).
 						Tooltip(i18n.T("Bowel 启动后才开始按时间记录流量", "Bowel records traffic by time only since it started"))
-				}
+				})
 			})
-			actSeg(c.Key("ana-range"), p, &a.rng, anaRangeLabels()).Shrink(0)
+			rng().Style(s.NoShrink(true))
 		})
 	}
 	// Side by side they share the width; stacked, each is as tall as it
 	// is (a zero basis would fold them over each other in the scroll).
 	wide := w >= 720 && !phone
 	table := func(key string) ui.Element {
-		e := ui.Column(c.Key(key))
+		e := ui.Column().Key(key)
 		if wide {
-			e.Grow(1).Basis(0).MinWidth(0)
+			e.Style(s.Grow(1), s.Basis(0), s.MinWidth(0))
 		} else if phone {
-			e.Shrink(0)
+			e.Style(s.Shrink(0))
 		}
 		return e
 	}
 	byRoute := func() {
 		table("ana-routes").Children(func() {
-			kicker(c, p, i18n.T("按分组", "By group"))
-			u.anaRoutes(c, p, sp)
+			kicker(p, i18n.T("按分组", "By group"))
+			u.anaRoutes(p)
 		})
 	}
 	byPlace := func() {
 		table("ana-places").Children(func() {
-			kicker(c, p, i18n.T("按出口", "By exit"))
-			u.anaPlaces(c, p)
+			kicker(p, i18n.T("按出口", "By exit"))
+			u.anaPlaces(p)
 		})
 	}
 	if wide {
-		ui.Row(c.Key("ana-grid")).Gap(26).Margin(14, 0, 0, 0).AlignItems(ui.Start).Children(func() { byRoute(); byPlace() })
+		ui.Row().Key("ana-grid").Style(s.Gap(26), s.Margin(14, 0, 0, 0), s.Align(s.Start)).Children(func() { byRoute(); byPlace() })
 	} else {
-		grid := ui.Column(c.Key("ana-grid")).Gap(18).Margin(14, 0, 0, 0)
+		grid := ui.Column().Key("ana-grid").Style(s.Gap(18), s.Margin(14, 0, 0, 0))
 		if phone {
-			grid.Shrink(0)
+			grid.Style(s.Shrink(0))
 		}
 		grid.Children(func() { byRoute(); byPlace() })
 	}
-	hosts := ui.Column(c.Key("ana-hosts")).Margin(20, 0, 0, 0)
+	hosts := ui.Column().Key("ana-hosts").Style(s.Margin(20, 0, 0, 0))
 	if phone {
-		hosts.Shrink(0)
+		hosts.Style(s.Shrink(0))
 	}
 	hosts.Children(func() {
-		kicker(c, p, i18n.T("流量最多的网站", "Busiest sites"))
-		u.anaHostRows(c, p, sp, ok)
+		kicker(p, i18n.T("流量最多的网站", "Busiest sites"))
+		u.anaHostRows(p)
 	})
 }
 
 // anaRow is a line of 明细's tables.
-func anaRow(c *ui.Context, p *pal, key string) ui.Element {
-	b := ui.ButtonBase(c.Key(key)).Row().Gap(10).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(p.hair2)
-	if onPhone(c) {
-		return b.MinHeight(48) // a finger's row, as tall as its lines
+func anaRow(p *pal, key string) ui.Element {
+	b := ui.ButtonBase().Key(key).Style(s.Direction(s.Horizontal), s.Gap(10), s.Align(s.Center), s.BorderColor(p.hair2), ruleT(p), s.Hover(s.Background(p.hover)))
+	if ui.Untrack(onPhone) {
+		return b.Style(s.MinHeight(48)) // a finger's row, as tall as its lines
 	}
-	return b.Height(30)
+	return b.Style(s.Height(30))
 }
 
-func anaNote(c *ui.Context, p *pal, text string) {
-	ui.Row(c).Height(30).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(p.hair2).Margin(6, 0, 0, 0).Children(func() {
-		ui.Text(c, text).FontSize(11.5).TextColor(p.mute).MaxLines(1).Ellipsis("…").Shrink(1).MinWidth(0)
+func anaNote(p *pal, text string) {
+	ui.Row().Style(s.Height(30), s.Align(s.Center), s.BorderColor(p.hair2), s.Margin(6, 0, 0, 0), ruleT(p)).Children(func() {
+		ui.Text(text).Style(s.FontSize(textMeta), s.TextColor(p.mute), s.MaxLines(1), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
 	})
 }
 
-// anaDelay is a node's delay at the end of a row; "—" without a node.
-func anaDelay(c *ui.Context, p *pal, n NodeView, ok bool) {
-	switch {
-	case !ok:
-		ui.Text(c, "—").FontSize(12.5).TextColor(p.mute).MinWidth(48).TextAlign(ui.End).Shrink(0)
-	case p.timedOut(n.Delay, n.Tested):
-		failTag(c, p, fmtDelay(n), 11)
-	default:
-		ui.Text(c, fmtDelay(n)).FontSize(12.5).FontWeight(600).FontFeatures("tnum").TextColor(delayColor(p, n.Delay, n.Tested)).
-			MinWidth(48).TextAlign(ui.End).NoWrap().Shrink(0)
+// delayKey is what of a node anaDelay shows.
+type delayKey struct {
+	ok, tested, refused bool
+	delay               int
+}
+
+// anaDelay is a node's delay at the end of a row, following node; "—"
+// without a node.
+func anaDelay(p *pal, node func() (NodeView, bool)) {
+	ui.DynamicOn(func() delayKey {
+		n, ok := node()
+		return delayKey{ok, n.Tested, n.Refused, n.Delay}
+	}, func(k delayKey) {
+		n := NodeView{Delay: k.delay, Tested: k.tested, Refused: k.refused}
+		switch {
+		case !k.ok:
+			ui.Text("—").Style(s.FontSize(textBody), s.TextColor(p.mute), s.MinWidth(48), s.TextAlign(s.End), s.NoShrink(true))
+		case p.timedOut(n.Delay, n.Tested):
+			failTag(p, fmtDelay(n), 11)
+		default:
+			ui.Text(fmtDelay(n)).Style(s.FontSize(textBody), s.FontWeight(600), s.FontFeatures("tnum"), s.TextColor(delayColor(p, n.Delay, n.Tested)), s.MinWidth(48), s.TextAlign(s.End), s.NoWrap(true), s.NoShrink(true))
+		}
+	})
+}
+
+// routeNode is the node of route r, unless it goes direct.
+func (u *UI) routeNode(rid string) func() (NodeView, bool) {
+	return func() (NodeView, bool) {
+		r := u.route(rid)
+		n, ok := u.node(r.Node)
+		return n, ok && !r.Direct
 	}
+}
+
+// spentPeak is the most a route carried in the range, at least 1.
+func (u *UI) spentPeak() int64 {
+	sp, _ := u.spentNow()
+	var peak int64 = 1
+	for _, v := range sp.ByRoute {
+		peak = max(peak, v)
+	}
+	return peak
+}
+
+// spentWord is what route r carried in the range: its bytes, or for 拦截
+// how many dials it refused.
+func (u *UI) spentWord(r RouteView) func() string {
+	return func() string {
+		sp, _ := u.spentNow()
+		if r.Reject {
+			return fmt.Sprintf(i18n.T("拦截 %d 次", "Blocked %d×"), sp.Blocked)
+		}
+		return fmtBytes(sp.ByRoute[r.ID])
+	}
+}
+
+// spentBar is the bar of what route r carried against the busiest.
+func (u *UI) spentBar(p *pal, r RouteView) {
+	ui.Box().Style(s.Grow(1), s.Shrink(1), s.MinWidth(24), s.Height(4), s.Radius(p.r(radiusMark)), s.Background(p.hair2)).Children(func() {
+		ui.Box().Style(s.Height(s.Fill), s.Radius(p.r(radiusMark)), s.Background(p.routeColor(r.ID)), s.Width(func() s.Length {
+			if r.Reject {
+				return s.Percent(0)
+			}
+			sp, _ := u.spentNow()
+			return s.Percent(float32(sp.ByRoute[r.ID]) / float32(u.spentPeak()) * 100)
+		}))
+	})
+}
+
+// routeRate is what route rid carries now.
+func (u *UI) routeRate(rid string) func() string {
+	return func() string { return "↓ " + fmtRate(u.tick.Get().ByRoute[rid]) }
 }
 
 // anaRoutes is 按分组: each route's bytes in the range against the
 // busiest's, what it carries now, and its node's delay; 拦截 counts what
 // it refused instead. A row opens the route.
-func (u *UI) anaRoutes(c *ui.Context, p *pal, sp Spent) {
-	var peak int64 = 1
-	for _, v := range sp.ByRoute {
-		peak = max(peak, v)
-	}
-	phone := onPhone(c)
-	ui.Column(c).Margin(6, 0, 0, 0).Children(func() {
-		for _, r := range u.snap.Routes {
+func (u *UI) anaRoutes(p *pal) {
+	phone := ui.Untrack(onPhone)
+	ui.Column().Style(s.Margin(6, 0, 0, 0)).Children(func() {
+		ui.For(func() []RouteView { return u.snap.Get().Routes }, func(r RouteView) string { return r.ID }, func(r RouteView) {
 			rid := r.ID
-			b := anaRow(c, p, "ana-r-"+rid).OnClick(func() { u.home.x, u.home.sub = "routes", rid })
+			b := anaRow(p, "ana-r-"+rid).OnClick(func() { u.openRoutes(rid, "") })
 			if !r.Reject {
-				b.Tooltip(fmt.Sprintf(i18n.T("约占今日 %d%% · 此刻 ↓ %s", "About %d%% of today · Now ↓ %s"), int(r.Share*100+.5), fmtRate(u.tick.ByRoute[rid])))
-			}
-			if b.Hovered() {
-				b.Background(p.hover)
+				b.Tooltip(func() string {
+					return fmt.Sprintf(i18n.T("约占今日 %d%% · 此刻 ↓ %s", "About %d%% of today · Now ↓ %s"), int(r.Share*100+.5), fmtRate(u.tick.Get().ByRoute[rid]))
+				})
 			}
 			if phone {
 				// Two lines: the name and what it carried; under them the
 				// bar, what it carries now and its node's delay.
-				b.Column().AlignItems(ui.Stretch).Gap(6).Padding(8, 0).Justify(ui.Center)
-				b.Children(func() { u.anaRoutePhone(c, p, r, sp, peak) })
-				continue
+				b.Style(s.Direction(s.Vertical), s.Align(s.Stretch), s.Gap(6), s.Padding(8, 0), s.Justify(s.Center))
+				b.Children(func() { u.anaRoutePhone(p, r) })
+				return
 			}
 			b.Children(func() {
-				swatch(c, p.routeColor(rid), 8).Shrink(0)
-				cellClip(ui.Text(c, r.Name).FontSize(12.5).FontWeight(650).TextColor(p.ink).Width(76).Shrink(0), r.Name)
-				share := float32(0)
-				if !r.Reject {
-					share = float32(sp.ByRoute[rid]) / float32(peak) * 100
-				}
-				ui.Box(c).Grow(1).Shrink(1).MinWidth(24).Height(4).Radius(p.r(2)).Background(p.hair2).Children(func() {
-					ui.Box(c).WidthPercent(share).FillHeight().Radius(p.r(2)).Background(p.routeColor(rid))
-				})
-				val := fmtBytes(sp.ByRoute[rid])
+				swatch(p.routeColor(rid), 8).Style(s.NoShrink(true))
+				cellClip(ui.Text(r.Name).Style(s.FontSize(textBody), s.FontWeight(600), s.TextColor(p.ink), s.Width(76), s.NoShrink(true)), r.Name)
+				u.spentBar(p, r)
+				ui.Text(u.spentWord(r)).Style(s.FontSize(textBody), s.FontFeatures("tnum"), s.TextColor(p.ink), s.NoWrap(true), s.NoShrink(true))
 				if r.Reject {
-					val = fmt.Sprintf(i18n.T("拦截 %d 次", "Blocked %d×"), sp.Blocked)
-				}
-				ui.Text(c, val).FontSize(12.5).FontFeatures("tnum").TextColor(p.ink).NoWrap().Shrink(0)
-				if r.Reject {
-					ui.Box(c).Width(76).Shrink(0) // no rate: its count stays in the bytes' column
+					ui.Box().Style(s.Width(76), s.NoShrink(true)) // no rate: its count stays in the bytes' column
 				} else {
-					cellNum(c, "↓ "+fmtRate(u.tick.ByRoute[rid]), 11.5, p.mute).Width(76).Shrink(0)
+					ui.Text(u.routeRate(rid)).Style(s.FontSize(textMeta), s.FontFeatures("tnum"), s.TextColor(p.mute), s.NoWrap(true), s.TextAlign(s.End), s.Width(76), s.NoShrink(true)) // as cellNum, following the rate
 				}
-				n, ok := u.node(r.Node)
-				anaDelay(c, p, n, ok && !r.Direct)
+				anaDelay(p, u.routeNode(rid))
 			})
-		}
+		})
 	})
 }
 
 // anaRoutePhone is a row of 按分组 on a phone, in two lines.
-func (u *UI) anaRoutePhone(c *ui.Context, p *pal, r RouteView, sp Spent, peak int64) {
+func (u *UI) anaRoutePhone(p *pal, r RouteView) {
 	rid := r.ID
-	ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-		swatch(c, p.routeColor(rid), 8).Shrink(0)
-		ui.Text(c, r.Name).FontSize(14).FontWeight(650).TextColor(p.ink).Grow(1).Basis(0).MinWidth(0).MaxLines(1).Ellipsis("…")
-		val := fmtBytes(sp.ByRoute[rid])
-		if r.Reject {
-			val = fmt.Sprintf(i18n.T("拦截 %d 次", "Blocked %d×"), sp.Blocked)
-		}
-		ui.Text(c, val).FontSize(13.5).FontFeatures("tnum").TextColor(p.ink).NoWrap().Shrink(0)
+	ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+		swatch(p.routeColor(rid), 8).Style(s.NoShrink(true))
+		ui.Text(r.Name).Style(s.FontSize(textRow), s.FontWeight(600), s.TextColor(p.ink), s.Grow(1), s.Basis(0), s.MinWidth(0), s.MaxLines(1), s.Ellipsis("…"))
+		ui.Text(u.spentWord(r)).Style(s.FontSize(textRow), s.FontFeatures("tnum"), s.TextColor(p.ink), s.NoWrap(true), s.NoShrink(true))
 	})
-	ui.Row(c).Gap(10).AlignItems(ui.Center).Padding(0, 0, 0, 18).Children(func() {
-		share := float32(0)
+	ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Padding(0, 0, 0, 18)).Children(func() {
+		u.spentBar(p, r)
 		if !r.Reject {
-			share = float32(sp.ByRoute[rid]) / float32(peak) * 100
+			ui.Text(u.routeRate(rid)).Style(s.FontSize(textMeta), s.FontFeatures("tnum"), s.TextColor(p.mute), s.NoWrap(true), s.NoShrink(true))
 		}
-		ui.Box(c).Grow(1).Shrink(1).MinWidth(24).Height(4).Radius(p.r(2)).Background(p.hair2).Children(func() {
-			ui.Box(c).WidthPercent(share).FillHeight().Radius(p.r(2)).Background(p.routeColor(rid))
-		})
-		if !r.Reject {
-			ui.Text(c, "↓ "+fmtRate(u.tick.ByRoute[rid])).FontSize(12).FontFeatures("tnum").TextColor(p.mute).NoWrap().Shrink(0)
-		}
-		n, ok := u.node(r.Node)
-		anaDelay(c, p, n, ok && !r.Direct)
+		anaDelay(p, u.routeNode(rid))
 	})
 }
 
@@ -340,7 +396,7 @@ type exitPlace struct {
 func (u *UI) exitPlaces() []exitPlace {
 	var out []exitPlace
 	at := map[string]int{}
-	for _, r := range u.snap.Routes {
+	for _, r := range u.snap.Get().Routes {
 		if r.Direct || !u.active(r.ID) {
 			continue
 		}
@@ -370,79 +426,78 @@ func (u *UI) exitPlaces() []exitPlace {
 }
 
 // anaPlaces is 按出口: each place, the routes that use it, its node's last
-// tests and its delay.
-func (u *UI) anaPlaces(c *ui.Context, p *pal) {
-	ps := u.exitPlaces()
-	if len(ps) == 0 {
-		anaNote(c, p, i18n.T("没有经过节点的流量", "No traffic goes through a node"))
-		return
-	}
-	ui.Column(c).Margin(6, 0, 0, 0).Children(func() {
-		for _, e := range ps {
-			names := make([]string, len(e.routes))
-			for i, r := range e.routes {
-				names[i] = r.Name
-			}
-			top := e.routes[0].ID
-			for _, r := range e.routes {
-				if r.Share > u.route(top).Share {
-					top = r.ID
+// tests and its delay. A row is made again when its place changes.
+func (u *UI) anaPlaces(p *pal) {
+	ui.Show(func() bool { return len(u.exitPlaces()) == 0 }, func() {
+		anaNote(p, i18n.T("没有经过节点的流量", "No traffic goes through a node"))
+	}, func() {
+		ui.Column().Style(s.Margin(6, 0, 0, 0)).Children(func() {
+			ui.For(u.exitPlaces, func(e exitPlace) string { return e.key }, func(e exitPlace) {
+				names := make([]string, len(e.routes))
+				top := e.routes[0]
+				for i, r := range e.routes {
+					names[i] = r.Name
+					if r.Share > top.Share {
+						top = r
+					}
 				}
-			}
-			b := anaRow(c, p, "ana-p-"+e.key).OnClick(func() { u.home.x, u.home.sub = "routes", top }).Tooltip(e.node.Display)
-			if b.Hovered() {
-				b.Background(p.hover)
-			}
-			b.Children(func() {
-				flagBadge(c, p, nodeFlag(e.node), 14)
-				cellClip(ui.Text(c, placeName(e.node)).FontSize(12.5).FontWeight(650).TextColor(p.ink).MaxWidth(110).Shrink(0), placeName(e.node))
-				joined := strings.Join(names, i18n.T("、", ", "))
-				cellClip(ui.Text(c, joined).FontSize(11.5).TextColor(p.mute).Grow(1).Shrink(1).Basis(0).MinWidth(0), joined)
-				if hist := e.node.History; len(hist) > 0 {
-					hist = hist[max(0, len(hist)-10):]
-					stabilityBars(c, p, hist, 3, 12).Shrink(0).Tooltip(fmt.Sprintf(i18n.T("最近 %d 次测速", "Last %d tests"), len(hist)))
-				}
-				anaDelay(c, p, e.node, true)
+				anaRow(p, "ana-p-"+e.key).OnClick(func() { u.openRoutes(top.ID, "") }).Tooltip(e.node.Display).Children(func() {
+					flagBadge(p, nodeFlag(e.node), 14)
+					cellClip(ui.Text(placeName(e.node)).Style(s.FontSize(textBody), s.FontWeight(600), s.TextColor(p.ink), s.MaxWidth(110), s.NoShrink(true)), placeName(e.node))
+					joined := strings.Join(names, i18n.T("、", ", "))
+					cellClip(ui.Text(joined).Style(s.FontSize(textMeta), s.TextColor(p.mute), s.Grow(1), s.Shrink(1), s.Basis(0), s.MinWidth(0)), joined)
+					if hist := e.node.History; len(hist) > 0 {
+						hist = hist[max(0, len(hist)-10):]
+						stabilityBars(p, hist, 3, 12).Style(s.NoShrink(true)).Tooltip(fmt.Sprintf(i18n.T("最近 %d 次测速", "Last %d tests"), len(hist)))
+					}
+					anaDelay(p, func() (NodeView, bool) { return e.node, true })
+				})
 			})
-		}
+		})
 	})
 }
 
 // anaHostRows is 流量最多的网站: the hosts that took the most in the range,
 // with the program and the route.
-func (u *UI) anaHostRows(c *ui.Context, p *pal, sp Spent, ok bool) {
-	if !ok || len(sp.Hosts) == 0 {
-		anaNote(c, p, i18n.T("这段时间没有记录到流量", "No traffic recorded in this range"))
-		return
-	}
-	ui.Column(c).Margin(6, 0, 0, 0).Children(func() {
-		phone := onPhone(c)
-		for i, h := range sp.Hosts {
-			col := p.faint
-			where := h.App
-			if h.Route != "" {
-				col = p.routeColor(h.Route)
-				where += " · " + u.route(h.Route).Name
-			}
-			if phone {
-				// Two lines: the site and its bytes; under them who and which route.
-				ui.Column(c.Key(i)).Gap(3).Padding(8, 0).MinHeight(52).Justify(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(p.hair2).Children(func() {
-					ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-						swatch(c, col, 8).Shrink(0)
-						ui.Text(c, h.Host).FontSize(14).FontWeight(650).TextColor(p.ink).Grow(1).Basis(0).MinWidth(0).MaxLines(1).Ellipsis("…")
-						ui.Text(c, fmtBytes(h.Bytes)).FontSize(13.5).FontFeatures("tnum").TextColor(p.ink).NoWrap().Shrink(0)
-					})
-					ui.Text(c, where).FontSize(12.5).TextColor(p.mute).MaxLines(1).Ellipsis("…").Padding(0, 0, 0, 18)
-				})
-				continue
-			}
-			ui.Row(c.Key(i)).Gap(10).Height(30).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(p.hair2).Children(func() {
-				swatch(c, col, 8).Shrink(0)
-				cellClip(ui.Text(c, h.Host).FontSize(12.5).FontWeight(650).TextColor(p.ink).Width(220).Shrink(1).MinWidth(60), h.Host)
-				cellClip(ui.Text(c, where).FontSize(11.5).TextColor(p.mute).Grow(1).Shrink(1).Basis(0).MinWidth(0), where)
-				cellNum(c, fmtBytes(h.Bytes), 12.5, p.ink).Shrink(0)
-			})
+func (u *UI) anaHostRows(p *pal) {
+	hosts := func() []HostSpent {
+		if sp, ok := u.spentNow(); ok {
+			return sp.Hosts
 		}
+		return nil
+	}
+	ui.Show(func() bool { return len(hosts()) == 0 }, func() {
+		anaNote(p, i18n.T("这段时间没有记录到流量", "No traffic recorded in this range"))
+	}, func() {
+		ui.Column().Style(s.Margin(6, 0, 0, 0)).Children(func() {
+			phone := ui.Untrack(onPhone)
+			ui.For(hosts, func(h HostSpent) string { return h.Host }, func(h HostSpent) {
+				col := p.faint
+				where := h.App
+				if h.Route != "" {
+					col = p.routeColor(h.Route)
+					where += " · " + ui.Untrack(func() RouteView { return u.route(h.Route) }).Name
+				}
+				if phone {
+					// Two lines: the site and its bytes; under them who and which route.
+					ui.Column().Style(s.Gap(3), s.Padding(8, 0), s.MinHeight(52), s.Justify(s.Center), s.BorderColor(p.hair2), ruleT(p)).Children(func() {
+						ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+							swatch(col, 8).Style(s.NoShrink(true))
+							ui.Text(h.Host).Style(s.FontSize(textRow), s.FontWeight(600), s.TextColor(p.ink), s.Grow(1), s.Basis(0), s.MinWidth(0), s.MaxLines(1), s.Ellipsis("…"))
+							ui.Text(fmtBytes(h.Bytes)).Style(s.FontSize(textRow), s.FontFeatures("tnum"), s.TextColor(p.ink), s.NoWrap(true), s.NoShrink(true))
+						})
+						ui.Text(where).Style(s.FontSize(textBody), s.TextColor(p.mute), s.MaxLines(1), s.Ellipsis("…"), s.Padding(0, 0, 0, 18))
+					})
+					return
+				}
+				ui.Row().Style(s.Gap(10), s.Height(30), s.Align(s.Center), s.BorderColor(p.hair2), ruleT(p)).Children(func() {
+					swatch(col, 8).Style(s.NoShrink(true))
+					cellClip(ui.Text(h.Host).Style(s.FontSize(textBody), s.FontWeight(600), s.TextColor(p.ink), s.Width(220), s.Shrink(1), s.MinWidth(60)), h.Host)
+					cellClip(ui.Text(where).Style(s.FontSize(textMeta), s.TextColor(p.mute), s.Grow(1), s.Shrink(1), s.Basis(0), s.MinWidth(0)), where)
+					cellNum(fmtBytes(h.Bytes), textBody, p.ink).Style(s.NoShrink(true))
+				})
+			})
+		})
 	})
 }
 
@@ -452,37 +507,44 @@ var statsTrace func(r ui.Rect)
 // mapStats is the readout at the map's top right: the live nodes' average
 // delay, how many places traffic leaves through, the connections, and the
 // dials that failed in the last 10 minutes.
-func (u *UI) mapStats(c *ui.Context, p *pal) ui.Element {
-	ps := u.exitPlaces()
-	sum, n := 0, 0
-	for _, e := range ps {
-		for _, r := range e.routes {
-			if nd, ok := u.node(r.Node); ok && nd.Tested && nd.Delay > 0 {
-				sum, n = sum+nd.Delay, n+1
+func (u *UI) mapStats(p *pal, open bool) ui.Element {
+	right := float32(20)
+	if open { // beside its ×
+		right = paneX + 32
+	}
+	avg := func() string {
+		sum, n := 0, 0
+		for _, e := range u.exitPlaces() {
+			for _, r := range e.routes {
+				if nd, ok := u.node(r.Node); ok && nd.Tested && nd.Delay > 0 {
+					sum, n = sum+nd.Delay, n+1
+				}
 			}
 		}
+		if n == 0 {
+			return "—"
+		}
+		return fmt.Sprintf("%d ms", (sum+n/2)/n)
 	}
-	avg := "—"
-	if n > 0 {
-		avg = fmt.Sprintf("%d ms", (sum+n/2)/n)
-	}
-	stat := func(label, value string, col ui.Color, tip string) {
-		e := ui.Column(c).Gap(1).AlignItems(ui.End).Children(func() {
-			ui.Text(c, label).FontSize(10.5).TextColor(p.mute).NoWrap()
-			ui.Text(c, value).FontSize(15).FontWeight(750).FontFeatures("tnum").TextColor(col).NoWrap()
+	stat := func(label string, value func() string, col func() s.Color, tip string) {
+		e := ui.Column().Style(s.Gap(1), s.Align(s.End)).Children(func() {
+			ui.Text(label).Style(s.FontSize(textLabel), s.TextColor(p.mute), s.NoWrap(true))
+			ui.Text(value).Style(s.FontSize(textRow), s.FontWeight(600), s.FontFeatures("tnum"), s.TextColor(col), s.NoWrap(true))
 		})
 		if tip != "" {
 			e.Tooltip(tip)
 		}
 	}
-	failCol := p.ink
-	if u.tick.Failed > 0 {
-		failCol = p.signal
-	}
-	return ui.Row(c.Key("map-stats")).Absolute().Right(20).Top(16).Gap(18).Children(func() {
-		stat(i18n.T("平均延迟", "Avg delay"), avg, p.ink, i18n.T("正在用的节点的平均延迟", "Average delay of the nodes in use"))
-		stat(i18n.T("出口", "Exits"), itoa(len(ps)), p.ink, i18n.T("流量此刻从几个地方出去", "How many places traffic leaves through now"))
-		stat(i18n.T("连接", "Conns"), itoa(u.tick.Active), p.ink, "")
-		stat(i18n.T("失败", "Failed"), itoa(u.tick.Failed), failCol, i18n.T("最近 10 分钟连不上的连接", "Connections that failed in the last 10 minutes"))
+	ink := fixedColor(p.ink)
+	return ui.Row().Key("map-stats").Style(s.Position(s.Absolute), s.Right(right), s.Top(16), s.Gap(18)).Children(func() {
+		stat(i18n.T("平均延迟", "Avg delay"), avg, ink, i18n.T("正在用的节点的平均延迟", "Average delay of the nodes in use"))
+		stat(i18n.T("出口", "Exits"), func() string { return itoa(len(u.exitPlaces())) }, ink, i18n.T("流量此刻从几个地方出去", "How many places traffic leaves through now"))
+		stat(i18n.T("连接", "Conns"), func() string { return itoa(u.tick.Get().Active) }, ink, "")
+		stat(i18n.T("失败", "Failed"), func() string { return itoa(u.tick.Get().Failed) }, func() s.Color {
+			if u.tick.Get().Failed > 0 {
+				return p.signal
+			}
+			return p.ink
+		}, i18n.T("最近 10 分钟连不上的连接", "Connections that failed in the last 10 minutes"))
 	})
 }

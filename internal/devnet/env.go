@@ -740,6 +740,15 @@ func parseDefaultDNS(text string) []string {
 		case !in:
 		case strings.HasPrefix(line, "domain"), strings.HasPrefix(line, "options") && strings.Contains(line, "mdns"):
 			skip = true
+		case strings.HasPrefix(line, "flags"):
+			// A supplemental resolver can list search domains without a domain field.
+			_, flags, _ := strings.Cut(line, ":")
+			for flag := range strings.SplitSeq(flags, ",") {
+				if strings.TrimSpace(flag) == "Supplemental" {
+					skip = true
+					break
+				}
+			}
 		default:
 			if m := scutilServer.FindStringSubmatch(line); m != nil {
 				servers = append(servers, m[1])

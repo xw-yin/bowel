@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/oboo/moho/internal/i18n"
-	"github.com/oboo/moho/internal/settings"
 	"github.com/oboo/moho/internal/uwploop"
 )
 
@@ -17,9 +16,8 @@ import (
 func TestSettingsUWP(t *testing.T) {
 	defer i18n.Set("zh")
 	i18n.Set("zh")
-	u := fixtureUI()
-	u.snap.Settings = settings.Defaults.Clone()
-	u.set.section = "inbound"
+	u := snapUI()
+	u.set.section.Set("inbound")
 	tt := ui.NewTesterWith(u.settingsView, 760, 1200, ui.TesterOptions{})
 	tt.Advance(time.Second)
 	if !uwploop.Supported {
@@ -39,8 +37,8 @@ func TestSettingsUWP(t *testing.T) {
 	}
 	for _, c := range cases {
 		st := c.st
-		u.set.uwp = &st
-		tt.Frame()
+		u.set.uwp.Set(&st)
+		tt.Advance(time.Second)
 		if !tt.HasText("允许 UWP 应用使用代理") || !tt.HasText(c.text) {
 			t.Errorf("%+v: %q", st, tt.Texts())
 		}
@@ -52,4 +50,5 @@ func TestSettingsUWP(t *testing.T) {
 		}
 	}
 	shot(t, tt, "uwp-settings")
+	noUntracked(t, tt)
 }

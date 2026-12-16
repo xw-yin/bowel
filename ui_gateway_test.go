@@ -17,26 +17,35 @@ import (
 // gatewayFixture is a UI with the gateway on (manual) and two devices
 // using it, over Wi-Fi with a leased address, so that every tip shows, and
 // with the router still handing out addresses.
-func gatewayFixture() *UI {
-	u := fixtureUI()
-	u.snap.Settings = settings.Defaults.Clone()
-	u.snap.Settings.Gateway, u.snap.Settings.Tun, u.snap.Settings.Paused = true, true, false
-	u.snap.Takeover.Tun = Entry{Wanted: true, Status: "on"}
-	u.snap.Takeover.Gateway = GatewayView{
-		Wanted: true, Status: "on", Ready: true,
-		Network:    gateway.Network{IP: "192.168.31.28", Iface: "en0", Router: "192.168.31.1", WiFi: true, DHCP: true},
-		Forwarding: true, DNS: true, Tun: true, Awake: true, Devices: 2,
-		Auto: AutoView{Supported: true, Status: "off", Servers: []string{"192.168.31.1"}, Checked: time.Now()},
-	}
+func gatewayFixture(t *testing.T) *UI {
+	return gatewayOn(fixtureUI())
+}
+
+// gatewayOn is u with the gateway on: for the settings' tests, which
+// need none of the window's files (snapUI).
+func gatewayOn(u *UI) *UI {
+	u.editSnap(func(s *Snapshot) {
+		s.Settings = settings.Defaults.Clone()
+		s.Settings.Gateway, s.Settings.Tun, s.Settings.Paused = true, true, false
+		s.Takeover.Tun = Entry{Wanted: true, Status: "on"}
+		s.Takeover.Gateway = GatewayView{
+			Wanted: true, Status: "on", Ready: true,
+			Network:    gateway.Network{IP: "192.168.31.28", Iface: "en0", Router: "192.168.31.1", WiFi: true, DHCP: true},
+			Forwarding: true, DNS: true, Tun: true, Awake: true, Devices: 2,
+			Auto: AutoView{Supported: true, Status: "off", Servers: []string{"192.168.31.1"}, Checked: time.Now()},
+		}
+	})
 	return u
 }
 
 // TestHomeGateway: the board lists the gateway under the entries, and the
 // takeover's detail has its guide with the address to copy.
 func TestHomeGateway(t *testing.T) {
+	onTablet(t)
 	needGateway(t)
 	for _, dark := range []bool{false, true} {
-		u := gatewayFixture()
+		u := gatewayFixture(t)
+		u.home.devOpen.Set(true) // the gateway's row is under 开发者配置
 		suffix := map[bool]string{false: "", true: "-dark"}[dark]
 		tt := ui.NewTesterWith(u.view, 1060, 760, ui.TesterOptions{Dark: dark})
 		tt.Advance(time.Second)
@@ -44,13 +53,15 @@ func TestHomeGateway(t *testing.T) {
 			t.Fatalf("board: %q", tt.Texts())
 		}
 		shot(t, tt, "gateway-home"+suffix)
-		u.home.x = "takeover"
+		u.home.x.Set("takeover")
 		tt.Frame()
 		tt.Advance(2 * time.Second)
 		shot(t, tt, "gateway-x-hero"+suffix)
 		// The card: the one address for both, the two warnings, and the
 		// way to the automatic step, which is in its dialog.
-		for _, w := range []string{"192.168.31.28", "网关和 DNS 都填", "让新设备自动接入 ›", "⚠ 地址由 DHCP 分配，可能会变：建议改成固定地址", "⚠ 这台 Mac 用 Wi‑Fi 上网，设备速度受 Wi‑Fi 影响"} {
+		for _, w := range []string{"192.168.31.28", "网关和 DNS 都填", "让新设备自动接入 ›", "⚠ 地址由 DHCP 分配，可能会变：建议改成固定地址",
+			// Off a Mac, i18n names the computer instead.
+			"⚠ " + i18n.T("这台 Mac 用 Wi‑Fi 上网，设备速度受 Wi‑Fi 影响", "This Mac is on Wi‑Fi: devices go as fast as it does")} {
 			if !tt.HasText(w) {
 				t.Fatalf("hero detail: no %q in %q", w, tt.Texts())
 			}
@@ -71,7 +82,7 @@ func TestHomeGateway(t *testing.T) {
 			t.Fatal(err)
 		}
 		tt.Advance(time.Second)
-		if u.gw.dialog || tt.HasText("内网代理") {
+		if u.gw.dialog.Peek() || tt.HasText("内网代理") {
 			t.Fatalf("the dialog stays: %q", tt.Texts())
 		}
 		if dark {
@@ -84,7 +95,7 @@ func TestHomeGateway(t *testing.T) {
 			if !ok || r.H > 0 {
 				break
 			}
-			tt.Scroll(r.X, r.Y-100, 0, 120)
+			tt.Scroll(ui.Point{X: r.X, Y: r.Y - 100}, 0, 120)
 			tt.Advance(100 * time.Millisecond)
 		}
 		if err := tt.Click("复制"); err != nil {
@@ -100,8 +111,8 @@ func TestHomeGateway(t *testing.T) {
 // tips that apply; off, neither.
 func TestSettingsGateway(t *testing.T) {
 	needGateway(t)
-	u := gatewayFixture()
-	u.set.section = "inbound"
+	u := gatewayOn(snapUI())
+	u.set.section.Set("inbound")
 	tt := ui.NewTesterWith(u.settingsView, 760, 1500, ui.TesterOptions{})
 	tt.Advance(time.Second)
 	shot(t, tt, "gateway-settings")
@@ -121,6 +132,7 @@ func TestSettingsGateway(t *testing.T) {
 		t.Errorf("off: %q", tt.Texts())
 	}
 	shot(t, tt, "gateway-settings-off")
+	noUntracked(t, tt)
 }
 
 // The guide in the other languages: nothing left in Chinese, and the
@@ -129,8 +141,8 @@ func TestSettingsGatewayLanguages(t *testing.T) {
 	defer i18n.Set("zh")
 	for _, lang := range []string{"en", "ja", "zh-Hant"} {
 		i18n.Set(lang)
-		u := gatewayFixture()
-		u.set.section = "inbound"
+		u := gatewayOn(snapUI())
+		u.set.section.Set("inbound")
 		tt := ui.NewTesterWith(u.settingsView, 760, 1500, ui.TesterOptions{})
 		tt.Advance(time.Second)
 		shot(t, tt, "gateway-settings-"+lang)
@@ -143,6 +155,7 @@ func TestSettingsGatewayLanguages(t *testing.T) {
 				t.Errorf("English shows %q", txt)
 			}
 		}
+		noUntracked(t, tt)
 	}
 }
 
@@ -152,9 +165,9 @@ func TestSettingsGatewayLanguages(t *testing.T) {
 // states before it is on.
 func TestGatewayAutoLine(t *testing.T) {
 	needGateway(t)
-	u := gatewayFixture()
-	u.home.x = "takeover"
-	g := &u.snap.Takeover.Gateway
+	u := gatewayFixture(t)
+	u.home.x.Set("takeover")
+	gw := func(fn func(g *GatewayView)) { u.editSnap(func(s *Snapshot) { fn(&s.Takeover.Gateway) }) }
 	tt := ui.NewTesterWith(u.view, 1060, 760, ui.TesterOptions{})
 	show := func(name string, want ...string) {
 		t.Helper()
@@ -175,13 +188,15 @@ func TestGatewayAutoLine(t *testing.T) {
 		}
 		tt.Advance(time.Second)
 	}
-	g.Auto.Servers = nil
+	gw(func(g *GatewayView) { g.Auto.Servers = nil })
 	show("closed", "让新设备自动接入 ›")
 	click("让新设备自动接入 ›")
 	show("free", "可以设为内网代理网关", "确认开启")
 	click("完成")
 
-	g.Auto.Wanted, g.Auto.Status, g.Auto.Pool, g.Auto.Leases = true, "on", "192.168.31.100 – 192.168.31.249", 4
+	gw(func(g *GatewayView) {
+		g.Auto.Wanted, g.Auto.Status, g.Auto.Pool, g.Auto.Leases = true, "on", "192.168.31.100 – 192.168.31.249", 4
+	})
 	show("on-card", "生效中 · 自动", "新设备自动接入 · 已开", "详情")
 	click("详情")
 	show("on", "已开启", "查看设备")
@@ -194,13 +209,13 @@ func TestGatewayAutoLine(t *testing.T) {
 	// The card's 关闭 asks the same, in the dialog; closing it answers no.
 	click("关闭")
 	show("ask-card", "关闭后，从这里领到地址的设备会断网", "仍然关闭")
-	if u.gw.ask != "manual" || !u.gw.dialog {
-		t.Fatalf("ask %q, dialog %v", u.gw.ask, u.gw.dialog)
+	if u.gw.ask.Peek() != "manual" || !u.gw.dialog.Peek() {
+		t.Fatalf("ask %q, dialog %v", u.gw.ask.Peek(), u.gw.dialog.Peek())
 	}
-	u.gw.dialog = false
+	u.gw.dialog.Set(false)
 	tt.Frame()
-	if u.gw.ask != "" {
-		t.Errorf("the question outlives its dialog: %q", u.gw.ask)
+	if u.gw.ask.Peek() != "" {
+		t.Errorf("the question outlives its dialog: %q", u.gw.ask.Peek())
 	}
 	// So does turning the gateway off.
 	u.setGateway(true, func(string) {})
@@ -210,19 +225,21 @@ func TestGatewayAutoLine(t *testing.T) {
 	if !ok {
 		t.Fatal("no gateway card")
 	}
-	tt.ClickAt(sw.Bounds.X+sw.Bounds.W/2, sw.Bounds.Y+sw.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: sw.Bounds.X + sw.Bounds.W/2, Y: sw.Bounds.Y + sw.Bounds.H/2})
 	show("ask-switch", "关闭后，从这里领到地址的设备会断网", "仍然关闭")
-	if u.gw.ask != "off" || !u.gw.dialog {
-		t.Fatalf("switch: ask %q, dialog %v", u.gw.ask, u.gw.dialog)
+	if u.gw.ask.Peek() != "off" || !u.gw.dialog.Peek() {
+		t.Fatalf("switch: ask %q, dialog %v", u.gw.ask.Peek(), u.gw.dialog.Peek())
 	}
 	click("仍然关闭")
-	if u.snap.Takeover.Gateway.Wanted {
+	if u.snap.Peek().Takeover.Gateway.Wanted {
 		t.Error("仍然关闭 left the gateway on")
 	}
-	u.gw.dialog = false
+	u.gw.dialog.Set(false)
 	u.setGateway(true, func(string) {})
 
-	g.Auto.Status, g.Auto.Detail = "error", "192.168.31.1 也在分配地址，设备会在两边之间来回"
+	gw(func(g *GatewayView) {
+		g.Auto.Status, g.Auto.Detail = "error", "192.168.31.1 也在分配地址，设备会在两边之间来回"
+	})
 	show("conflict-card", "没有在分配地址")
 	click("详情")
 	show("conflict", "192.168.31.1 也在分配地址，设备会在两边之间来回", "重新检测")
@@ -230,39 +247,43 @@ func TestGatewayAutoLine(t *testing.T) {
 
 	// Before it is on: unchecked, checking, a failed check, a router
 	// handing out addresses, and a system without it.
-	g.Auto = AutoView{Supported: true, Status: "off"}
-	u.gw.dialog = true
+	gw(func(g *GatewayView) { g.Auto = AutoView{Supported: true, Status: "off"} })
+	u.gw.dialog.Set(true)
 	show("unchecked", "还没有检测局域网里的 DHCP 服务器", "检测")
-	g.Auto.Checking = true
+	gw(func(g *GatewayView) { g.Auto.Checking = true })
 	show("checking", "正在检测局域网里的 DHCP 服务器…")
-	g.Auto.Checking, g.Auto.CheckError = false, "没有权限"
+	gw(func(g *GatewayView) { g.Auto.Checking, g.Auto.CheckError = false, "没有权限" })
 	show("check-error", "没有权限", "重新检测")
-	g.Auto.CheckError, g.Auto.Checked, g.Auto.Servers = "", time.Now(), []string{"192.168.31.1"}
+	gw(func(g *GatewayView) {
+		g.Auto.CheckError, g.Auto.Checked, g.Auto.Servers = "", time.Now(), []string{"192.168.31.1"}
+	})
 	show("router", "DHCP 服务器 192.168.31.1", "关闭它的 DHCP 后，可以将当前服务设为内网代理网关")
-	g.Auto.Supported = false
+	gw(func(g *GatewayView) { g.Auto.Supported = false })
 	show("unsupported", "这个系统上还不能设为内网代理网关")
-	u.gw.dialog = false
+	u.gw.dialog.Set(false)
 
 	// The board says it in a word.
-	g.Auto = AutoView{Supported: true, Wanted: true, Status: "on"}
-	u.home.x = ""
+	gw(func(g *GatewayView) { g.Auto = AutoView{Supported: true, Wanted: true, Status: "on"} })
+	u.home.x.Set("")
 	show("board", "自动")
 	if err := tt.Click("查看设备"); err == nil {
 		t.Error("the devices link shows on the board")
 	}
+	noUntracked(t, tt)
 }
 
 // 日志 › 设备: who uses the gateway, filtered, with each one's record.
 func TestActivityDevices(t *testing.T) {
-	u := gatewayFixture()
+	u := gatewayFixture(t)
 	now := time.Now()
-	u.snap.Devices = []DeviceView{
+	devices := []DeviceView{
 		{IP: "192.168.31.101", MAC: "a4:83:e7:01:02:03", Name: "Living-Room-TV", Via: "auto", Online: true, Conns: 3, Down: 6_100_000_000, Up: 41_000_000, Seen: now,
 			Events: []DeviceEvent{{At: now.Add(-2 * time.Hour), Kind: "on"}, {At: now.Add(-20 * time.Hour), Kind: "off"}, {At: now.Add(-26 * time.Hour), Kind: "on", Note: "first"}}},
 		{IP: "192.168.31.40", Via: "manual", Online: true, Conns: 7, Down: 1_300_000_000, Up: 90_000_000, Seen: now, Events: []DeviceEvent{{At: now.Add(-12 * time.Hour), Kind: "on", Note: "first"}}},
 		{IP: "192.168.31.102", Name: "MiTV", Via: "auto", Seen: now.Add(-2 * time.Hour), Events: []DeviceEvent{{At: now.Add(-2 * time.Hour), Kind: "off"}}},
 	}
-	u.page = "activity"
+	u.editSnap(func(s *Snapshot) { s.Devices = devices })
+	u.page.Set("activity")
 	u.act.showDevices()
 	tt := ui.NewTesterWith(u.view, 1060, 760, ui.TesterOptions{})
 	tt.Advance(time.Second)
@@ -282,17 +303,17 @@ func TestActivityDevices(t *testing.T) {
 	// The devices' filter: words match a name, address or MAC; 接入 and 路由
 	// are conditions; the status's numbers follow them.
 	for q, want := range map[string]int{"31.40": 1, "a4:83": 1, "tv": 2} {
-		u.act.devQ = q
+		u.act.devQ.Set(q)
 		if n := len(u.actDevices()); n != want {
 			t.Errorf("%q keeps %d devices, want %d", q, n, want)
 		}
 	}
-	u.act.devQ = ""
-	u.act.devConds = []actCond{{Field: "via", Values: []string{"manual"}}}
+	u.act.devQ.Set("")
+	u.act.devConds.Set([]actCond{{Field: "via", Values: []string{"manual"}}})
 	if n := len(u.actDevices()); n != 1 {
 		t.Errorf("via manual keeps %d devices", n)
 	}
-	u.act.devConds = []actCond{{Field: "route", Values: []string{actDevRules}}, {Field: "via", Neg: true, Values: []string{"manual"}}}
+	u.act.devConds.Set([]actCond{{Field: "route", Values: []string{actDevRules}}, {Field: "via", Neg: true, Values: []string{"manual"}}})
 	if n := len(u.actDevices()); n != 2 {
 		t.Errorf("by the rules, not manual, keeps %d devices", n)
 	}
@@ -300,7 +321,7 @@ func TestActivityDevices(t *testing.T) {
 	if !tt.HasText("筛选出") || !tt.HasText("全部 2") || !tt.HasText("离线 1") {
 		t.Errorf("filtered devices: %q", tt.Texts())
 	}
-	u.act.devConds = nil
+	u.act.devConds.Set(nil)
 	tt.Frame()
 	if err := tt.Click("离线 1"); err != nil { // the filter
 		t.Fatal(err)
@@ -310,13 +331,20 @@ func TestActivityDevices(t *testing.T) {
 		t.Errorf("offline only: %q", tt.Texts())
 	}
 	// With the gateway off there is nothing to list, and it says where to turn it on.
-	u.snap.Devices, u.snap.Takeover.Gateway.Wanted = nil, false
-	u.act.devSt = 0
+	u.editSnap(func(s *Snapshot) { s.Devices, s.Takeover.Gateway.Wanted = nil, false })
+	u.act.devSt.Set(0)
 	tt.Frame()
 	tt.Advance(time.Second)
-	if !tt.HasText("网关没有打开。在「代理」页的「接管」里打开后，经过这台电脑的设备会列在这里。") {
+	if !tt.HasText("网关没有打开。在「总控」页的「接管」里打开后，经过这台电脑的设备会列在这里。") {
 		t.Errorf("gateway off: %q", tt.Texts())
 	}
+	// No device counts none: the filter says 0, as the line beside it does.
+	for _, w := range []string{"全部 0", "在线 0", "离线 0"} {
+		if !tt.HasText(w) {
+			t.Errorf("with no device the filter has no %q: %q", w, tt.Texts())
+		}
+	}
+	noUntracked(t, tt)
 }
 
 // needGateway skips a test of what the interface shows for the gateway on
@@ -341,7 +369,7 @@ func heroScrollTo(tt *ui.Tester, s string) {
 		if r.Y <= 120 {
 			dy = -120
 		}
-		tt.Scroll(300, 400, 0, dy)
+		tt.Scroll(ui.Point{X: 300, Y: 400}, 0, dy)
 		tt.Advance(300 * time.Millisecond)
 	}
 }

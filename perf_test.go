@@ -17,12 +17,12 @@ import (
 // perfUI is the stress UI on a page, its builds counted in builds.
 func perfUI(page, borders string, builds *int) (*UI, *ui.Tester) {
 	u := stressUI()
-	u.page = page
-	u.snap.Settings.Borders = borders
+	u.page.Set(page)
+	u.editSnap(func(s *Snapshot) { s.Settings.Borders = borders })
 	if page == "activity" {
 		u.act.apply(stressConns(3000), stressLogs(5000))
 	}
-	tt := ui.NewTester(func(c *ui.Context) { *builds++; u.view(c) }, 1180, 760)
+	tt := ui.NewTester(func() { *builds++; u.view() }, 1180, 760)
 	tt.Advance(3 * time.Second) // past the opening animations
 	return u, tt
 }
@@ -65,7 +65,7 @@ func BenchmarkTick(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		t := stressTick(i)
-		u.tick = t
+		u.tick.Set(t)
 		u.home.pushTick(t)
 		tt.Frame()
 	}
@@ -89,7 +89,7 @@ func BenchmarkIdleSecondSkins(b *testing.B) {
 		b.Run(k.id, func(b *testing.B) {
 			var n int
 			u, tt := perfUI("home", "straight", &n)
-			u.snap.Settings.Skin = k.id
+			u.editSnap(func(s *Snapshot) { s.Settings.Skin = k.id })
 			tt.Advance(time.Second)
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {

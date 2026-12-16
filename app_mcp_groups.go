@@ -44,7 +44,11 @@ type groupView struct {
 	UsesNodes bool `json:"usesNodes"`
 	// Direct: its traffic goes out without a node now, by its nature or by
 	// the user's choice (strategy direct), which keeps the strategy.
-	Direct    bool   `json:"direct"`
+	Direct bool `json:"direct"`
+	// Follow: it leaves by whatever the default route uses now (strategy
+	// follow), which keeps the strategy; Direct then says whether that is
+	// going direct.
+	Follow    bool   `json:"follow,omitempty"`
 	Reject    bool   `json:"reject,omitempty"`
 	Locked    bool   `json:"locked,omitempty"`
 	Node      string `json:"node,omitempty"` // the node in use now
@@ -116,6 +120,41 @@ func orNil(l []string) []string {
 	return l
 }
 
+// restorableViews are the built-in groups of p that were deleted, which
+// restore_route_group brings back.
+func restorableViews(p routes.Plan) []map[string]string {
+	out := []map[string]string{}
+	for _, id := range p.Restorable() {
+		out = append(out, map[string]string{"id": id, "name": templateTitle(id)})
+	}
+	return out
+}
+
+func templateTitle(id string) string {
+	for _, t := range routes.Template() {
+		if t.ID == id {
+			return routes.Title(t)
+		}
+	}
+	return id
+}
+
+// restorableOf is the deleted built-in group named s, by id or name.
+func restorableOf(p routes.Plan, s string) (string, error) {
+	s = strings.TrimSpace(s)
+	for _, id := range p.Restorable() {
+		if strings.EqualFold(s, id) || strings.EqualFold(s, templateTitle(id)) {
+			return id, nil
+		}
+	}
+	for _, t := range routes.Template() {
+		if strings.EqualFold(s, t.ID) || strings.EqualFold(s, routes.Title(t)) {
+			return "", fmt.Errorf(i18n.T("路由组 %s 没有被删除", "Route group %s isn't deleted"), t.ID)
+		}
+	}
+	return "", fmt.Errorf(i18n.T("没有叫 %s 的内置路由组", "No built-in route group called %s"), s)
+}
+
 // groupViews are the route groups in their order; only one, when only is
 // its id.
 func (a *App) groupViews(only string) []groupView {
@@ -126,10 +165,10 @@ func (a *App) groupViews(only string) []groupView {
 			continue
 		}
 		v := groupView{ID: r.ID, Name: routes.Title(r), Position: i + 1, Builtin: !r.Custom, Fixed: routes.Fixed(r.ID), Movable: routes.Movable(r.ID),
-			UsesNodes: routes.ChoosesExit(r.ID), Direct: r.Direct, Reject: r.Reject, Locked: r.Locked, Services: []string{}}
+			UsesNodes: routes.ChoosesExit(r.ID), Direct: r.Direct, Follow: r.Follows(), Reject: r.Reject, Locked: r.Locked, Services: []string{}}
 		if v.UsesNodes {
 			v.Strategy = a.strategyView(r.Policy)
-			v.Sites = s.TargetsOf(r.ID)
+			v.Sites = shownSites(s.TargetsOf(r.ID))
 			_, v.SitesChanged = s.RouteTargets[r.ID]
 		}
 		for _, rv := range snap.Routes {
@@ -325,7 +364,7 @@ type strategyArgs struct {
 	ExceptProviders       *bool
 	ExceptNodes           *bool
 	DownloadEvery         *int
-	Direct                *bool
+	Direct, Follow        *bool
 }
 
 // nodesOf are the nodes names name, in their order, each once.
@@ -415,8 +454,11 @@ func (a *App) strategyEdit(r routes.Route, p strategyArgs) (func(*settings.Setti
 		}
 		every = *p.DownloadEvery
 	}
-	if p.Direct != nil && *p.Direct && a.settings.Get().Routing.Locked(r.ID) {
+	if (p.Direct != nil && *p.Direct || p.Follow != nil && *p.Follow) && a.settings.Get().Routing.Locked(r.ID) {
 		return nil, errors.New(i18n.T("已锁定出口，先关掉出口锁定", "The exit is locked; turn the lock off first"))
+	}
+	if p.Follow != nil && *p.Follow && !routes.CanFollow(r.ID) {
+		return nil, errors.New(i18n.T("默认路由不能跟随自己", "The default route can't follow itself"))
 	}
 	cur := ""
 	for _, rv := range a.snapshot().Routes {
@@ -457,8 +499,17 @@ func (a *App) strategyEdit(r routes.Route, p strategyArgs) (func(*settings.Setti
 			if every >= 0 {
 				q.DownloadEvery = every
 			}
+			// Going direct and following are two choices of one list: the
+			// one made last wins.
 			if p.Direct != nil {
 				q.Direct = *p.Direct
+				q.Follow = false
+			}
+			if p.Follow != nil {
+				q.Follow = *p.Follow
+				if q.Follow {
+					q.Direct = false
+				}
 			}
 		})
 		if mode != "" {
@@ -475,6 +526,9 @@ func (a *App) strategyEdit(r routes.Route, p strategyArgs) (func(*settings.Setti
 		return nil
 	}, nil
 }
+
+// followWord is the strategy of a group that follows the default route.
+func followWord() string { return i18n.T("跟随默认", "Same as Other") }
 
 // policyWords say what changes from old to next, a line each.
 func (a *App) policyWords(old, next routes.Policy) []string {
@@ -499,6 +553,9 @@ func (a *App) policyWords(old, next routes.Policy) []string {
 	exit := func(q routes.Policy) string {
 		if q.Direct {
 			return i18n.T("直接连接", "Direct")
+		}
+		if q.Follow {
+			return followWord()
 		}
 		return i18n.T("走节点", "Via a node")
 	}
@@ -544,11 +601,20 @@ func (a *App) policyWords(old, next routes.Policy) []string {
 }
 
 // siteList makes targets of what was typed for group id: a URL each,
-// whose name is the one it has already, or its host.
+// whose name is the one it has already, or its host. One it has may come as
+// it was shown, with its login hidden.
 func siteList(s settings.Settings, id string, typed []string) ([]routes.Target, error) {
 	had := s.TargetsOf(id)
 	var out []routes.Target
 	for _, u := range typed {
+		if strings.Contains(u, hiddenSecret) {
+			i := slices.IndexFunc(had, func(h routes.Target) bool { return hideInLinks(h.URL) == strings.TrimSpace(u) })
+			if i < 0 {
+				return nil, fmt.Errorf("%s: give the real link, not the hidden one", u)
+			}
+			out = append(out, had[i])
+			continue
+		}
 		t, err := routes.ParseTarget(u)
 		if err != nil {
 			return nil, err
@@ -566,7 +632,7 @@ func siteList(s settings.Settings, id string, typed []string) ([]routes.Target, 
 
 func siteWords(list []routes.Target) string {
 	var w []string
-	for _, t := range list {
+	for _, t := range shownSites(list) {
 		w = append(w, t.Name+" ("+t.URL+")")
 	}
 	return strings.Join(w, i18n.T("、", ", "))
@@ -627,6 +693,7 @@ func (a *App) routeGroupTools() []mcp.Tool {
 				}
 				out := groups(only)
 				out["routing"] = a.routingView()
+				out["restorable"] = restorableViews(a.settings.Get().Routing)
 				return out, nil
 			},
 		},
@@ -762,6 +829,36 @@ func (a *App) routeGroupTools() []mcp.Tool {
 			},
 		},
 		{
+			Name: "restore_route_group", Title: "Restore a deleted built-in route group",
+			Description: "Brings back a built-in route group that was deleted (list_route_groups gives them as restorable): its id, name and colour, in its place among the built-in groups, and its built-in services with the user's rules in them, wherever they went. The rules that were handed on from it to another group stay there, and the other groups don't change. It comes back on the fastest of every node, with the default test sites.",
+			Input:       obj(map[string]any{"route": str("The deleted group, by id (ai, media, dev) or name.")}, "route"),
+			Run: func(ctx context.Context, s *mcp.Session, raw json.RawMessage) (any, error) {
+				var p struct{ Route string }
+				if err := mcp.Args(raw, &p); err != nil {
+					return nil, err
+				}
+				if err := a.ownRouting(); err != nil {
+					return nil, err
+				}
+				id, err := restorableOf(a.settings.Get().Routing, p.Route)
+				if err != nil {
+					return nil, err
+				}
+				_, err = a.editGroups(ctx, s, words{"恢复路由组", "Restore a route group"}, func(old, next settings.Settings) string {
+					return fmt.Sprintf(i18n.T("恢复路由组「%s」", "Restore route group %s"), title(next, id)) + "\n" + fmt.Sprintf(i18n.T("顺序：%s", "Order: %s"), orderWords(next))
+				}, func(st *settings.Settings) error {
+					if !st.Routing.RestoreGroup(st.Rules, id) {
+						return fmt.Errorf(i18n.T("路由组 %s 没有被删除", "Route group %s isn't deleted"), id)
+					}
+					return nil
+				})
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"restored": id, "groups": a.groupViews("")}, nil
+			},
+		},
+		{
 			Name: "move_route_group", Title: "Move a route group",
 			Description: "Moves a route group in the list. Rules apply group by group from the top, so of two groups with rules for the same traffic the one above takes it, however specific the rule below. Give one of before, after or position. The default route is always last and can't move.",
 			Input:       obj(placeProps(map[string]any{"route": routeArg}), "route"),
@@ -801,7 +898,7 @@ func (a *App) routeGroupTools() []mcp.Tool {
 		},
 		{
 			Name: "set_route_strategy", Title: "Set a route group's strategy",
-			Description: "Sets how a route group chooses its node; each mode keeps its settings while another is used. Omitted settings stay as they are, except that supplying nodes without exceptNodes sets exceptNodes to false. mode: auto (the fastest node of its range, moving on when it fails), order (the first node that works of a backup list) or fixed (one node, nothing automatic). node sets the fixed node and, without mode, switches to fixed; order sets the backup list, first preferred, and without mode switches to order; with mode alone, fixed and order start from the node in use. auto's range is regions, providers and nodes at once, each empty for every one: regions are country codes (JP, US), providers ids or names (exceptProviders leaves those out and uses every other, one added later too), nodes the nodes picked by hand. by: delay, or download (every downloadEvery hours the fastest-answering nodes of the range download a test file and the fastest is used until it fails). direct sends the group's traffic out without a node, keeping its strategy for when it is turned off; not while the exit is locked. Nodes are named as list_nodes gives them. Not for direct and reject, which never use a node.",
+			Description: "Sets how a route group chooses its node; each mode keeps its settings while another is used. Omitted settings stay as they are, except that supplying nodes without exceptNodes sets exceptNodes to false. mode: auto (the fastest node of its range, moving on when it fails), order (the first node that works of a backup list) or fixed (one node, nothing automatic). node sets the fixed node and, without mode, switches to fixed; order sets the backup list, first preferred, and without mode switches to order; with mode alone, fixed and order start from the node in use. auto's range is regions, providers and nodes at once, each empty for every one: regions are country codes (JP, US), providers ids or names (exceptProviders leaves those out and uses every other, one added later too), nodes the nodes picked by hand. by: delay, or download (every downloadEvery hours the fastest-answering nodes of the range download a test file and the fastest is used until it fails). direct sends the group's traffic out without a node, keeping its strategy for when it is turned off; not while the exit is locked. follow sends it out by whatever the default route uses now (its node, or direct while it goes direct), also keeping the strategy; not for the default route, nor while the exit is locked. direct and follow turn each other off. Nodes are named as list_nodes gives them. Not for direct and reject, which never use a node.",
 			Input: obj(map[string]any{
 				"route":           routeArg,
 				"mode":            str("The strategy.", routes.Modes...),
@@ -815,6 +912,7 @@ func (a *App) routeGroupTools() []mcp.Tool {
 				"by":              str("How auto chooses.", "delay", "download"),
 				"downloadEvery":   map[string]any{"type": "integer", "enum": routes.DownloadEveries, "description": "Hours between download tests; implies by download."},
 				"direct":          map[string]any{"type": "boolean", "description": "Send the group's traffic out without a node."},
+				"follow":          map[string]any{"type": "boolean", "description": "Send the group's traffic out by whatever the default route uses now."},
 			}, "route"),
 			Run: func(ctx context.Context, s *mcp.Session, raw json.RawMessage) (any, error) {
 				var p strategyArgs
@@ -835,7 +933,7 @@ func (a *App) routeGroupTools() []mcp.Tool {
 				if err != nil {
 					return nil, err
 				}
-				if changed && p.Direct != nil {
+				if changed && (p.Direct != nil || p.Follow != nil) {
 					a.closeRoute(r.ID) // so that where it leaves now shows
 				}
 				return map[string]any{"changed": changed, "groups": a.groupViews(r.ID)}, nil

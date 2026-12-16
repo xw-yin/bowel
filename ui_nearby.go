@@ -8,10 +8,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/oboo/moho/internal/configmerge"
@@ -23,25 +25,50 @@ import (
 
 // nearbyUI is the page's state and the offer waiting here. Main thread.
 type nearbyUI struct {
-	searched, searching bool
-	found               []nearby.Device
+	searched  bool // a search was asked for, so the page doesn't start one
+	searching *ui.Signal[bool]
+	found     *ui.Signal[[]nearby.Device]
 	// sending is the Bowel an offer of ours waits on; cancel withdraws it.
-	sending *nearby.Device
+	sending *ui.Signal[*nearby.Device]
 	cancel  context.CancelFunc
-	// The code a phone scans, made again when the link changes.
+	// The code a phone scans, made again when the link changes (the TV's
+	// page; the windows' makes it as the link changes).
 	qrLink string
 	qrBmp  *ui.Bitmap
-	ask    nearbyAsk
+	// ask is the offer someone sent here, nil while none waits.
+	ask *ui.Signal[*nearbyAsk]
 }
 
-// nearbyAsk is an offer someone sent here, waiting for the person.
+func newNearbyUI() nearbyUI {
+	return nearbyUI{
+		searching: ui.NewSignal(false),
+		found:     ui.NewSignalFunc[[]nearby.Device](nil, slices.Equal),
+		sending:   ui.NewSignal[*nearby.Device](nil),
+		ask:       ui.NewSignal[*nearbyAsk](nil),
+	}
+}
+
+// nearbyAsk is an offer someone sent here, waiting for the person: reply
+// takes the answer, once.
 type nearbyAsk struct {
-	open  bool
-	from  nearby.Device
-	via   string
-	sum   nearby.Summary
-	mode  configmerge.Mode
-	reply chan nearby.Answer
+	from     nearby.Device
+	via      string
+	sum      nearby.Summary
+	mode     configmerge.Mode // the choice it opens with
+	reply    chan nearby.Answer
+	answered bool
+}
+
+// answer replies to the offer, the first time only. Main thread.
+func (k *nearbyAsk) answer(a nearby.Answer) {
+	if k.answered {
+		return
+	}
+	k.answered = true
+	select {
+	case k.reply <- a:
+	default:
+	}
 }
 
 // nearbyUpdate runs fn on the main thread and redraws both windows.
@@ -60,30 +87,36 @@ func (u *UI) nearbyUpdate(fn func()) {
 
 // nearbySearch asks the network who is there.
 func (u *UI) nearbySearch() {
-	if u.near.searching || u.app == nil {
+	if u.near.searching.Peek() || u.app == nil {
 		return
 	}
-	u.near.searched, u.near.searching = true, true
+	u.near.searched = true
+	u.near.searching.Set(true)
 	go func() {
 		found := u.app.nearbyBrowse(context.Background(), 2500*time.Millisecond)
-		u.nearbyUpdate(func() { u.near.found, u.near.searching = found, false })
+		u.nearbyUpdate(func() {
+			u.near.found.Set(found)
+			u.near.searching.Set(false)
+		})
 	}()
 }
 
 // nearbySendTo offers this configuration to d, and says what came of it.
 func (u *UI) nearbySendTo(d nearby.Device, via string) {
-	if u.near.sending != nil || u.app == nil {
+	if u.near.sending.Peek() != nil || u.app == nil {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	u.near.sending, u.near.cancel = &d, cancel
+	u.near.sending.Set(&d)
+	u.near.cancel = cancel
 	go func() {
 		ans, err := u.app.nearbySend(ctx, d.Addr, via)
 		cancel()
 		u.nearbyUpdate(func() {
-			u.near.sending, u.near.cancel = nil, nil
+			u.near.sending.Set(nil)
+			u.near.cancel = nil
 			if msg := nearbyOutcome(d.Name, ans, err); msg != "" {
-				u.set.toasts = append(u.set.toasts, msg)
+				u.setToast(msg)
 			}
 		})
 	}()
@@ -110,7 +143,7 @@ func nearbyOutcome(name string, ans nearby.Answer, err error) string {
 // first.
 func (u *UI) nearbySendAddr(addr string) {
 	addr = strings.TrimSpace(addr)
-	if addr == "" || u.near.sending != nil {
+	if addr == "" || u.near.sending.Peek() != nil {
 		return
 	}
 	if !strings.Contains(addr, ":") || strings.Count(addr, ":") > 1 && !strings.HasPrefix(addr, "[") {
@@ -120,7 +153,7 @@ func (u *UI) nearbySendAddr(addr string) {
 		d, err := nearby.Hello(context.Background(), addr)
 		u.nearbyUpdate(func() {
 			if err != nil {
-				u.set.toasts = append(u.set.toasts, err.Error())
+				u.setToast(err.Error())
 				return
 			}
 			u.nearbySendTo(d, nearby.ViaList)
@@ -146,144 +179,178 @@ func nearbyKindWord(kind string) string {
 	return "Bowel"
 }
 
-// nearbyNetChip is the network, at the page's top right: the Wi-Fi's name,
-// or the addresses' range where the system keeps the name.
-func (u *UI) nearbyNetChip(c *ui.Context, p *pal) {
+// nearbyNet is the network as the page's top right names it: the Wi-Fi's
+// name, or the addresses' range where the system keeps the name. Followed
+// as the settings are told something changed (settingsRedraw).
+type nearbyNet struct{ kind, name string }
+
+func (u *UI) nearbyNetNow() nearbyNet {
+	u.settingsOutside()
 	wifi, lan := nearbyNetwork()
-	kind, name := "Wi-Fi", wifi
+	n := nearbyNet{"Wi-Fi", wifi}
 	if wifi == "" {
-		kind, name = i18n.T("局域网", "Network"), lan
+		n = nearbyNet{i18n.T("局域网", "Network"), lan}
 	}
-	if name == "" {
-		kind, name = i18n.T("没有连上局域网", "Not on a local network"), ""
+	if n.name == "" {
+		n = nearbyNet{i18n.T("没有连上局域网", "Not on a local network"), ""}
 	}
-	ui.Row(c).Gap(7).Padding(5, 12).Radius(p.r(999)).AlignItems(ui.Center).Background(p.accent.Alpha(.16)).Border(1, p.accent.Alpha(.4)).Children(func() {
-		ui.Text(c, kind).FontSize(11).FontWeight(600).TextColor(p.mute).NoWrap()
-		if name != "" {
-			ui.Text(c, name).FontSize(14).FontWeight(800).TextColor(p.ink).NoWrap()
-		}
+	return n
+}
+
+// nearbyNetChip is the network, at the page's top right.
+func (u *UI) nearbyNetChip(p *pal) {
+	net := ui.NewMemo(u.nearbyNetNow)
+	ui.Row().Style(style.Gap(7), style.Padding(5, 12), style.Radius(p.r(radiusPill)), style.Align(style.Center), style.Background(p.accent.Alpha(.16)), style.BorderWidth(1), style.BorderColor(p.accent.Alpha(.4))).Children(func() {
+		ui.Text(func() string { return net.Get().kind }).Style(style.FontSize(textLabel), style.FontWeight(600), style.TextColor(p.mute), style.NoWrap(true))
+		ui.Show(func() bool { return net.Get().name != "" }, func() {
+			ui.Text(func() string { return net.Get().name }).Style(style.FontSize(textRow), style.FontWeight(600), style.TextColor(p.ink), style.NoWrap(true))
+		})
 	})
 }
 
-func (u *UI) nearbySection(c *ui.Context, p *pal, s settings.Settings) {
-	sectionNote(c, p, i18n.T("把配置发给同一个局域网里的 Bowel，对方确认后接收。", "Send this configuration to a Bowel on the same network; it's taken once they confirm."))
-	if !u.near.searched {
+func (u *UI) nearbySection(p *pal, _ settings.Settings) {
+	n := &u.near
+	sectionNote(p, i18n.T("把配置发给同一个局域网里的 Bowel，对方确认后接收。", "Send this configuration to a Bowel on the same network; it's taken once they confirm."))
+	if !searching() && !n.searched {
 		u.nearbySearch()
 	}
-	if d := u.near.sending; d != nil && !searching() {
-		ui.Row(c).Gap(10).Margin(12, 0, 0, 0).Padding(10, 13).Radius(p.r(10)).AlignItems(ui.Center).Background(p.warn.Alpha(.13)).Children(func() {
-			shimmer(ui.Text(c, fmt.Sprintf(i18n.T("已发给 %s，等对方确认", "Sent to %s, waiting for them to confirm"), d.Name)), true, p).FontSize(12.5).Grow(1)
-			btn(c.Key("nearby-cancel"), p, i18n.T("取消", "Cancel")).OnClick(func() {
-				if u.near.cancel != nil {
-					u.near.cancel()
+	if !searching() {
+		ui.Show(func() bool { return n.sending.Get() != nil }, func() {
+			ui.Row().Key("nearby-sending").Style(style.Gap(10), style.Margin(12, 0, 0, 0), style.Padding(10, 13), style.Radius(p.r(radiusCard)), style.Align(style.Center), style.Background(p.warn.Alpha(.13))).Children(func() {
+				shimmer(ui.Text(func() string {
+					name := ""
+					if d := n.sending.Get(); d != nil {
+						name = d.Name
+					}
+					return fmt.Sprintf(i18n.T("已发给 %s，等对方确认", "Sent to %s, waiting for them to confirm"), name)
+				}), true, p).Style(style.FontSize(textBody), style.Grow(1))
+				btn(p, i18n.T("取消", "Cancel")).Key("nearby-cancel").OnClick(func() {
+					if n.cancel != nil {
+						n.cancel()
+					}
+				})
+			})
+		})
+		head := style.Padding(20, 0, 2, 0)
+		if onPad() { // as a group's heading (optGroup)
+			head = style.Padding(space2, 0, space2, optCardX)
+		}
+		ui.Row().Style(head, style.Align(style.Center)).Children(func() {
+			p.word(i18n.T("附近的 Bowel", "Nearby Bowels")).Style(style.FontSize(optSc().head), style.FontWeight(600), style.TextColor(p.mute), style.Grow(1))
+			ui.DynamicOn(n.searching.Get, func(on bool) {
+				label := i18n.T("搜索", "Search")
+				if on {
+					label = i18n.T("搜索中…", "Searching…")
 				}
+				btn(p, label).Key("nearby-search").OnClick(u.nearbySearch)
 			})
 		})
 	}
-
-	if !searching() {
-		ui.Row(c).Padding(20, 0, 2, 0).AlignItems(ui.Center).Children(func() {
-			p.word(c, i18n.T("附近的 Bowel", "Nearby Bowels")).FontSize(11.5).FontWeight(700).TextColor(p.faint).Grow(1)
-			label := i18n.T("搜索", "Search")
-			if u.near.searching {
-				label = i18n.T("搜索中…", "Searching…")
-			}
-			btn(c.Key("nearby-search"), p, label).OnClick(u.nearbySearch)
+	optGroup(p, "", func() {
+		ui.For(n.found, func(d nearby.Device) string { return d.Addr }, func(d nearby.Device) {
+			optRow(p, d.Name, nearbyKindWord(d.Kind)+" · "+d.Addr, func() {
+				btn(p, i18n.T("发送配置", "Send configuration")).Key("nearby-send").
+					Style(style.Opacity(func() float32 {
+						if n.sending.Get() != nil {
+							return .45
+						}
+						return 1
+					})).
+					OnClick(func() { u.nearbySendTo(d, nearby.ViaList) })
+			})
 		})
-	}
-	for _, d := range u.near.found {
-		d := d
-		optRow(c, p, d.Name, nearbyKindWord(d.Kind)+" · "+d.Addr, func() {
-			b := btn(c.Key("nearby-send-"+d.ID), p, i18n.T("发送配置", "Send configuration"))
-			if u.near.sending == nil {
-				b.OnClick(func() { u.nearbySendTo(d, nearby.ViaList) })
-			}
+		if !searching() {
+			ui.Show(func() bool { return len(n.found.Get()) == 0 && !n.searching.Get() }, func() {
+				ui.Text(i18n.T("没有找到。对方要开着 Bowel，并连在同一个网络。", "None found. The other device needs Bowel open, on the same network.")).Style(style.FontSize(textMeta), style.TextColor(p.mute), style.Padding(10, 0))
+			})
+		}
+	})
+	optGroup(p, "", func() {
+		optRow(p, i18n.T("直接输入地址", "Send to an address"), i18n.T("没搜到时，填对方 Bowel 的局域网地址", "When it isn't found: the other Bowel's address on this network"), func() {
+			f := u.set.field("nearby-addr")
+			send := func() { u.nearbySendAddr(f.text.Peek()) }
+			ctlField(ui.TextInput(f.text).Placeholder("192.168.1.x").OnSubmit(send).Key("nearby-addr").Label(i18n.T("地址", "Address")), p, ctlM).
+				Style(style.Width(150))
+			button(p, i18n.T("发送", "Send"), ctlPlain, ctlM).Key("nearby-addr-send").OnClick(send)
 		})
-	}
-	if len(u.near.found) == 0 && !u.near.searching && !searching() {
-		ui.Text(c, i18n.T("没有找到。对方要开着 Bowel，并连在同一个网络。", "None found. The other device needs Bowel open, on the same network.")).FontSize(12).TextColor(p.mute).Padding(10, 0)
-	}
-	optRow(c, p, i18n.T("直接输入地址", "Send to an address"), i18n.T("没搜到时，填对方 Bowel 的局域网地址", "When it isn't found: the other Bowel's address on this network"), func() {
-		f := u.set.field("nearby-addr")
-		ctlField(ui.TextInput(c.Key("nearby-addr"), &f.text).Bind(&f.h).Label(i18n.T("地址", "Address")).Placeholder("192.168.1.x"), p, ctlM).
-			Width(150).OnSubmit(func() { u.nearbySendAddr(f.text) })
-		button(c.Key("nearby-addr-go"), p, i18n.T("发送", "Send"), ctlPlain, ctlM).OnClick(func() { u.nearbySendAddr(f.text) })
 	})
 
 	if !searching() {
-		optHeading(c, p, i18n.T("扫码发给我", "Scan to send here"))
-		link := nearbyLink()
-		if link != u.near.qrLink {
-			u.near.qrLink, u.near.qrBmp = link, nil
-			if link != "" {
-				if code, err := qr.Encode(link); err == nil {
-					u.near.qrBmp = ui.NewBitmap(code).Pixelated()
-				}
-			}
-		}
-		ui.Row(c).Gap(16).Padding(12, 0).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(p.hair2).Children(func() {
-			if u.near.qrBmp != nil {
-				ui.Box(c).Size(116, 116).Shrink(0).Radius(p.r(8)).Background(ui.Hex("#ffffff")).Padding(6).Children(func() {
-					ui.Image(c, u.near.qrBmp).Fill().Label(i18n.T("二维码", "QR code"))
+		optGroup(p, i18n.T("扫码发给我", "Scan to send here"), func() {
+			// The code is made anew as the link changes: the address moves
+			// with the network.
+			link := func() string { u.settingsOutside(); return nearbyLink() }
+			ui.Row().Style(style.Gap(16), style.Padding(12, 0), style.Align(style.Center), style.BorderColor(p.hair2), ruleB(p)).Children(func() {
+				ui.DynamicOn(link, func(link string) {
+					if link == "" {
+						return
+					}
+					code, err := qr.Encode(link)
+					if err != nil {
+						return
+					}
+					bmp := ui.NewBitmap(code).Pixelated()
+					ui.Box().Key("nearby-qr").Style(style.Width(116), style.Height(116), style.NoShrink(true), style.Radius(p.r(radiusBox)), style.Background(style.Hex("#ffffff")), style.Padding(6)).Children(func() {
+						ui.Image(bmp).Style(style.Width(style.Fill), style.Height(style.Fill)).Label(i18n.T("二维码", "QR code"))
+					})
 				})
-			}
-			ui.Column(c).Gap(3).Grow(1).Basis(0).MinWidth(0).Children(func() {
-				ui.Text(c, i18n.T("用装了 Bowel 的手机扫码", "Scan with a phone that has Bowel")).FontSize(13).FontWeight(600).TextColor(p.ink)
-				ui.Text(c, phoneSays(i18n.T("相机、微信扫一扫都可以。手机的配置会发到这台电脑，这里确认后才接收。", "The camera or WeChat will do. The phone's configuration comes here, and is taken once you confirm."))).FontSize(11.5).TextColor(p.mute)
+				ui.Column().Style(style.Gap(3), style.Grow(1), style.Basis(0), style.MinWidth(0)).Children(func() {
+					ui.Text(i18n.T("用装了 Bowel 的手机扫码", "Scan with a phone that has Bowel")).Style(style.FontSize(textBody), style.FontWeight(600), style.TextColor(p.ink))
+					ui.Text(phoneSays(i18n.T("相机、微信扫一扫都可以。手机的配置会发到这台电脑，这里确认后才接收。", "The camera or WeChat will do. The phone's configuration comes here, and is taken once you confirm."))).Style(style.FontSize(textMeta), style.TextColor(p.mute))
+				})
 			})
 		})
 	}
 
-	optRow(c, p, phoneSays(i18n.T("这台电脑的名字", "This computer's name")), i18n.T("附近的 Bowel 看到的", "What the Bowels nearby see"), func() {
-		name := s.Nearby.Name
-		if name == "" {
-			name = computerName()
-		}
-		u.optText(c, p, "nearby-name", i18n.T("名字", "Name"), name, 200, func(v string) {
-			if u.app != nil {
-				u.do(func() error { return u.app.setNearbyName(v) })
+	optGroup(p, "", func() {
+		optRow(p, phoneSays(i18n.T("这台电脑的名字", "This computer's name")), i18n.T("附近的 Bowel 看到的", "What the Bowels nearby see"), func() {
+			name := func() string {
+				if n := u.shownSettings().Nearby.Name; n != "" {
+					return n
+				}
+				return computerName()
 			}
+			u.optText(p, "nearby-name", i18n.T("名字", "Name"), name, 200, func(v string) {
+				if u.app != nil {
+					u.do(func() error { return u.app.setNearbyName(v) })
+				}
+			})
 		})
 	})
 }
 
 // nearbyDialog asks about an offer: who sends it, what it holds, merge or
-// overwrite. Closing it turns the offer down.
-func (u *UI) nearbyDialog(c *ui.Context, p *pal) {
-	k := &u.near.ask
-	if k.reply == nil {
-		return
-	}
-	answer := func(a nearby.Answer) {
-		reply := k.reply
-		*k = nearbyAsk{}
-		reply <- a
-	}
-	if !k.open { // closed by Escape or a click outside
-		answer(nearby.Reject)
-		return
-	}
-	ui.Modal(c.Key("nearby-ask"), &k.open, func() {
-		ui.Column(c).Gap(10).Width(dialogW(c, 440)).Children(func() {
+// overwrite. Closing it turns the offer down; another offer in its place
+// too (the sender gave up on it, app_nearby.go, and takes nothing).
+func (u *UI) nearbyDialog(p *pal) {
+	ui.Watch(u.near.ask.Get, func(_, was *nearbyAsk) {
+		if was != nil {
+			was.answer(nearby.Reject) // nothing when it was answered
+		}
+	})
+	ui.DialogFor(u.near.ask, func(k *nearbyAsk, panel ui.Element) {
+		panel.Key("nearby-ask")
+		mode := ui.NewSignal(k.mode)
+		answer := func(a nearby.Answer) {
+			k.answer(a)
+			u.near.ask.Set(nil)
+		}
+		dialogBox(panel, p, 440, func() {
 			// The address beside the name, which anyone can choose.
-			ui.Row(c).Gap(8).AlignItems(ui.Baseline).Children(func() {
-				ui.Text(c, k.from.Name).FontSize(18).FontWeight(700).TextColor(p.ink).Shrink(1).MinWidth(0).SingleLine().Ellipsis("…")
-				ui.Text(c, k.from.Addr).FontSize(11.5).FontFeatures("tnum").TextColor(p.mute).NoWrap().Shrink(0)
+			ui.Row().Style(style.Gap(8), style.Align(style.Baseline)).Children(func() {
+				ui.Text(k.from.Name).Style(style.FontSize(textSection), style.FontWeight(600), style.TextColor(p.ink), style.Shrink(1), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
+				ui.Text(k.from.Addr).Style(style.FontSize(textMeta), style.FontFeatures("tnum"), style.TextColor(p.mute), style.NoWrap(true), style.NoShrink(true))
 			})
 			sub := i18n.T("想把配置发给你", "wants to send you its configuration")
 			if k.via == nearby.ViaQR {
 				sub = i18n.T("扫了你的码，想把配置发给你", "scanned your code and wants to send you its configuration")
 			}
-			ui.Text(c, nearbyKindWord(k.from.Kind)+" · "+sub).FontSize(12.5).TextColor(p.ink2)
-			ui.Column(c).Margin(4, 0, 0, 0).Radius(p.r(10)).Border(1, p.hair).Children(func() {
-				line := func(key, val string, good bool) {
-					ui.Row(c).Padding(6, 11).Gap(10).BorderWidth(0, 0, 1, 0).BorderColor(p.hair2).Children(func() {
-						ui.Text(c, key).FontSize(12).TextColor(p.mute).Grow(1)
-						col := p.ink
-						if good {
-							col = p.good
-						}
-						ui.Text(c, val).FontSize(12).FontWeight(600).TextColor(col)
+			ui.Text(nearbyKindWord(k.from.Kind)+" · "+sub).Style(style.FontSize(textBody), style.TextColor(p.ink2))
+			ui.Column().Style(style.Margin(4, 0, 0, 0), style.Radius(p.r(radiusCard)), style.BorderWidth(1), style.BorderColor(p.hair)).Children(func() {
+				line := func(key, val string) {
+					ui.Row().Style(style.Padding(6, 11), style.Gap(10), style.BorderColor(p.hair2), ruleB(p)).Children(func() {
+						ui.Text(key).Style(style.FontSize(textMeta), style.TextColor(p.mute), style.Grow(1))
+						ui.Text(val).Style(style.FontSize(textMeta), style.FontWeight(600), style.TextColor(p.ink))
 					})
 				}
 				sum := k.sum
@@ -291,31 +358,30 @@ func (u *UI) nearbyDialog(c *ui.Context, p *pal) {
 				if sum.New > 0 {
 					subs += fmt.Sprintf(i18n.T(" · %d 个你没有", " · %d new to you"), sum.New)
 				}
-				line(i18n.T("订阅", "Subscriptions"), subs, false)
-				line(i18n.T("规则", "Rules"), fmt.Sprintf(i18n.T("%d 条", "%d"), sum.Rules), false)
-				line(i18n.T("规则集", "Rule sets"), fmt.Sprintf(i18n.T("%d 个", "%d"), sum.RuleSets), false)
-				line(i18n.T("其他设置", "Other settings"), i18n.T("DNS、嗅探、外观等", "DNS, sniffing, looks…"), false)
+				line(i18n.T("订阅", "Subscriptions"), subs)
+				line(i18n.T("规则", "Rules"), fmt.Sprintf(i18n.T("%d 条", "%d"), sum.Rules))
+				line(i18n.T("规则集", "Rule sets"), fmt.Sprintf(i18n.T("%d 个", "%d"), sum.RuleSets))
+				line(i18n.T("其他设置", "Other settings"), i18n.T("DNS、嗅探、外观等", "DNS, sniffing, looks…"))
 			})
-			ui.Text(c, i18n.T("你的端口、TUN、局域网共享这些本机设置不会变。", "Your ports, TUN, LAN sharing and the rest of this machine's own settings stay.")).FontSize(11.5).TextColor(p.mute)
-			ui.Row(c).Gap(8).Margin(4, 0, 0, 0).Children(func() {
+			ui.Text(i18n.T("你的端口、TUN、局域网共享这些本机设置不会变。", "Your ports, TUN, LAN sharing and the rest of this machine's own settings stay.")).Style(style.FontSize(textMeta), style.TextColor(p.mute))
+			ui.Row().Style(style.Gap(8), style.Margin(4, 0, 0, 0)).Children(func() {
 				choice := func(m configmerge.Mode, title, desc string) {
-					on := k.mode == m
-					b := ui.ButtonBase(c.Key("nearby-mode-"+string(m))).Column().AlignItems(ui.Start).Gap(3).Grow(1).Basis(0).Padding(10, 12).Radius(p.r(11)).Border(1, p.hair)
-					if on {
-						b.Border(1.5, p.ink).Background(p.sheet)
-					}
-					b.OnClick(func() { k.mode = m }).Children(func() {
-						ui.Text(c, title).FontSize(14).FontWeight(800).TextColor(p.ink)
-						ui.Text(c, desc).FontSize(11).TextColor(p.mute)
+					on := func() bool { return mode.Get() == m }
+					ui.ButtonBase().Key("nearby-mode-"+string(m)).Label(title).
+						Style(style.Direction(style.Vertical), style.Align(style.Start), style.Gap(3), style.Grow(1), style.Basis(0), style.Padding(10, 12), style.Radius(p.r(radiusCard)), style.BorderWidth(1), style.BorderColor(p.hair),
+							style.When(on, chosenBox(p))).
+						OnClick(func() { mode.Set(m) }).Children(func() {
+						ui.Text(title).Style(style.FontSize(textRow), style.FontWeight(600), style.TextColor(p.ink))
+						ui.Text(desc).Style(style.FontSize(textLabel), style.TextColor(p.mute))
 					})
 				}
 				choice(configmerge.Compatible, i18n.T("合并", "Merge"), i18n.T("只添加你没有的订阅，你原来的都不动", "Adds only the subscriptions you lack; nothing of yours changes"))
 				choice(configmerge.Overwrite, i18n.T("覆盖", "Overwrite"), i18n.T("换成对方的配置，可以在「备份与恢复」撤销", "Takes theirs instead; undo it under Backup & restore"))
 			})
-			ui.Row(c).Gap(8).Margin(6, 0, 0, 0).Justify(ui.End).Children(func() {
-				btn(c.Key("nearby-no"), p, i18n.T("拒绝", "Decline")).OnClick(func() { answer(nearby.Reject) })
-				pill(c.Key("nearby-yes"), p, i18n.T("接收", "Accept"), true).OnClick(func() {
-					if k.mode == configmerge.Overwrite {
+			dialogFoot(func() {
+				button(p, i18n.T("拒绝", "Decline"), ctlPlain, ctlM).Key("nearby-decline").OnClick(func() { answer(nearby.Reject) })
+				pill(p, i18n.T("接收", "Accept"), true).Key("nearby-accept").OnClick(func() {
+					if mode.Peek() == configmerge.Overwrite {
 						answer(nearby.Overwrite)
 					} else {
 						answer(nearby.Merge)

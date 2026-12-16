@@ -1,24 +1,74 @@
-# mygo v0.11.1 + Bowel 的手机流畅度补丁
+# mygo v1.0.0-beta.11 + Bowel 的补丁
 
-原样拷自 `github.com/egoist/mygo@v0.11.1`，只改下面这些（go.mod 里 replace 到这里）。升级 mygo 时把这些补丁带过去或去掉 replace。
+原样拷自 `github.com/egoist/mygo@v1.0.0-beta.11`（391364077），只改下面列出的补丁（`go.mod` 仍 replace 到这里）。上游误提交的测试二进制 `ui.test`、`mygo.test`、`text.test` 没拷。
 
-| 文件 | 改了什么 | 为什么 |
-|---|---|---|
-| internal/text/raster.go | makeRoom 留住最近 360 帧用过的字形，图集最大 2048² | 原来只留本帧的，滚回/再进页面要全部重光栅；安卓每个字形一次 JNI DrawText（0.2–0.4ms） |
-| internal/text/paint_android.go | `positions` 返回 1（整像素） | 与安卓 Paint 默认一致；横向移动的文字不用每字光栅 4 份 |
-| internal/text/shadow.go (+_test) | σ≥3 的文字阴影用三遍盒式模糊 | 大阴影高斯模糊每字 ~11ms → 0.6ms |
-| ui/rasterscale.go | 手机上缩放在 1～1.09 之间变化时按 1.0 光栅、GPU 放大 | 安卓 stretch 越界每帧整屏重光栅 |
-| ui/touch.go, ui/fling_spline.go | 安卓：OverScroller 样条 fling、LSQ2 松手速度、EdgeEffect 回弹弹簧 ω=24.657 | 原来是 UIKit 的衰减/弹簧，安卓上像 iOS 且尾巴拖 2–3s |
-| ui/router.go, ui/router_style.go (+router_style_test.go) | 安卓上页面推入/返回用 AOSP activity 动画的时长和曲线（450ms、fast_out_extra_slow_in），但整页横滑、不淡入（AOSP 原版 10%+淡入看着像弹层），下层页走 25% 并稍变暗；安卓预测返回照 WMShell CrossActivityBackAnimation（缩到 0.9、圆角、上一页从左 96dp、蒙层 0.8/0.2、松手 450ms）；iOS 上 0.5s 无回弹弹簧（下层页 30% 视差 + 变暗 + 左缘阴影，原样）。只在 `Router.Animation == nil` 时生效；桌面不变 | 原来所有平台同一条 250ms EaseOut 滑动，安卓上不像系统，iOS 上偏快 |
-| ui/mobile/sheet.go, ui/mobile/bars.go (+mobile_test.go `TestSheetStartsAtOnce`, `TestMaterialSheetMotion`) | Sheet / Drawer 在本次构建里改了目标位置后再要一帧 `c.AnimationFrame()`；Material 上 sheet 打开用 M3 emphasized decelerate 300ms、关闭 emphasized accelerate 160ms；下拉甩掉时按手指速度匀速走完（`DraggableOptions.Settle`，ui/draggable.go），在 detent 之间仍用弹簧；关闭后再要一帧把 sheet/drawer 拆掉（否则只重绘的屏幕上它看不见却留着，遮罩吞掉下一次点按） | 目标在 Draggable 之后才设，又不请求重建；首页只有地图的「只重绘」帧，sheet 要等别的东西触发重建才开始滑，最慢近 1 秒；原来的 500ms 弹簧起步慢、尾巴 600ms+，看着飘 |
-| cmd/mygo/config.go, cmd/mygo/android.go (+android_tv_test.go), packages/cli/index.d.ts, docs/configuration.md | 新配置 `android.tvBanner`（320x180dp 的 PNG 或 vector .xml）：拷成 `res/drawable/mygo_tv_banner`，manifest 加 `android:banner`、`LEANBACK_LAUNCHER`，以及 leanback、touchscreen 两条 `uses-feature required=false`。不设时 manifest 与原来一样 | Android TV 桌面上看得到 app（Flutter 版原有的能力）；mygo 原来只生成普通 LAUNCHER（电视移植，tv 会话加） |
-| ui/spatial.go (+spatial_test.go), ui/input.go, ui/runtime.go, ui/inline.go, ui/paint.go, ui/richtext.go, ui/tooltip.go, ui/actions.go, ui/element.go, ui/layoutcache_test.go, internal/mobile/android/mygo/src/main/java/dev/mygo/SurfaceWindow.kt | 遥控器操作：Kotlin 把 `DPAD_CENTER`、`BUTTON_A`、`NUMPAD_ENTER` 映射成 Enter。新开关 `ui.SpatialFocus`（默认关）打开时：有 OnClick/Clicked 或 hover 外观的可点元素也进焦点顺序、画焦点环（node 新字段 `clickAction`，占 padding 一个字节）；没被占用的方向键按 FocusFinder 的规则（方向半平面、同行/同列优先、13·主轴²+次轴²）在当前作用域里（有模态只在模态里）找最近的可见候选，聚焦并 reveal；找不到就 scrollKey 滚动，下一帧在滚进来的元素里再找一次；没有焦点时先聚焦最上最左的；面积 ≥85% 窗口的元素（遮罩、背景）不算候选；文本框里左右键留给光标，上下键离开；焦点样式是「墨色胶囊」：焦点元素下垫一块主题 Inverse 色（墨色，不是 Focus 色）的圆角底，圆角跟元素，没有圆角用 10dp，文字周围至少留 12dp/6dp，离窗口左右边至少 8dp，不出父容器的 clip；里面的文字、图标改用 InverseText（Painter.ink、spanPaint.ink），里面大于 16dp 的子元素底色（选中态的 pill）让位，小色点照画；没有文字的小控件（≤48dp：开关、点、×）和文本框不填底，画 3dp 宽、离开 3dp 的墨色描边，被 clip 挡住时往里收；没有焦点时第一下方向键聚焦离左上角最近的元素；侧面（不在同行/同列）的候选必须整个越过当前元素，而且侧面候选和同列候选比时，只有和当前元素的最近公共祖先不更浅（在页面的同一块里）才能凭「整个更近」赢，侧面候选之间也先比公共祖先深度（向下不会跳到旁边的 rail）；里面有候选的容器（整张可点的卡片、带开关的行）让位给里面的元素（同 Android FOCUS_AFTER_DESCENDANTS）；文本框获焦不激活输入法，按 OK 才弹键盘；没按 OK 时文本框只是焦点停靠点，四个方向键都移走（先于字段自己的按键处理）；按 OK 后左右键归光标、光标到头再按就离开，上下键总是离开（多行也是）；菜单按钮只有 OK 打开，上下键继续移动；方向键移动后向 Android 报 handled；代码里给的焦点（Element.Focus）在 SpatialFocus 下同样显示（ui/input.go），电视一打开就看得到焦点停在哪；容器可以用 `Element.FocusEntry(entry)` 指定入口（state 新字段 spatialEntry/spatialEntryAt），方向键把焦点从容器外带进来时在按键当下改落到入口（一排页签落在当前页），比帧慢的连按也各自走对，入口滚出了容器（一排横向卡片里选中的那张在屏幕外）也照样落到入口并把它滚进来；两个候选都在侧面时，整个更近（下一行）的先赢，不按加权距离跳过下一行去更远一行里横向更近的那个；方向键在焦点所在的滚动容器还能往那边滚时，不会把焦点带出容器（spatialMove 的 scrollFirst）：先一行一帧地滚，直到容器里有候选滚进来或滚到头，才去容器外的元素（页面往下滚过后按上，回到滚出屏幕的行，而不是跳上页签栏）；Back 不受影响；SurfaceWindow.kt 的 surfaceCreated 里 `requestFocus()`，电视冷启动后遥控器的第一下方向键不再被系统拿去给视图分配焦点（原来要按两下）；空间移动先于外层的方向键 shortcut（列表用上下键移选中，不再把焦点困在搜索框里），找不到才交给 shortcut，再不行才滚动；Back（Escape）在打开的文本框上收起键盘，在没打开的文本框上把焦点移出去；窗口出现时焦点就落在左上角的元素上；焦点元素被重建（换了 key）时，找回同样文字的元素，300ms 内找不到就落到离原位置最近的；获焦的可点元素不显示 tooltip（为鼠标写的「拖动调整顺序」会挡住下面的行）；文本框描边画在外框（带边框/底色、稍大的祖先）上，没有外框时离文字至少 12/6dp；胶囊把小色块也算作内容，被 clip 挡住时离 clip 边 4dp。Tester 加了 `FocusedRect()`。关着时行为不变 | Android TV 只有遥控器：原来 OK 键没映射，方向键只滚动，Bowel 的按钮几乎都是 OnClick 的 Box，拿不到焦点（电视移植，tv-remote 会话加） |
-| internal/mobile/sigsys_android.c | 库加载时装一个 SIGSYS 处理：seccomp 拦下的系统调用改成返回 ENOSYS（arm/arm64/x86/x86_64 设返回寄存器），别的 SIGSYS 交还原来的处理（debuggerd） | Go 第一次起子进程时调用 pidfd_open（os.checkPidfd），Android 12 以下 seccomp 不许、发 SIGSYS；可执行文件的 runtime 会忽略它（golang/go#69065），但 app 是共享库，runtime 不接管 SIGSYS，debuggerd 直接杀掉 app：Android 10 电视（armv7）一启动就崩（电视移植，tv 会话加） |
-| internal/gpu/gl/shader.glsl, internal/gpu/gl/effect.glsl, internal/gpu/gl/gl.go (+packed_linux_test.go) | 着色器先照原样链接；链接失败时用 `PACKED` 再链接一次：去掉 vWorld（仿射时由局部点算，透视时本来就读 gl_FragCoord），Transform2 的 g、h 放进 Transform0/1 的 w，三个标志位并进 vParams.x（kind + 16·(T0.w + 2·T1.w + 8·T2.z)），从 16 个 vec4 降到 14 个；效果着色器用同一个 header。原样能链接的 GPU（桌面、手机）编译的源码不变。`TestPackedDrawsAsTheCPURenderer` 在 Mesa 上验证 GL 和 GLES 两种都与 CPU 渲染逐像素一致 | Mali-G52（OnePlus 电视，Android 10）只给 60 个 varying 分量，原着色器要 66，链接失败后整个 app 黑屏（电视移植，tv 会话加） |
-| internal/gpu/gl/load_android.go | 只在 32 位 ARM（`GOARCH=arm`）上：`glClearColor`、`glUniform2f`、`glUniform1f` 换成按整数位传 float 的包装（`softFloatArgs`）。arm64、桌面不经过这段 | Android 的 armeabi-v7a 库是 softfp ABI，浮点参数从 r0–r3 读；purego 在 Go 的硬浮点 GOARM=7 下把 float32 放进 VFP 寄存器，库读到的全是 0：清屏色成了透明、视口缩放 uniform 为 0 把所有顶点压到原点，Mali-G52 电视（Android 10，armv7）整屏透明（电视移植，tv-gpu 会话加） |
-| internal/gpu/gl/shader.glsl, internal/gpu/gl/gl.go (+packed_linux_test.go) | 只在走 `PACKED` 的 GPU（原样链接失败的，即 Mali）上：打开 `gpu.Builder.Classes` 和 `Opaque`。按批次类别用精简程序（shader.glsl 的 `CLASSES` 变体，照 D3D11 的 classes.hlsl：未变换实例专用顶点着色器传出不打包的 params，裁剪框整包四边形时记 mode 3、片元不算裁剪；片元只含该类的路径），类别集合与 D3D11 相同，首次画到时链接；大块不透明填充的核心批次关混合画。原样能链接的 GPU（桌面、手机）不变。`TestPackedDrawsAsTheCPURenderer` 另查确实用了类别程序；强制 packed 时整个 gl 测试集在 Mesa（GL、GLES）上通过 | Mali-G52 电视上通用着色器每个片元都背着全部路径，主控页 1080p 一帧 GPU 约 308 ms（约 3 fps）；类别程序后约 56–94 ms（随页面），加不透明核心后主控页从约 94 降到约 66 ms。剩下主要是皮肤纹理与地图脉冲，见 Bowel 的 ui_tv_plain.go（电视卡顿，tv-gpu 会话加） |
-| internal/text/paint_android.go | `paintWeight`：安卓上字重比要求的重一级，到粗体为止（400→500、500→600、600/650→700，700 及以上不变） | 桌面字重在手机/电视的 Roboto 上发虚发灰；只改安卓的 Paint 引擎，桌面不变（统一字重，pilot 会话加） |
-| internal/mobile/android/app/src/main/res/values-v31/themes.xml | Android 12+ 的系统启动画面不放图标（`windowSplashScreenAnimatedIcon` 透明），只留背景色 | 系统默认在冷启动时把 app 图标放在中间，接着 Bowel 自己的开场（线条 logo）又画一遍，像闪了两次（pilot 会话加） |
-| ui/draggable.go, ui/mobile/sheet.go | `DraggableOptions.Band`：拖过 Bounds 的最远距离（不设时仍是父元素的尺寸）。Sheet 用 24：往上拽过最高档只走几个点（拽 200 走约 20）；面板的底色再往窗口底下延伸一个窗口高，回弹越过时底下也不露出来。`TestPhoneSheetPulledUp`（Bowel）拽 200、逐点查底下都是纸色、松手回原位 | 往上拽 action sheet 时整张面板跟着抬起约 97（拽 200），面板底边离开屏幕底，下面的页面从缝里露出来（用户报的 bug，pilot 会话加） |
-| internal/gpu/gl/egl_android.go, ui/gpu_android.go | 安卓 EGL 选能在交换后保留缓冲的配置（`EGL_SWAP_BEHAVIOR_PRESERVED_BIT`，没有就退回任意配置），surface 上设 `EGL_BUFFER_PRESERVED`，`Window.Preserved` 说明是否生效；生效时 `windowRenderer` 打开 `gl.Renderer.Partial`，每个新 surface 都 Invalidate，帧只重画变化区域（与 Linux 的 GtkGLArea 相同的路径）。`MYGO_PARTIAL=0` 仍可关 | 原来安卓上有变化就整屏重画：Mali-G52 电视按一次方向键整屏一帧 GPU 约 66–105 ms；之后焦点左右移动一帧约 24 ms、页签约 2 ms（电视性能，mygo-android 会话加） |
-| cmd/mygo/config.go, cmd/mygo/android.go (+android_launcher_test.go), packages/cli/index.d.ts, docs/configuration.md | 新配置 `android.launcherAlias`（完整类名）：设了时 MyGoActivity 不再带 MAIN/LAUNCHER（及 LEANBACK_LAUNCHER），改由它后面一个同名的 `<activity-alias android:targetActivity="dev.mygo.MyGoActivity">` 带，桌面上只有一个图标；`android.appLinks` 的一项可以带路径（`bowel.dev/s`），intent filter 加 `android:path`，只开这个路径。两者都不设/不带路径时 manifest 与原来逐字相同 | 替换 Flutter 版（com.oboo.bowel.MainActivity）的原地升级：桌面图标、固定快捷方式按组件名记，组件没了就被桌面删掉；`https://bowel.dev/s#地址`（附近的 Bowel 的二维码）照 Flutter 版只认 /s，bowel.dev 的其他页面仍在浏览器打开（Flutter 功能对齐会话加） |
+beta.11 已收进 #3240（32 位样式单元），所以删除 Bowel #523 带来的 `units32.go`、`units64.go` 和相关生成结果。beta.8 已收进 #3136、#3157、#3165，beta.9 已收进 #2982、#2983、#2984，beta.10 已收进 #3194（替代 Bowel 的 content.go Escape 补丁），beta.11 已收进 #2986、#2987、#2988、#2989、#2991、#2992。beta.11 仍未收进 #2980 和 #3008，#2985 的合并提交晚于 beta.11，因此这三组继续带着。
+
+| 文件 | 状态 | 改了什么和原因 | 上游依据或处理 |
+|---|---|---|---|
+| ui/{theme,text,richtext,engine}.go | 仍需保留 | 桌面字号按窗口主题放大控件及富文本的显式字号，原有偏好只改默认字号 | Bowel #549 |
+| internal/text/raster.go | 已删 | 保留最近 360 帧字形的图集逻辑 | #2982，beta.9 已收，删除补丁 |
+| internal/text/paint_android.go | 仍需保留，已带过去 | Android 字重比要求重一级，最高到粗体。手机和电视上的 Roboto 小字避免发虚发灰 | Bowel 自己的取舍，不提上游 |
+| internal/text/paint_android.go | 已删 | Android 整像素字形定位 | #2983，beta.9 已收，删除补丁 |
+| internal/text/shadow.go | 已删 | 大文字阴影使用三遍盒式模糊 | #2984，beta.9 已收，删除补丁 |
+| internal/mobile/android/app/src/main/res/values-v31/themes.xml | 已删 | Android 12 启动画面隐藏 app 图标 | #2988，beta.11 已收，`mygo.json` 使用 `android.hideSplashIcon: true` |
+| internal/gpu/damage.go, internal/gpu/gl/{egl_android,gl}.go (+damage_test.go, history_test.go), ui/gpu_android.go | Bowel 重写 | 按 buffer age 累计最近几帧的改动（`gpu.History`）再局部重画，双缓冲、三缓冲都能用，并把改动范围交给 `EGL_KHR_partial_update` 和 `swap_buffers_with_damage`。不再用 EGL_BUFFER_PRESERVED。默认只在 PowerVR（电视）和 Adreno 8 系（PLU110 的 Adreno 825 实测无闪回，首页省约 17% CPU、活动页省约 25%）上打开，其余 Adreno/Mali 有过闪回旧页，没实测前仍整帧重画；`MYGO_PARTIAL=1/0` 强制开关 | 取代 #3008 的做法 |
+| internal/gpu/gl/{gl.go,load_*.go,shader.glsl} | Bowel 新增 | Android 不用双源混合（它没有子像素文字）；不透明填充的内部用极简着色器且不混合；图层内部用只取样乘透明度的着色器；带缩放、平移的批次也有各自的小着色器。电视上整帧从约 55 ms 降到约 10 ms | beta.11 和上游都未包含，待提上游 |
+| internal/gpu/gl/programs_{android,other}.go, egl_android.go | Bowel 新增 | 着色器在低优先级线程里编译，编好的存进 app 缓存，下次直接读。电视驱动编译一个要 300 ms | 同上 |
+| internal/gpu/gl/{gl,programs_android,programs_other}.go, shader.glsl | Bowel 新增 | 大块纯色填充（半透明罩层、带边框的卡片）的内部用只写颜色的程序画，四边才用完整的程序（`fillCore`、`drawInside`）；一批里有几块大的就逐块处理。只在 PowerVR 上打开（`insidesApart`，`MYGO_INSIDES=1/0` 强制开关）：Adreno 825 上没有收益，多出的绘制反而更慢。Android 上缩放或旋转的边缘按距离算抗锯齿，不再逐点采样 16 次（`fastEdges`，只在 Android 打开）。电视上首页整屏重画 33.6 → 15.2 ms，展开中途 46 → 24 ms | 同上 |
+| internal/gpu/gl/profile.go, ui/gpu_android.go | Bowel 新增 | 环境变量 `MYGO_GPU_PROFILE` 指向的文件出现时，把下一帧每个批次的 GPU 耗时写进日志，并核对分开画内部后的像素 | 只用于分析 |
+| internal/text/{keptglyphs,paint_android,hostfonts}.go (+keptglyphs_test.go) | Bowel 新增 | 系统画好的字形和词宽存进 app 缓存，下次启动直接读，最多 4 MB；含数字的词不存。按系统字体文件和两个试画的字判断字体有没有变，变了就重画。电视冷启动首帧 197 → 100 ms | 同上 |
+| internal/gpu/{cull,gpu,replay}.go (+cutout_test.go) | Bowel 新增 | 半透明填充被后面的不透明卡片挡住的部分不画（`cutOut`），首页格子后的整屏底色只剩缝隙 | 同上 |
+| ui/{paint,group}.go | Bowel 新增 | 恢复 `scene.FoldTranslations` 的调用：beta 版重写 ui 后没有代码再调它，平移中的内容全走通用着色器。透明度高于 511/512 按不透明画，不建图层 | 上游回退，待提上游 |
+| ui/{rasterscale,morph}.go, ui/rasterscale_android.go, internal/mobile/android/mygo/src/main/java/dev/mygo/Text.kt | Bowel 新增 | Android 上缩放中的文字每个倍频只栅格化两档字号；画字形时位图只清、只拷字形大小那一块，像素缓冲复用。展开卡片时一个字形从约 1 ms 降到约 0.55 ms，个数也少约四成 | 同上 |
+| ui/{spatial_region,spatial_plate}.go (+spatial_region_test.go), ui/{spatial,input,paint,focusring,tooltip,touch,node,theme,sidebar,engine}.go, docs/ui/input.md | Bowel 新增 | 遥控器分层导航：`FocusRegion`/`FocusHome`/`FocusStart`/`EnterFocusRegion`，长按 OK 拿起并移动 `OnFocusMove`，反色焦点 `Theme.Spatial`（焦点所在区域的底色可带圆角和内缩：`LiftRadius`、`LiftInset`）、`FocusAsIs`。区域里方向键经过单选项不改选择；没有可停留的内容时方向键直接滚动；返回还有一层可退时告诉 Android 不要离开应用 | 未提上游 |
+| ui/path.go (+path_trim_test.go) | Bowel 新增 | `Path.Trim` 不再因浮点取整把一条线断成许多段，边缘不再变粗 | 待提上游 |
+| ui/virtual.go, ui/engine.go, ui/input.go (+list_handback_test.go) | Bowel 新增 | 列表里内容变了的行重建时，把焦点交还给新行里同一位置的元素，按键先于下一帧到达也算数 | 未提上游 |
+| internal/mobile/android/mygo/src/main/java/dev/mygo/SurfaceWindow.kt | 已删 | 电视遥控器 OK 键和首次方向键处理 | #2989，beta.11 已收，删除补丁 |
+| cmd/mygo/config.go, cmd/mygo/android.go (+android_tv_test.go), packages/cli/index.d.ts, docs/configuration.md | 仍需保留，已带过去 | `android.tvBanner` 让 Android TV 启动器显示 Bowel | #2985 的合并提交 `21e88ebd4` 晚于 beta.11，已手动带入 |
+| cmd/mygo/config.go, cmd/mygo/android.go (+android_launcher_test.go), packages/cli/index.d.ts, docs/configuration.md | 已删 | `android.launcherAlias` 和带路径的 app link | #2986、#2987，beta.11 已收，删除补丁 |
+| ui/spatial.go (+spatial_test.go), ui/engine.go, ui/input.go, ui/textinput.go, internal/uimigrate/uiapi.go, docs/ui/input.md | 仍需保留，已带过去 | `Context.SetSpatialFocus(true)` 的电视空间焦点，以及平局和相接边缘的修复 | #2980 仍开放，保留并重新生成 `uiapi.go` |
+| cmd/mygo/config.go, ios.go, mobile_dev.go (+mobile_config_test.go), packages/cli/index.d.ts, docs/configuration.md, docs/mobile/building.md（及 docs-zh） | 已删 | `ios.identifier` | #2991，beta.11 已收，删除补丁 |
+| cmd/mygo/config.go, ios.go (+ios_sign_test.go), packages/cli/index.d.ts, docs/configuration.md, docs/mobile/building.md（及 docs-zh） | 已删 | `ios.distribution: unsigned` | #2992，beta.11 已收，删除补丁 |
+| internal/styleattr/{attr,units,units32,units64}.go, ui/{style,styleunits}.go (+styleunits_test.go, styletable_test.go) | 已删 | 32 位样式单元生成 | #3240，beta.11 已收，删除补丁 |
+| ui/transition.go (+match_test.go) | 已删 | `carryFlights` 避免祖先重新布局时飞行元素跳动 | #3136，beta.8 已收，删除补丁 |
+| cmd/mygo/installscript.go (+installscript_test.go) | 已删 | Linux 安装脚本检查 GTK 4.14 | #3157，beta.8 已收，删除补丁 |
+| ui/touch.go, ui/inputmore.go (+back_dialog_test.go) | 已删 | Android 返回键先关闭 Sheet 或 Drawer | #3165，beta.8 已收，删除补丁 |
+| ui/framerate.go, ui/window.go (+repaint_test.go) | 仍需保留，已带过去 | 缓存刷新率并避免后台更新把已处于 60Hz 以上的节流立刻切回 0 | beta.11 未包含 Bowel 的性能取舍，保留 |
+| internal/darwin/surface.go | 仍需保留，已带过去 | `SetFrameRate` 记录节流频率，低帧率窗口使用正确的 CADisplayLink 暂停判断 | beta.11 未包含，保留 |
+| ui/path.go (+path_crowd_test.go) | Bowel 新增 | 图集还没长到 4096² 时，文字没位置就先扩图，不再把大路径提前交给 CPU（之后约 120 帧都走 CPU）。Linux 自带字体在 2 倍缩放下展开首页格子会触发 | beta.11 和上游 main 都未包含，待提上游 |
+| internal/reactive/{scope,reactive,owner}.go, ui/engine.go (+ui/current_window_test.go) | Bowel 新增 | 绑定、memo、Watch、Effect 记住自己在哪个窗口里建的，重算时 `ui.Current` 就是那个窗口。原来在触发它的窗口里重算：托盘面板的处理函数没返回时主窗口变尺寸，主窗口会按面板的 320 宽排成手机布局，之后只跟着面板走 | beta.12 和上游 main（334756b54）都未包含，待提上游 |
+| internal/scene/atlas.go, ui/path.go (+atlas_test.go) | 仍需保留，已带过去 | 细长竖条复用图集 shelf，并在合适时直接切片，减少 path spill | beta.11 未包含，保留 |
+| internal/scene/atlas.go (+atlas_test.go) | Bowel 新增 | 图集一帧改了 32 处以上时，原来把所有改动的外接矩形整块重传：进一个新页面时字形和图标落在好几层 shelf 上，外接矩形接近整张图集，一帧要传几 MB。现在只把挨着的改动合并（合并一次多带的没改像素不超过 65536 个）；合并后仍多于 32 块，或者分开传平均每多一次上传省不到 256 KB（模拟器上一次上传约 1 ms，和传 64–250 KB 相当），就照旧传整块，所以不会比原来慢 | beta.12 和上游 main（f4b5a13b）都未包含，待提上游 |
+| internal/windows/surface.go, internal/windows/window.go, internal/scene/atlas.go, internal/text/raster.go, ui/path_spill.go, ui/window.go (+occluded_test.go) | 仍需保留，已带过去 | 托盘隐藏窗口触发遮挡事件，隐藏 5 秒后释放 GPU、软件缓冲、spill 和空闲图集 | Bowel #490 的修复，beta.11 未包含，保留 |
+| ui/window.go, ui/engine.go (+occluded_test.go, closed_window_test.go) | Bowel 新增 | 窗口要的帧 5 秒没来（切到别的工作区、被挡住或最小化），就只排版、不绘制地走一遍，结束离场动画并释放已经移除的元素；以前这些元素只在画帧时释放，窗口看不见多久就攒多久，Linux 上最后让 GC 占满 CPU | Bowel #566，beta.11 和上游 main 都未包含，待提上游 |
+| ui/touch.go (+touch_fling_test.go) | Bowel 新增 | 系统关了动画（安卓开发者选项里动画程序时长缩放为关，iOS 减弱动态效果）时，手指松手照样惯性滑动，原来列表只跟着手指走、一松手就停 | Bowel #548，从上游 #3483（修 #3478）原样带入，beta.12 已收，升到 beta.12 时删除 |
+| ui/touch.go, ui/virtual.go (+touch_refresh_test.go) | Bowel 新增 | 手指拖动或滚轮滑动虚拟列表时数据刚好刷新，行高重新估算带来的位置变化不再算成滚动距离，避免列表在中段被拉伸、松手后弹回而不是惯性滑动，也避免滚一格跳过几十行 | Bowel #548，beta.11 未包含，待提上游 |
+| ui/touch.go, ui/dragdrop.go, ui/engine.go (+touch_drag_test.go) | Bowel 新增 | 手指拖动 `Drag` 的值时总能收尾。原来移动 4 DIP 就开始拖，到 8 DIP 才决定是不是滚动，决定滚动后拖动没人结束，抬手后还挂着，下一次点别处就把值放了过去。现在跟手的把手（`DragAxis`）一直拖到抬手，iOS 从边缘右滑返回和滚动接管时结束拖动 | Bowel #578，beta.11 未包含，待提上游 |
+| internal/gpu/{cull,gpu,replay}.go, docs/architecture.md (+gpu_test.go, replay_test.go, gputest/cull.go) | Bowel 新增 | 直角、边在整像素上的矩形不再按抗锯齿边留余量，同样大小的整页底色能互相盖住；大块纯色底只画露出来的部分。手机页面都叠在状态栏下面，原来一层也剔不掉，每帧给整屏涂 4.7 遍 | Bowel #548，beta.12 和上游 main 都未包含，待提上游 |
+| internal/gpu/gl/{gl,load_android,load_linux,load_js}.go, internal/gpu/gl/shader.glsl, docs/architecture.md (+classes_test.go) | Bowel 新增 | 安卓的 GL 绘制按批次类别用各自的小着色器，和 Metal、D3D11、Vulkan 一样。通用着色器在 Mali-G51、G52、G57 上寄存器不够，每个像素都往内存溢出。每帧最多编译一个，没编好前用通用的。浏览器仍用通用的 | Bowel #548，beta.12 和上游 main 都未包含，待提上游 |
+| internal/mobile/android/mygo/src/main/java/dev/mygo/HostImpl.kt, internal/mobile/android/mygo/build.gradle.kts (+src/test/java/dev/mygo/PickTypesTest.kt) | Bowel 新增 | 安卓选文件只在扩展名都是图片、声音、视频时按类型过滤，别的一律显示所有文件。原来按扩展名查出的类型过滤，「下载」把 .yaml 报成 application/octet-stream、或 conf 这类扩展名没有类型时，要选的文件是灰的（TG 群 OPPO Reno3 报） | beta.11 和上游 main 都未包含，待提上游 |
+| ui/{animated,animatedcolor,engine,frameclock,match,motion,router,router_swipe,transition}.go (+presented_test.go, motion_more_test.go, router_transition_test.go, router_swipe_test.go) | Bowel 新增 | 上一帧显示时没在动的东西开始动画，如果这一帧从开始到显示用了两个刷新间隔以上，这段动画顺延到这一帧显示前一个刷新间隔处接着走。原来动画从点击那一刻按时钟计时，新页面第一帧慢多少，滑入就少掉开头多少，看起来是跳出来的。同一个元素这一帧里开始的几项（位置、大小、淡入）顺延同样多，保持同步。上一帧显示时已经在动的那一项（半路转向、关键帧接手、飞行中途折返、内容或阴影没变完又变）之后不管被送去哪都照旧按时钟走，所以每一帧都慢时动画不会被拖慢；被 Stop、Jump、减弱动态效果下直接到位或换页重新摆位停下的算静止。路由切换的页面、底板和暗层不归这里管，只按 `routeView.late` 等一次，免得同一帧顺延两次；放弃滑动返回时页面滑回去归这里管，收尾计时跟着顺延；Timeline、OnFrame 和滚动惯性不在内 | beta.12 和上游 main（f4b5a13b）都未包含，待提上游 |
+| ui/{match,transition,tester_match}.go, docs/ui/{motion,transitions}.md (+match_test.go) | Bowel 新增 | 共享元素（`Match`）带文字时，`ScaleContent` 以第一段文字的起点、基线和字号为准等比缩放，外框比例不同也不拉伸文字；`Fly` 的元素来自不飞的那个时，后者不再同时显示；不飞的元素所在的容器自己在移动时，仍从原来的位置出发。`Tester.Flights` 供测试逐帧检查 | 待提上游 |
+| content.go (+content_test.go) | 已删 | 只给浮动窗口和面板注册窗口级 Escape，普通窗口让 Android 继续处理 Back | #3194（beta.10）改成 `Conn.Escape` 返回是否关了窗口，没关的 Escape 在触屏上继续变成 Back，删除补丁 |
+| internal/gpu/metal/metal.go, docs/architecture.md (+metal_test.go) | Bowel 新增 | iPhone 的 GPU 不属于 Mac2 而属于 Apple 系列，原来被当成老显卡，每个批次都用通用着色器，不透明底色也逐层混合；页面推入时 iPhone 14 Pro 只有 32～39 帧。现在也认 Apple4 及以上 | beta.11 未包含，待提上游 |
+| ui/{router,motion}.go (+router_transition_test.go) | Bowel 新增 | 页面推入时某一帧来晚了，动画从上次的位置接着走，不再跳过中间一段 | beta.11 未包含，待提上游 |
+| ui/engine.go (+router_transition_test.go) | Bowel 新增 | 补回 `scene.FoldTranslations()`。0.x 的 ui 有 6 处调用，1.0 重写后一处不剩，只平移的内容因此全走通用着色器，底色也不再遮住下面的内容。页面推入时 iPhone 14 Pro 每帧 GPU 要 35～70 ms | beta.11 和上游 main 都漏了，待提上游 |
+| internal/mobile/{refresh,surface,backend,glue_ios}.go, ios/MyGo.h, ios/Sources/MyGoHost/SurfaceWindow.swift (+refresh_test.go) | Bowel 新增 | iOS 连续出帧时显示时钟不再每帧停一次，刷新时直接问 Go 要不要画；120 Hz 屏幕最低要 80 Hz，原来允许降到 30 Hz | beta.11 未包含，待提上游 |
+| ui/{router,router_slide,router_swipe,touch}.go (+router_transition_test.go, touch_test.go) | Bowel 新增 | 页面切换的层级：前面一页站在一张通到屏幕上下边缘的底板上（带阴影和一条细边），下面一页压暗并少移动；0.x 有压暗，1.0 丢了，而且只在安全区里滑。iOS 可以从页面任意位置右滑返回，松手后按手指的速度接着走，曲线也换成接近 UIKit 的 | beta.11 未包含，待提上游 |
+| ui/{touch,touch_cupertino,touch_spline}.go (+touch_cupertino_test.go, touch_cancel_test.go, testdata/uiscrollview) | Bowel 新增 | iOS 滚动按 UIScrollView 的实测来：起步距离、抛出速度、连续轻扫加速、停止和回弹，测试逐帧对照系统录制。另修一处 Bowel 发现的问题：手指落下不再算鼠标悬停，以前碰到的行会立刻变亮并一直亮到滚动结束 | beta.11 未包含，待提上游 |
+| ui/{hooks,node,touch}.go, docs/ui/input.md (+touch_pan_test.go) | Bowel 新增 | `Element.OnPan`：手指或惯性滑动滚动容器之前，外层先拿走一部分距离，剩下的再给容器。路由组的标题靠它先收起，收完列表接着手指走 | beta.12 未包含，待提上游 |
+| ui/tooltip.go (+dragdrop_test.go) | Bowel 新增 | 正在拖 `Drag` 的值时不显示提示。原来拖着一行经过别的行的手柄，那一行的提示会弹出来，盖住要放的位置 | beta.11 未包含，待提上游 |
+| internal/mobile/android/mygo/src/main/java/dev/mygo/SurfaceWindow.kt | Bowel 新增 | 安卓窗口同时指名当前分辨率下最快的显示模式。ColorOS、OxygenOS 不理会 surface 的刷新率请求，不认识的应用一直停在 60 Hz（OPPO Pad Mini 实测）。电视除外，切模式可能黑屏 | beta.11 未包含，待提上游 |
+| internal/raster/clipmask.go、raster.go | Bowel 新增 | 只沿坐标轴缩放和平移的圆角裁剪，遮罩内部整段填充，只有边缘逐像素计算，像素与原来一致。安卓滚到头的拉伸回弹每帧都让每张圆角卡片重算遮罩，OPPO Pad Mini 上设置的皮肤一屏由 52 帧升到 110 帧左右 |
+
+## 还没搬过来的补丁
+
+下面几组改的是 0.11.1 的立即模式 `ui`，1.0 引擎换了实现，当前版本没有直接可带的补丁，建议分别提上游并在新引擎上重写：
+
+- 电视遥控空间焦点里 #2980 之外的 `Element.FocusEntry`、`Tester.FocusedRect`（墨色胶囊焦点已由 `Theme.Spatial` 取代）
+- Android fling 样条、松手速度、EdgeEffect 回弹
+- Android/iOS 页面推入和预测返回动画
+- Sheet/Drawer 起步、M3 动画、`DraggableOptions.Band`
+- Mali 上按批次类别使用精简程序、不透明批次关闭混合
+- 手机缩放 1～1.09 不重光栅

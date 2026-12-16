@@ -23,6 +23,7 @@ func unknownApp() string { return i18n.T("未知", "Unknown") }
 func (m *Monitor) apply(s mihomo.Snapshot, now time.Time) {
 	procs := m.findProcesses(s)
 	m.mu.Lock()
+	m.memory = s.Memory
 	defer m.mu.Unlock()
 
 	first := m.lastPoll.IsZero()

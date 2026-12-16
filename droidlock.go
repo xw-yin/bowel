@@ -18,10 +18,11 @@ import (
 
 	"github.com/oboo/moho/internal/core"
 	"github.com/oboo/moho/internal/settings"
+	"gopkg.in/yaml.v3"
 )
 
 // coreFinish changes the core's config last (core.Input.Finish): nil on
-// desktops, lockListeners on Android.
+// desktops, lockListeners on Android, tunnelConfig on iOS.
 var coreFinish func(map[string]any) error
 
 const (
@@ -107,6 +108,59 @@ func lockListeners(cfg map[string]any, l droidLock) error {
 	for _, k := range []string{"external-controller-tls", "external-controller-cors"} {
 		delete(cfg, k)
 	}
+	return nil
+}
+
+// lockOf is the lock lockListeners gave cfg, a config the core runs with,
+// and its probe listener's port; ok is false when cfg does not have both.
+func lockOf(cfg []byte) (l droidLock, probe int, ok bool) {
+	var c struct {
+		Listeners []struct {
+			Name  string
+			Port  int
+			Users []struct{ Username, Password string }
+		}
+	}
+	if yaml.Unmarshal(cfg, &c) != nil {
+		return droidLock{}, 0, false
+	}
+	for _, x := range c.Listeners {
+		if len(x.Users) != 1 || x.Users[0].Username != droidUser || x.Users[0].Password == "" || x.Port <= 0 {
+			continue
+		}
+		switch x.Name {
+		case probeListener:
+			l.Pass, probe = x.Users[0].Password, x.Port
+		case selfListener:
+			l.SelfPort = x.Port
+		}
+	}
+	if l.Pass == "" || l.SelfPort == 0 {
+		return droidLock{}, 0, false
+	}
+	return l, probe, true
+}
+
+// tunnelConfig makes cfg, a config core.BuildConfig finished, that of the
+// core in iOS's tunnel (app_ios.go), as the Flutter app's bridge had it
+// (mobile/bridge: no port on iOS, sharing with the LAN and the geo update
+// Android's alone):
+//   - Android's locks (lockListeners) with nothing shared, whatever the
+//     settings say: no port for apps set by hand, as any app on the phone
+//     may connect to 127.0.0.1, and none for other devices, whose
+//     connections the tunnel's little memory is not for;
+//   - of the listeners the probe's alone, behind l's login: the app's own
+//     requests go by the TUN, as any app's;
+//   - no download of the rule data in the tunnel, for the same memory: it
+//     ships with the app (copyGeo).
+func tunnelConfig(cfg map[string]any, l droidLock) error {
+	cfg["allow-lan"] = false
+	if err := lockListeners(cfg, droidLock{Pass: l.Pass}); err != nil {
+		return err
+	}
+	ls, _ := cfg["listeners"].([]any)
+	cfg["listeners"] = slices.DeleteFunc(ls, func(x any) bool { return x.(map[string]any)["name"] != probeListener })
+	cfg["geo-auto-update"] = false
 	return nil
 }
 

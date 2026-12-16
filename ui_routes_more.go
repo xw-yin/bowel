@@ -10,21 +10,42 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/oboo/moho/internal/i18n"
-	"github.com/oboo/moho/internal/routes"
 )
 
 // routesTop is over the open group: the config's notes while its routing
 // is used, else the rules that never match.
-func (u *UI) routesTop(c *ui.Context, p *pal) {
-	if im := u.snap.Imported; im != nil {
-		u.importedNotes(c, p, im)
-		return
+func (u *UI) routesTop(p *pal, inPage bool) {
+	st := &u.routes
+	// A config with no DNS to copy has no question about it open.
+	ui.Watch(func() bool { im := u.snap.Get().Imported; return im != nil && len(im.DNSFill) > 0 }, func(fills, _ bool) {
+		if !fills {
+			st.fillDNS.Set(false)
+		}
+	})
+	// What the notes say of the config, by which they are made anew.
+	notes := func() string {
+		im := u.snap.Get().Imported
+		if im == nil {
+			return ""
+		}
+		return fmt.Sprintf("%s\x00%d\x00%d\x00%d\x00%d\x00%q\x00%q\x00%q", im.Name, len(im.Groups), im.Rules, im.PausedRules, im.PausedSets, im.Unused, im.DNSFill, im.DNSSkipped)
 	}
-	s := u.shownSettings()
-	ui.Column(c).Shrink(0).Margin(12, -4, 0, -4).Children(func() { u.hiddenBanner(c, p, routes.Build(s.Routing, s.Rules)) })
+	ui.DynamicOn(notes, func(key string) {
+		if key != "" {
+			u.importedNotes(p, u.snap.Peek().Imported)
+			return
+		}
+		ui.Column().Style(style.NoShrink(true), style.Margin(func() style.Edges {
+			if inPage && len(u.routes.order.Get().hidden) == 0 {
+				return style.Pad(0, -4, 0, -4) // nothing to say: the title keeps its place (pageHeadTop)
+			}
+			return style.Pad(12, -4, 0, -4)
+		})).Children(func() { u.hiddenBanner(p) })
+	})
 }
 
 // addressTester says where an address would go: at the right of 活动's
@@ -34,12 +55,13 @@ func (u *UI) routesTop(c *ui.Context, p *pal) {
 // testerW is the tester's width.
 const testerW = 380
 
-func (u *UI) addressTester(c *ui.Context, p *pal) {
-	if u.snap.Imported != nil {
-		return
-	}
-	s := u.shownSettings()
-	all := routes.Build(s.Routing, s.Rules)
+func (u *UI) addressTester(p *pal) {
+	ui.Show(func() bool { return !u.imported() }, func() { u.testerBar(p, false) })
+}
+
+// testerBar is addressTester's own: it follows its window's width, or,
+// wide, takes the room its row has.
+func (u *UI) testerBar(p *pal, wide bool) {
 	// One width whatever the answer, so the filter beside it keeps still:
 	// the label, the field, and the answer in what is left.
 	// One box, as the filter beside it: the field inside has no frame of
@@ -47,68 +69,77 @@ func (u *UI) addressTester(c *ui.Context, p *pal) {
 	// On a phone it is the screen's width less 活动's margins (it sits in a
 	// sheet that scrolls sideways, so it cannot take its width from there),
 	// a finger's height, and the field and the answer share what is left.
-	phone := onPhone(c)
-	bar := ui.Row(c.Key("tester")).Shrink(0).Height(ctlM).Padding(0, space1, 0, space3).Gap(space2).AlignItems(ui.Center).Radius(p.r(ctlR)).Background(p.card).Border(1, p.hair)
+	c := ui.Current()
+	phone := ui.Untrack(onPhone)
+	bar := ui.Row().Key("tester").Style(style.NoShrink(true), style.Height(ctlH(ctlM)), style.Padding(0, space1, 0, space3), style.Gap(space2), style.Align(style.Center), style.Radius(p.r(ctlR)), controlEdge(p))
+	onGround(bar, p)
 	if phone {
-		sw, _ := c.Size()
-		bar.Width(max(200, min(testerW, sw-2*actPhonePad-8))).Height(phoneTap).Radius(p.r(10))
-	} else if sw, _ := c.Size(); railShown(c) && sw < 1100 {
-		// Beside the navigation rail, in a window as narrow as a phone on
-		// its side: a third of the page, the filter the rest.
-		bar.Width(min(testerW, max(220, (sw-railW)/3)))
-	} else {
-		bar.Width(testerW)
+		bar.Style(style.Height(phoneTap), style.Radius(p.r(radiusCard)))
 	}
+	if wide {
+		bar.Style(style.Grow(1), style.Basis(0), style.MinWidth(0))
+	} else {
+		bar.Style(style.Width(func() float32 {
+			sw := c.Size().Get().Width
+			switch {
+			case phone:
+				return max(200, min(testerW, sw-2*actPhonePad-8))
+			case railShown() && sw < 1100:
+				// Beside the navigation rail, in a window as narrow as a
+				// phone on its side: a third of the page, the filter the rest.
+				return min(testerW, max(220, (sw-railRoom())/3))
+			}
+			return testerW
+		}))
+	}
+	fieldState(bar, p)
 	bar.Children(func() {
-		lfs, ffs := float32(12), float32(12.5)
+		lfs, ffs := float32(textMeta), float32(textBody)
 		if phone {
 			lfs, ffs = 14, 15
 		}
-		ui.Text(c, i18n.T("测试", "Test")).FontSize(lfs).FontWeight(600).TextColor(p.ink2).NoWrap().Shrink(0)
-		f := ui.TextInputBase(c.Key("test"), &u.routes.test).Label(i18n.T("测试地址", "Address to test")).Placeholder(i18n.T("域名或 IP", "Domain or IP")).
-			Padding(4, 2).FontSize(ffs).TextColor(p.ink).FocusRing(false)
+		ui.Text(i18n.T("测试", "Test")).Style(style.FontSize(lfs), style.FontWeight(600), style.TextColor(p.ink2), style.NoWrap(true), style.NoShrink(true))
+		f := ui.TextInputBase(u.routes.test).Placeholder(i18n.T("域名或 IP", "Domain or IP")).Key("test").Label(i18n.T("测试地址", "Address to test")).
+			Style(style.Padding(4, 2), style.FontSize(ffs), style.TextColor(p.ink)).FocusRing(false)
 		if phone {
-			f.Grow(1).Basis(0).MinWidth(0).Shrink(1)
+			f.Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Shrink(1))
 		} else {
-			f.Width(172).Shrink(0)
+			f.Style(style.Width(172), style.Shrink(0))
 		}
-		fieldState(bar, p, f.Focused())
-		ui.Row(c).Grow(1).Basis(0).MinWidth(0).Justify(ui.End).AlignItems(ui.Center).Children(func() { u.testerPath(c, p, s, all) })
+		ui.Row().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Justify(style.End), style.Align(style.Center)).Children(func() { u.testerPath(p) })
 	})
 }
 
 // importedNotes is what the routing of a provider's config holds back,
-// and the way back to Bowel's.
-func (u *UI) importedNotes(c *ui.Context, p *pal, im *ImportedView) {
-	st := &u.routes
-	ui.Column(c.Key("imported")).Shrink(0).Margin(12, 22, 4, 22).Padding(10, 12).Gap(6).Radius(p.r(10)).Background(p.card).Border(1, p.hair).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, fmt.Sprintf(i18n.T("路由来自「%s」 · %d 个路由组 · %d 条规则，按配置里的顺序生效", "Routing from %s · %d route groups · %d rules, in the config's order"), im.Name, len(im.Groups), im.Rules)).
-				FontSize(12.5).FontWeight(600).TextColor(p.ink).MaxLines(2).Grow(1).Basis(0).MinWidth(0)
-			btn(c.Key("back"), p, i18n.T("改回 Bowel 路由", "Back to Bowel's routing")).Shrink(0).OnClick(func() { u.useRouting("") })
+// and the way back to Bowel's: im as the notes are made.
+func (u *UI) importedNotes(p *pal, im *ImportedView) {
+	cardFrame(ui.Column().Key("imported"), p).Style(style.NoShrink(true), style.Margin(12, 22, 4, 22), style.Padding(10, 12), style.Gap(6)).Children(func() {
+		ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+			ui.Textf(i18n.T("路由来自「%s」 · %d 个路由组 · %d 条规则，按配置里的顺序生效", "Routing from %s · %d route groups · %d rules, in the config's order"), im.Name, len(im.Groups), im.Rules).
+				Style(style.FontSize(textBody), style.FontWeight(600), style.TextColor(p.ink), style.MaxLines(2), style.Grow(1), style.Basis(0), style.MinWidth(0))
+			btn(p, i18n.T("改回 Bowel 路由", "Back to Bowel's routing")).Key("back").Style(style.NoShrink(true)).OnClick(func() { u.useRouting("") })
 		})
 		note := i18n.T("新建路由组、改规则和测试一个地址现在不可用；实际命中了哪条规则，可以在「活动」里看。", "New route groups, rule changes and testing an address aren't available now; Activity shows which rule each connection matched.")
 		if im.PausedRules+im.PausedSets > 0 {
 			note = fmt.Sprintf(i18n.T("你的 %d 条规则和 %d 个规则集已暂停，改回 Bowel 路由后恢复。", "Your %d rules and %d rule sets are paused until you go back to Bowel's routing. "), im.PausedRules, im.PausedSets) + note
 		}
-		ui.Text(c, note).FontSize(12).TextColor(p.mute)
+		ui.Text(note).Style(style.FontSize(textMeta), style.TextColor(p.mute))
 		if len(im.Unused) > 0 {
 			// Someone who wrote them expects them to work.
-			ui.Text(c, fmt.Sprintf(i18n.T("这份配置里的 %s 不会生效：DNS、TUN 和本机端口用的是 Bowel 自己的设置。", "Not used from this config: %s. DNS, TUN and local ports follow Bowel's own settings."), strings.Join(im.Unused, i18n.T("、", ", ")))).
-				FontSize(12).TextColor(p.mute)
+			ui.Textf(i18n.T("这份配置里的 %s 不会生效：DNS、TUN 和本机端口用的是 Bowel 自己的设置。", "Not used from this config: %s. DNS, TUN and local ports follow Bowel's own settings."), strings.Join(im.Unused, i18n.T("、", ", "))).
+				Style(style.FontSize(textMeta), style.TextColor(p.mute))
 		}
-		if len(im.DNSFill) == 0 {
-			st.fillDNS = false
-		} else {
-			ui.Column(c).Margin(0, -26, -12, -26).Children(func() { u.importedDNSFill(c, p, im) })
+		if len(im.DNSFill) > 0 {
+			ui.Column().Style(style.Margin(0, -26, -12, -26)).Children(func() { u.importedDNSFill(p, im) })
 		}
 	})
 }
 
 // innerGroups are the imported config's groups that are no route: only
 // other groups point at them.
+// Read in a binding, it follows the snapshot.
 func (u *UI) innerGroups() []GroupView {
-	im := u.snap.Imported
+	im := u.snap.Get().Imported
 	if im == nil {
 		return nil
 	}

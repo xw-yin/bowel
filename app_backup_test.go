@@ -151,6 +151,7 @@ func TestConfigExportImport(t *testing.T) {
 	jp := nodes["JP"].Name
 	changeRouting(t, a, func(p *routes.Plan) {
 		p.ChangePolicy("ai", func(q *routes.Policy) { q.Nodes, q.ExceptNodes = []string{jp}, true })
+		p.ChangePolicy("media", func(q *routes.Policy) { q.Follow = true })
 	})
 	if err := a.applyConfig(); err != nil {
 		t.Fatal(err)
@@ -183,6 +184,7 @@ func TestConfigExportImport(t *testing.T) {
 	other := changeSince(t, a, id)
 	changeRouting(t, a, func(p *routes.Plan) {
 		p.ChangePolicy("ai", func(q *routes.Policy) { q.Nodes, q.ExceptNodes = nil, false })
+		p.ChangePolicy("media", func(q *routes.Policy) { q.Follow = false })
 	})
 	if err := a.applyConfig(); err != nil {
 		t.Fatal(err)
@@ -207,6 +209,9 @@ func TestConfigExportImport(t *testing.T) {
 	s := a.settings.Get()
 	if q := s.Routing.Policy("ai"); !q.ExceptNodes || len(q.Nodes) != 1 || q.Nodes[0] != jp {
 		t.Errorf("node exclusion did not come back: %+v", q)
+	}
+	if !s.Routing.Policy("media").Follow {
+		t.Errorf("following the default route did not come back: %+v", s.Routing.Policy("media"))
 	}
 	if len(s.Rules) != 1 || s.Rules[0].Value != "kept.example" || s.LogLevel != "warning" || s.TestURL != "https://kept.example/204" {
 		t.Errorf("what travels did not come back: %+v %s %s", s.Rules, s.LogLevel, s.TestURL)

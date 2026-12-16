@@ -112,3 +112,39 @@ func BenchmarkClipMaskRoundedCard(b *testing.B) {
 		})
 	}
 }
+
+// stretchedCard is a rounded card under a list's clip, stretched past its
+// end as Android stretches it.
+func stretchedCard(dy, sy float32) ([]scene.ClipShape, image.Rectangle) {
+	m := scene.Translation(0, 900).Mul(scene.Scaling(1, sy)).Mul(scene.Translation(0, -900+dy))
+	return []scene.ClipShape{
+		{Rect: scene.Rect{X: 10.3, Y: 25.5, W: 640, H: 800}},
+		{Rect: scene.Rect{X: 56.9, Y: 48.1, W: 482, H: 235.6}, Radii: [4]float32{20.1, 20.1, 20.1, 20.1}, Transform: m},
+	}, image.Rect(50, 20, 560, 330)
+}
+
+// TestClipMaskScaledMatchesPerPixelCoverage: a clip that is only scaled is
+// filled in runs, to the pixels a test of each gives.
+func TestClipMaskScaledMatchesPerPixelCoverage(t *testing.T) {
+	rng := rand.New(rand.NewPCG(7, 9))
+	for i := range 60 {
+		clips, area := stretchedCard(rng.Float32()*30-15, 1+rng.Float32()*.12)
+		if i%3 == 1 { // and across, shrinking too
+			clips[1].Transform = scene.Translation(rng.Float32()*9, rng.Float32()*9).Mul(scene.Scaling(.7+rng.Float32()*.5, .7+rng.Float32()*.5))
+		}
+		clips[1].Continuous = i%4 == 3
+		got := ClipMask(nil, clips, area)
+		if !bytes.Equal(got.Pix, referenceClipMask(clips, area)) {
+			t.Fatalf("case %d: %+v differs from its coverage pixel by pixel", i, clips[1])
+		}
+	}
+}
+
+func BenchmarkClipMaskStretchedCard(b *testing.B) {
+	clips, area := stretchedCard(3, 1.04)
+	var img *scene.Image
+	b.ReportAllocs()
+	for b.Loop() {
+		img = ClipMask(img, clips, area)
+	}
+}

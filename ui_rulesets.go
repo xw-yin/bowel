@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/oboo/moho/internal/i18n"
@@ -19,48 +20,69 @@ import (
 
 // ruleSetDraft is the 导入规则集 panel.
 type ruleSetDraft struct {
-	open      bool
-	text      string
-	input     ui.Handle
-	focus     bool
-	asked     string // what was last sent to be checked
-	gen       int    // an answer to an older question is dropped
-	checking  bool
-	checked   *ruleset.Checked
-	err       string
-	dup       *routes.Service
-	importing bool
+	open  *ui.Signal[bool]
+	text  *ui.Signal[string]
+	input ui.Element
+	asked string // what was last sent to be checked
+	gen   int    // an answer to an older question is dropped
+
+	checking  *ui.Signal[bool]
+	checked   *ui.Signal[*ruleset.Checked]
+	err       *ui.Signal[string]
+	dup       *ui.Signal[*routes.Service]
+	importing *ui.Signal[bool]
+}
+
+func newRuleSetDraft() ruleSetDraft {
+	return ruleSetDraft{
+		open: ui.NewSignal(false), text: ui.NewSignal(""),
+		checking: ui.NewSignal(false), checked: ui.NewSignal[*ruleset.Checked](nil), err: ui.NewSignal(""),
+		dup: ui.NewSignal[*routes.Service](nil), importing: ui.NewSignal(false),
+	}
 }
 
 func (u *UI) openRuleSetImport() {
 	d := &u.routes.rs
-	*d = ruleSetDraft{open: true, focus: true, gen: d.gen + 1}
+	d.gen++
+	d.asked = ""
+	d.text.Set("")
+	d.checking.Set(false)
+	d.checked.Set(nil)
+	d.err.Set("")
+	d.dup.Set(nil)
+	d.importing.Set(false)
+	d.open.Set(true)
 }
 
 func (u *UI) closeRuleSetImport() {
 	d := &u.routes.rs
-	d.open, d.checking = false, false
+	d.open.Set(false)
+	d.checking.Set(false)
 	d.gen++
 }
 
-// checkDraft looks at the source as typed, a moment after typing stops.
-func (u *UI) checkDraft(all []routes.Route) {
+// checkDraft looks at src, the source as typed, a moment after typing
+// stops.
+func (u *UI) checkDraft(src string) {
 	d := &u.routes.rs
-	src := strings.TrimSpace(d.text)
 	if src == d.asked {
 		return
 	}
 	d.gen++
 	gen := d.gen
-	d.asked, d.checked, d.err, d.dup, d.checking = src, nil, "", nil, false
-	if sv, dup := routes.FindSource(all, src); src != "" && dup {
-		d.dup = &sv
+	d.asked = src
+	d.checked.Set(nil)
+	d.err.Set("")
+	d.dup.Set(nil)
+	d.checking.Set(false)
+	if sv, dup := routes.FindSource(u.builtNow(), src); src != "" && dup {
+		d.dup.Set(&sv)
 		return
 	}
 	if src == "" || u.app == nil {
 		return
 	}
-	d.checking = true
+	d.checking.Set(true)
 	go func() {
 		time.Sleep(400 * time.Millisecond)
 		alive := make(chan bool, 1)
@@ -73,56 +95,52 @@ func (u *UI) checkDraft(all []routes.Route) {
 			if d.gen != gen {
 				return
 			}
-			d.checking, d.checked = false, c
+			d.checking.Set(false)
+			d.checked.Set(c)
 			if err != nil {
-				d.err = err.Error()
+				d.err.Set(err.Error())
 			}
 		})
 	}()
 }
 
 // ruleSetImport is the panel: a source, what it holds, and 导入, which is the
-// confirmation.
-func (u *UI) ruleSetImport(c *ui.Context, p *pal, all []routes.Route, r routes.Route) {
+// confirmation. r is the group it imports to.
+func (u *UI) ruleSetImport(p *pal, all []routes.Route, r routes.Route) {
 	st := &u.routes
 	d := &st.rs
-	u.checkDraft(all)
-	if d.focus {
-		d.focus = false
-		if focusUnasked() {
-			d.input.Focus(c)
-		}
-	}
-	ready := d.checked != nil && !d.importing
+	ui.Watch(func() string { return strings.TrimSpace(d.text.Get()) }, func(src, _ string) { u.checkDraft(src) })
+	ready := func() bool { return d.checked.Get() != nil && !d.importing.Get() }
 	add := func() {
-		if !ready {
+		if !ui.Untrack(ready) {
 			return
 		}
-		checked, group := d.checked, r.ID
-		d.importing = true
+		checked, group := d.checked.Peek(), r.ID
+		d.importing.Set(true)
 		go func() {
 			id, err := u.app.importRuleSet(checked, group)
 			u.win.Update(func() {
-				d.importing = false
+				d.importing.Set(false)
 				if err != nil {
-					d.err, d.checked = err.Error(), nil
+					d.err.Set(err.Error())
+					d.checked.Set(nil)
 					return
 				}
 				u.closeRuleSetImport()
-				st.svc = id
+				st.svc.Set(id)
 				u.clearRuleDraft()
 			})
 		}()
 	}
-	ui.Column(c.Key("import")).Gap(6).Padding(12, 14).Margin(0, 0, 10, 0).Radius(p.r(10)).Background(p.card).Border(1, p.hair).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			in := ui.TextInput(c.Key("src"), &d.text).Bind(&d.input).Label(i18n.T("规则集来源", "Rule set source")).
-				Placeholder("https://example.com/rules.yaml")
-			ctlField(in, p, ctlM).Font(actMono).Grow(1).Basis(0).MinWidth(0)
-			if in.Submitted() {
-				add()
+	cardFrame(ui.Column().Key("import"), p).Style(style.Gap(6), style.Padding(12, 14), style.Margin(0, 0, 10, 0)).Children(func() {
+		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+			in := ui.TextInput(d.text).Placeholder("https://example.com/rules.yaml").OnSubmit(add).
+				Key("src").Ref(&d.input).Label(i18n.T("规则集来源", "Rule set source"))
+			if focusUnasked() {
+				in.AutoFocus()
 			}
-			btn(c.Key("file"), p, i18n.T("选择文件…", "Choose file…")).OnClick(func() {
+			ctlField(in, p, ctlM).Style(style.Font(actMono), style.Grow(1), style.Basis(0), style.MinWidth(0))
+			btn(p, i18n.T("选择文件…", "Choose file…")).Key("file").OnClick(func() {
 				if u.app == nil {
 					return
 				}
@@ -131,40 +149,48 @@ func (u *UI) ruleSetImport(c *ui.Context, p *pal, all []routes.Route, r routes.R
 					if err != nil {
 						u.toast(err.Error())
 					} else if path != "" {
-						u.win.Update(func() { d.text = path })
+						u.win.Update(func() { d.text.Set(path) })
 					}
 				}()
 			})
 		})
-		switch {
-		case d.checking:
-			shimmer(ui.Text(c, i18n.T("正在下载并检查…", "Downloading and checking…")).FontSize(11.5).TextColor(p.mute), true, p).Shrink(0)
-		case d.dup != nil:
-			sv := *d.dup
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, fmt.Sprintf(i18n.T("已经导入到「%s」了", "Already imported to %s"), u.routeName(sv.Group))).FontSize(11.5).TextColor(p.ink2)
-				ui.ButtonBase(c.Key("see")).OnClick(func() { u.closeRuleSetImport(); u.openRoutes(sv.Group, sv.ID) }).Children(func() {
-					ui.Text(c, i18n.T("查看", "View")).FontSize(11.5).FontWeight(600).Underline().TextColor(p.ink).NoWrap()
-				})
-			})
-		case d.err != "":
-			ui.Text(c, d.err).FontSize(11.5).TextColor(p.signal)
-		case d.checked != nil:
-			set := d.checked.Set
-			ui.Text(c, ruleSetCount(len(set.Rules), set.Skipped)+" · "+fmt.Sprintf(i18n.T("来自 %s", "from %s"), ruleSetWhere(d.checked.Source))).FontSize(11.5).FontWeight(600).TextColor(p.ink2)
-			ui.Text(c, fmt.Sprintf(i18n.T("命中的流量走「%s」。和这个路由组里的其他规则一样，按它在列表里的位置匹配：上面的路由组先匹配。", "Matching traffic goes by %s. Like the group's other rules, it is tried where the group is in the list: the groups above come first."), u.routeName(r.ID))).FontSize(12).TextColor(p.ink2)
-		default:
-			ui.Text(c, i18n.T("粘贴规则集链接，或选择本地 .yaml / .list 文件。", "Paste a link to a rule set, or choose a local .yaml or .list file.")).FontSize(11.5).TextColor(p.faint)
+		type state struct {
+			checking bool
+			dup      *routes.Service
+			err      string
+			checked  *ruleset.Checked
 		}
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(2, 0, 0, 0).Children(func() {
-			ui.Spacer(c)
-			btn(c.Key("cancel"), p, i18n.T("取消", "Cancel")).OnClick(u.closeRuleSetImport)
-			b := btn(c.Key("go"), p, i18n.T("导入", "Import"))
-			if ready {
-				b.OnClick(add)
-			} else {
-				b.Opacity(.45)
+		ui.DynamicOn(func() state { return state{d.checking.Get(), d.dup.Get(), d.err.Get(), d.checked.Get()} }, func(at state) {
+			switch {
+			case at.checking:
+				shimmer(ui.Text(i18n.T("正在下载并检查…", "Downloading and checking…")).Style(style.FontSize(textMeta), style.TextColor(p.mute)), true, p).Style(style.NoShrink(true))
+			case at.dup != nil:
+				sv := *at.dup
+				ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+					ui.Textf(i18n.T("已经导入到「%s」了", "Already imported to %s"), u.routeNow(sv.Group).Name).Style(style.FontSize(textMeta), style.TextColor(p.ink2))
+					ui.ButtonBase().Key("see").OnClick(func() { u.closeRuleSetImport(); u.openRoutes(sv.Group, sv.ID) }).Children(func() {
+						ui.Text(i18n.T("查看", "View")).Style(style.FontSize(textMeta), style.FontWeight(600), style.Underline(true), style.TextColor(p.ink), style.NoWrap(true))
+					})
+				})
+			case at.err != "":
+				ui.Text(at.err).Style(style.FontSize(textMeta), style.TextColor(p.signal))
+			case at.checked != nil:
+				set := at.checked.Set
+				ui.Text(ruleSetCount(len(set.Rules), set.Skipped)+" · "+fmt.Sprintf(i18n.T("来自 %s", "from %s"), ruleSetWhere(at.checked.Source))).Style(style.FontSize(textMeta), style.FontWeight(600), style.TextColor(p.ink2))
+				ui.Textf(i18n.T("命中的流量走「%s」。和这个路由组里的其他规则一样，按它在列表里的位置匹配：上面的路由组先匹配。", "Matching traffic goes by %s. Like the group's other rules, it is tried where the group is in the list: the groups above come first."), routes.Title(r)).Style(style.FontSize(textMeta), style.TextColor(p.ink2))
+			default:
+				ui.Text(i18n.T("粘贴规则集链接，或选择本地 .yaml / .list 文件。", "Paste a link to a rule set, or choose a local .yaml or .list file.")).Style(style.FontSize(textMeta), style.TextColor(p.faint))
 			}
+		})
+		ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Padding(2, 0, 0, 0)).Children(func() {
+			ui.Spacer()
+			btn(p, i18n.T("取消", "Cancel")).Key("cancel").OnClick(u.closeRuleSetImport)
+			btn(p, i18n.T("导入", "Import")).Key("import").Style(ui.LiveOpacity(func() float32 {
+				if ready() {
+					return 1
+				}
+				return .45
+			})).OnClick(add)
 		})
 	})
 }
@@ -191,9 +217,10 @@ func ruleSetUpdated(v RuleSetView) string {
 	return fmt.Sprintf(i18n.T("%s更新", "updated %s"), strings.ToLower(ago(v.UpdatedAt)))
 }
 
-// ruleSetRowWord is a rule set in its row, under its name.
+// ruleSetRowWord is a rule set in its row, under its name. Read in a
+// binding, it follows the rule sets.
 func (u *UI) ruleSetRowWord(s routes.Service) (string, bool) {
-	v, ok := u.snap.RuleSets[s.ID]
+	v, ok := u.snap.Get().RuleSets[s.ID]
 	switch {
 	case s.Off:
 		return i18n.T("已停用，这些规则不再生效", "Off: these rules no longer apply"), false
@@ -206,50 +233,57 @@ func (u *UI) ruleSetRowWord(s routes.Service) (string, bool) {
 }
 
 // ruleSetBody is an open rule set: where it comes from, how that is going,
-// and a taste of what it holds.
-func (u *UI) ruleSetBody(c *ui.Context, p *pal, s routes.Service) {
+// and a taste of what it holds, made anew as they change.
+func (u *UI) ruleSetBody(p *pal, s routes.Service) {
 	local := ruleset.Local(s.Source)
-	busy := u.pending("ruleset:" + s.ID)
-	v, have := u.snap.RuleSets[s.ID]
-	ui.Row(c).Gap(10).AlignItems(ui.Center).Padding(4, 0, 0, 0).Children(func() {
-		ui.Text(c, s.Source).Font(actMono).FontSize(12).TextColor(p.ink2).SingleLine().Grow(1).Basis(0).MinWidth(0).Tooltip(s.Source)
+	busy := func() bool { return u.pending("ruleset:" + s.ID) }
+	ui.Row().Style(style.Gap(10), style.Align(style.Center), style.Padding(4, 0, 0, 0)).Children(func() {
+		ui.Text(s.Source).Style(style.Font(actMono), style.FontSize(textMeta), style.TextColor(p.ink2), style.SingleLine(true), style.Grow(1), style.Basis(0), style.MinWidth(0)).Tooltip(s.Source)
 		label := i18n.T("更新", "Update")
 		if local {
 			label = i18n.T("重新读取", "Read again")
 		}
-		b := btn(c.Key("update"), p, label)
-		if !busy && u.app != nil {
-			b.OnClick(func() { u.do(func() error { return u.app.updateRuleSet(bg(), s.ID) }) })
+		btn(p, label).Key("update").OnClick(func() {
+			if !busy() && u.app != nil {
+				u.do(func() error { return u.app.updateRuleSet(bg(), s.ID) })
+			}
+		})
+	})
+	key := func() string {
+		v, have := u.snap.Get().RuleSets[s.ID]
+		return fmt.Sprintf("%v %v %+v", busy(), have, v)
+	}
+	ui.DynamicOn(key, func(string) {
+		v, have := u.snap.Peek().RuleSets[s.ID]
+		switch {
+		case ui.Untrack(busy):
+			shimmer(ui.Text(i18n.T("正在更新…", "Updating…")).Style(style.FontSize(textMeta), style.TextColor(p.mute)), true, p).Style(style.NoShrink(true))
+		case !have:
+			ui.Text(i18n.T("本地副本不见了，点更新重新获取", "The saved copy is gone. Update to fetch it again")).Style(style.FontSize(textMeta), style.TextColor(p.signal))
+		case v.Error != "":
+			ui.Textf(i18n.T("更新失败，继续使用上次的 %d 条规则：%s", "Update failed; still using the last %d rules: %s"), v.Count, v.Error).Style(style.FontSize(textMeta), style.TextColor(p.signal))
+		default:
+			how := i18n.T("每天自动更新", "updates daily")
+			if local {
+				how = i18n.T("本地文件，不自动更新", "local file, doesn't update by itself")
+			}
+			ui.Text(ruleSetCount(v.Count, v.Skipped)+" · "+ruleSetUpdated(v)+" · "+how).Style(style.FontSize(textMeta), style.TextColor(p.mute))
+		}
+		if !have {
+			return
+		}
+		ui.Column().Children(func() {
+			for _, l := range v.Preview {
+				ui.Row().Key(l.Text).Style(style.Gap(10), style.Padding(5, 0), style.Align(style.Center), style.BorderColor(p.hair2), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+					kindMark(p.mute, l.Kind)
+					ui.Text(l.Shown()).Style(style.Font(actMono), style.FontSize(textBody), style.TextColor(p.ink), style.SingleLine(true), style.Grow(1), style.Basis(0), style.MinWidth(0))
+				})
+			}
+		})
+		if more := v.Count - len(v.Preview); more > 0 {
+			ui.Textf(i18n.T("还有 %d 条，由来源维护，这里不能单独改。", "%d more, kept by the source; they can't be edited here."), more).Style(style.FontSize(textMeta), style.TextColor(p.mute))
 		}
 	})
-	switch {
-	case busy:
-		shimmer(ui.Text(c, i18n.T("正在更新…", "Updating…")).FontSize(11.5).TextColor(p.mute), true, p).Shrink(0)
-	case !have:
-		ui.Text(c, i18n.T("本地副本不见了，点更新重新获取", "The saved copy is gone. Update to fetch it again")).FontSize(11.5).TextColor(p.signal)
-	case v.Error != "":
-		ui.Text(c, fmt.Sprintf(i18n.T("更新失败，继续使用上次的 %d 条规则：%s", "Update failed; still using the last %d rules: %s"), v.Count, v.Error)).FontSize(11.5).TextColor(p.signal)
-	default:
-		how := i18n.T("每天自动更新", "updates daily")
-		if local {
-			how = i18n.T("本地文件，不自动更新", "local file, doesn't update by itself")
-		}
-		ui.Text(c, ruleSetCount(v.Count, v.Skipped)+" · "+ruleSetUpdated(v)+" · "+how).FontSize(11.5).TextColor(p.mute)
-	}
-	if !have {
-		return
-	}
-	ui.Column(c).Children(func() {
-		for _, l := range v.Preview {
-			ui.Row(c.Key(l.Text)).Gap(10).Padding(5, 0).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(p.hair2).Children(func() {
-				kindMark(c, p.mute, l.Kind)
-				ui.Text(c, l.Shown()).Font(actMono).FontSize(12.5).TextColor(p.ink).SingleLine().Grow(1).Basis(0).MinWidth(0)
-			})
-		}
-	})
-	if more := v.Count - len(v.Preview); more > 0 {
-		ui.Text(c, fmt.Sprintf(i18n.T("还有 %d 条，由来源维护，这里不能单独改。", "%d more, kept by the source; they can't be edited here."), more)).FontSize(11.5).TextColor(p.mute)
-	}
 }
 
 // matchRuleSet lets 测试一个地址 look inside the rule sets.

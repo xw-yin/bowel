@@ -54,11 +54,12 @@ func TestSettingsShots(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	prefs := ui.Preferences{ReduceMotion: true}
 	mk := func(skin string) *UI {
 		u := fixtureUI()
-		u.snap.Settings = settings.Defaults.Clone()
-		skinPick(&u.snap.Settings, skin)
+		u.editSnap(func(s *Snapshot) {
+			s.Settings = settings.Defaults.Clone()
+			skinPick(&s.Settings, skin)
+		})
 		return u
 	}
 	defer func(was bool) { railTest = was }(railTest)
@@ -69,18 +70,18 @@ func TestSettingsShots(t *testing.T) {
 			continue
 		}
 		look := lk.skin + map[bool]string{false: "-light", true: "-dark"}[lk.dark]
-		opt := ui.TesterOptions{Dark: lk.dark, Preferences: prefs}
+		opt := ui.TesterOptions{Dark: lk.dark, ReduceMotion: true}
 		for _, sec := range settingsSections {
 			// The desktop's window, tall enough for the whole section.
 			u := mk(lk.skin)
-			u.set.section = sec.id
+			u.set.section.Set(sec.id)
 			tt := ui.NewTesterWith(u.settingsView, 760, 2200, opt)
 			tt.Advance(time.Second)
 			tt.Frame() // grids that size from the last frame
 			save(tt, "desk-"+look+"-"+sec.id)
 			// A phone's page for it, upright.
 			u = mk(lk.skin)
-			u.page = "settings"
+			u.page.Set("settings")
 			tt = ui.NewTesterWith(u.view, phoneW, 2400, opt)
 			tt.Advance(time.Second)
 			tt.Frame() // grids that size from the last frame
@@ -92,14 +93,16 @@ func TestSettingsShots(t *testing.T) {
 			// A tablet's page.
 			railTest = true
 			u = mk(lk.skin)
-			u.page, u.set.section = "settings", sec.id
+			u.page.Set("settings")
+			u.set.section.Set(sec.id)
 			tt = ui.NewTesterWith(u.view, 1024, 2000, opt)
 			tt.Advance(time.Second)
 			tt.Frame() // grids that size from the last frame
 			save(tt, "tablet-"+look+"-"+sec.id)
 			// And upright, as narrow as the OnePlus Pad's.
 			u = mk(lk.skin)
-			u.page, u.set.section = "settings", sec.id
+			u.page.Set("settings")
+			u.set.section.Set(sec.id)
 			tt = ui.NewTesterWith(u.view, 680, 2000, opt)
 			tt.Advance(time.Second)
 			tt.Frame() // grids that size from the last frame
@@ -108,14 +111,14 @@ func TestSettingsShots(t *testing.T) {
 		}
 		// The phone's list, upright and on its side.
 		u := mk(lk.skin)
-		u.page = "settings"
+		u.page.Set("settings")
 		tt := ui.NewTesterWith(u.view, phoneW, phoneH, opt)
 		tt.Advance(time.Second)
 		tt.Frame() // grids that size from the last frame
 		save(tt, "phone-"+look+"-list")
 		railTest = true
 		u = mk(lk.skin)
-		u.page = "settings"
+		u.page.Set("settings")
 		tt = ui.NewTesterWith(u.view, phoneH, phoneW, opt)
 		tt.Advance(time.Second)
 		tt.Frame() // grids that size from the last frame
@@ -124,10 +127,10 @@ func TestSettingsShots(t *testing.T) {
 		// A TV at 1920×1080: its page, scrolled whole, and the desktop's.
 		func() {
 			was, secs := onTV, settingsSections
-			onTV = true
-			defer func() { onTV, settingsSections = was, secs }()
+			onTV, tvOwn = true, true
+			defer func() { onTV, tvOwn, settingsSections = was, was, secs }()
 			u := mk(lk.skin)
-			u.page = "settings"
+			u.page.Set("settings")
 			tt := ui.NewTesterWith(u.view, 960, 540, opt)
 			tt.SetScale(2)
 			tt.Advance(time.Second)
@@ -137,18 +140,16 @@ func TestSettingsShots(t *testing.T) {
 			tt.Advance(time.Second)
 			tt.Frame() // grids that size from the last frame
 			save(tt, "tv-"+look+"-settings-all")
-			ui.SpatialFocus = true
-			defer func() { ui.SpatialFocus = false }()
 			u = mk(lk.skin)
-			u.page = "settings"
-			u.tvs().full = "settings"
+			u.page.Set("settings")
+			u.tvs().full.Set("settings")
 			tt = ui.NewTesterWith(u.view, 960, 540, opt)
 			tt.SetScale(2)
 			tt.Advance(time.Second)
 			tt.Frame() // grids that size from the last frame
 			save(tt, "tv-"+look+"-full")
 			for _, sec := range settingsSections {
-				u.tvs().setSec = sec.id
+				u.tvs().setSec.Set(sec.id)
 				tt.Frame()
 				tt.Advance(time.Second)
 				tt.Frame() // grids that size from the last frame
@@ -158,7 +159,7 @@ func TestSettingsShots(t *testing.T) {
 				save(big, "tv-"+look+"-sec-"+sec.id+"-all")
 			}
 			// A choice open, by the remote: down to 语言's value, OK.
-			u.tvs().setSec = "general"
+			u.tvs().setSec.Set("general")
 			tt.Frame()
 			tt.Advance(time.Second)
 			tt.Frame() // grids that size from the last frame
@@ -186,8 +187,8 @@ func TestTVSettingsWalkthroughShots(t *testing.T) {
 		dark bool
 	}{{"paper", true}, {"riso", false}} {
 		u, tt := tvSetFixture(t)
-		skinPick(&u.snap.Settings, look.skin)
-		tt = ui.NewTesterWith(u.view, 960, 540, ui.TesterOptions{Dark: look.dark, Preferences: ui.Preferences{ReduceMotion: true}})
+		u.editSnap(func(s *Snapshot) { skinPick(&s.Settings, look.skin) })
+		tt = ui.NewTesterWith(u.view, 960, 540, ui.TesterOptions{Dark: look.dark, ReduceMotion: true})
 		tt.SetScale(2)
 		tt.Advance(time.Second)
 		tt.Frame() // grids that size from the last frame

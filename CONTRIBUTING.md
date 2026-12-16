@@ -27,8 +27,7 @@ Thanks for helping. These rules keep pull requests quick to review. A pull reque
 
 A setting in `routes.Policy` or `settings.Settings` is read in several places. When you add or change one, update all of them, or say in the description why one is left out:
 
-- the desktop window (`ui_*.go`)
-- Android (`mobile/bridge`, `mobile/flutter`)
+- the window, on the desktop, phones, tablets and TVs (`ui_*.go`)
 - the MCP server (`app_mcp*.go`), which agents read and write through
 - the CLI and TUI (`internal/cli`)
 - backup and import (`.bowel`, WebDAV)
@@ -38,7 +37,6 @@ Don't add a control that does nothing on one platform. If a feature is only on o
 ## Text and translations
 
 - Desktop text goes through `i18n.T("中文", "English")`, with Japanese and Traditional Chinese added in `internal/i18n`.
-- Android strings that the desktop doesn't have go in `internal/i18n/flutter.go`. Run `go generate ./...` to rewrite `mobile/flutter/lib/app/i18n_tables.dart`. Never edit that file by hand.
 - User-facing changes update `docs/guide/` in both languages, in the same pull request.
 - The product's name, where people read it, is **Bowel**: window titles, menus, dialogs, launchers, text and docs. Where a machine reads it, it stays `bowel`: the command (`bowel status`), package and bundle ids, paths, file extensions (`.bowel`), environment variables and protocol values.
 
@@ -48,8 +46,6 @@ Run all of these before you open the pull request, and again after each change y
 
 ```bash
 CGO_ENABLED=0 go test ./...
-(cd mobile/bridge && go test ./...)
-(cd mobile/flutter && flutter analyze && flutter test)   # if you changed mobile/
 ```
 
 - In the description, write the commands you ran and their results. "Tests pass" means all of the above passed, not a subset. If a test fails, name it and say whether it also fails on `main` on your machine.

@@ -120,8 +120,8 @@ func TestEveryOptionPassesCore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The dashboards' controller, unless Moho's own took TCP (on Windows,
-	// or a socket path too long), which then wins (TestOwnTCPControllerWins).
+	// The dashboards' controller, unless Moho's own took TCP
+	// (socket path too long), which then wins (TestOwnTCPControllerWins).
 	controller := []string{"external-controller: 127.0.0.1:19090", "secret: s3cret"}
 	if addr := m.TCPAddr(); addr != "" {
 		controller = []string{"external-controller: " + addr, "secret: " + m.ControllerFields()["secret"].(string)}

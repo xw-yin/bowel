@@ -8,7 +8,10 @@ package main
 import (
 	"math"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"github.com/oboo/moho/internal/settings"
 )
 
 // logoWidth is the squiggle's stroke in logoPoints' units; the logo's box is
@@ -80,11 +83,11 @@ var logoPoints = []float64{
 }
 
 // logoTile is the app's icon inside the window: the theme color and the
-// logo's line, as the first run's art draws them.
-func logoTile(c *ui.Context, p *pal, size float32) ui.Element {
-	fill, line := setupColors(p)
-	return ui.Box(c).Size(size, size).Shrink(0).Radius(size * .225).Background(fill).AccessHidden(true).
-		Draw(func(pt *ui.Painter, r ui.Rect) { setupDraw(pt, r, line, 1, -1, 0, nil) })
+// logo's line.
+func logoTile(p *pal, size float32) ui.Element {
+	fill, line := logoColors(p)
+	return ui.Box().Style(style.Width(size), style.Height(size), style.NoShrink(true), style.Radius(size*.225), style.Background(fill)).AccessHidden(true).
+		Draw(func(pt *ui.Painter, r ui.Rect) { logoDraw(pt, r, line) })
 }
 
 // strokeLogo paints the line through pts (logoPoints) into
@@ -120,12 +123,12 @@ func strokeLogo(pts, cov []float64, w, h int, scale, ox, oy, width float64) {
 
 // logoMark is the logo's line alone, h tall, in col: where the board
 // names the app, the hero's corner, it stands for the word.
-func logoMark(c *ui.Context, col ui.Color, h float32) ui.Element {
+func logoMark(col style.Color, h float32) ui.Element {
 	// The line spans x 15–185 and y 18–182 of its box, plus half its stroke.
 	const x0, y0, span = 15 - logoWidth/2, 18 - logoWidth/2, 182 - 18 + logoWidth
 	s := h / span
 	w := (185 - 15 + logoWidth) * s
-	return ui.Box(c).Size(w, h).Shrink(0).Role(ui.RoleImage).Label("Bowel").Draw(func(pt *ui.Painter, r ui.Rect) {
+	return ui.Box().Style(style.Width(w), style.Height(h), style.NoShrink(true)).Role(ui.RoleImage).Label("Bowel").Draw(func(pt *ui.Painter, r ui.Rect) {
 		var line ui.Path
 		for i := 0; i+1 < len(logoPoints); i += 2 {
 			x, y := r.X+(float32(logoPoints[i])-x0)*s, r.Y+(float32(logoPoints[i+1])-y0)*s
@@ -138,4 +141,29 @@ func logoMark(c *ui.Context, col ui.Color, h float32) ui.Element {
 		line.Cap(ui.RoundCap).Join(ui.RoundJoin)
 		pt.StrokePath(&line, logoWidth*s, col)
 	})
+}
+
+// logoColors are the icon's: the theme color as chosen, not the darker one
+// that reads as a line on paper, and whichever of near-black and white shows
+// on it. With no theme color, ink and paper.
+func logoColors(p *pal) (fill, line style.Color) {
+	if p.accentOf == "ink" || !settings.ValidAccent(p.accentOf) {
+		return p.ink, p.paper
+	}
+	fill, line = style.Hex(p.accentOf), style.Hex("#171615")
+	if white := style.Hex("#ffffff"); contrast(white, fill) > contrast(line, fill) {
+		line = white
+	}
+	return fill, line
+}
+
+// logoDraw paints the logo's line in r.
+func logoDraw(pt *ui.Painter, r ui.Rect, line style.Color) {
+	s, ox, oy := setupLogoAt(r)
+	var path ui.Path
+	path.MoveTo(ox+float32(logoPoints[0])*s, oy+float32(logoPoints[1])*s)
+	for i := 2; i+1 < len(logoPoints); i += 2 {
+		path.LineTo(ox+float32(logoPoints[i])*s, oy+float32(logoPoints[i+1])*s)
+	}
+	pt.StrokePath(&path, logoWidth*s, line)
 }

@@ -148,12 +148,11 @@ func (l *Locator) Probe(ctx context.Context, c *mihomo.Client, probePort int, no
 // fn returns. fn should open connections of its own: a kept-alive one
 // still goes through the node it was opened on.
 func (l *Locator) Through(ctx context.Context, c *mihomo.Client, probePort int, node string, fn func(proxy *url.URL) error) error {
-	select {
-	case l.slot <- struct{}{}:
-	case <-ctx.Done():
-		return ctx.Err()
+	release, err := l.Hold(ctx)
+	if err != nil {
+		return err
 	}
-	defer func() { <-l.slot }()
+	defer release()
 	if err := c.Select(ctx, ProbeGroup, node); err != nil {
 		return fmt.Errorf("select %s: %w", node, err)
 	}
@@ -162,6 +161,17 @@ func (l *Locator) Through(ctx context.Context, c *mihomo.Client, probePort int, 
 		login = l.Login()
 	}
 	return fn(&url.URL{Scheme: "http", User: login, Host: "127.0.0.1:" + strconv.Itoa(probePort)})
+}
+
+// Hold waits for the probes' turn, as Through does, and keeps it until
+// release is called: for whoever else points MOHO-PROBE somewhere.
+func (l *Locator) Hold(ctx context.Context) (release func(), err error) {
+	select {
+	case l.slot <- struct{}{}:
+		return func() { <-l.slot }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // Direct measures where this device is by requesting the trace itself, for

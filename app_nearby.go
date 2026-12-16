@@ -268,17 +268,17 @@ func (a *App) nearbyReceive(ctx context.Context, o nearby.Offer) (nearby.Answer,
 		return nearby.Reject, nil
 	}
 	reply := make(chan nearby.Answer, 1)
-	ask := nearbyAsk{open: true, from: o.From, via: o.Via, sum: sum, mode: configmerge.Compatible, reply: reply}
+	ask := &nearbyAsk{from: o.From, via: o.Via, sum: sum, mode: configmerge.Compatible, reply: reply}
 	log.Printf("nearby: an offer from %s (%s)", o.From.Name, o.From.Addr)
-	u.nearbyUpdate(func() { u.near.ask = ask })
+	u.nearbyUpdate(func() { u.near.ask.Set(ask) })
 	mygo.RunOnMain(a.showWindow)
 	var ans nearby.Answer
 	select {
 	case ans = <-reply:
 	case <-ctx.Done():
 		u.nearbyUpdate(func() {
-			if u.near.ask.reply == reply {
-				u.near.ask = nearbyAsk{}
+			if u.near.ask.Peek() == ask {
+				u.near.ask.Set(nil)
 				u.toast(i18n.T("对方撤回了发来的配置", "The sender withdrew the configuration"))
 			}
 		})

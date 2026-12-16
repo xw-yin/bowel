@@ -695,6 +695,38 @@ func TestCullLeavesOutCoveredOps(t *testing.T) {
 	}
 }
 
+// plainArea returns how many pixels the plain fills b built shade, those
+// of their quads within their batches' scissor rectangles.
+func plainArea(b *Builder) (area int64) {
+	for _, bt := range b.Batches {
+		for _, in := range b.Instances[bt.Start : bt.Start+bt.Count] {
+			if in.Params[0] == 0 {
+				r := scene.Rect{X: in.Rect[0] - 1, Y: in.Rect[1] - 1, W: in.Rect[2] + 2, H: in.Rect[3] + 2}
+				area += visibleOf(bt.Scissor, r, 0).area()
+			}
+		}
+	}
+	return area
+}
+
+// TestStackedPagesShadeTheScreenOnce checks that a phone's frame shades
+// little more than its screen's pixels: its pages lie on each other under
+// the status bar, each an opaque fill of the same place or of part of it,
+// and shaded whole they were the screen five times over (Bowel #548).
+func TestStackedPagesShadeTheScreenOnce(t *testing.T) {
+	for _, c := range gputest.PageCases() {
+		var b Builder
+		b.Build(c.Scene, nil)
+		screen := int64(c.Scene.Width) * int64(c.Scene.Height)
+		if got := plainArea(&b); got > screen*105/100 {
+			t.Errorf("%s: shades %d pixels, %.2f of the screen's %d", c.Name, got, float64(got)/float64(screen), screen)
+		}
+		if b.Culled != c.Culled {
+			t.Errorf("%s: %d ops left out, want %d", c.Name, b.Culled, c.Culled)
+		}
+	}
+}
+
 // TestCullPlanIsBounded checks that a scene of many fills, none of them
 // hidden by a bounded number of occluders, is planned in a linear number of
 // steps (here: it only has to finish quickly and leave out what is hidden).
@@ -1399,6 +1431,76 @@ func TestCornerSplitPaysForItsDrawCalls(t *testing.T) {
 		if len(split.Instances) != c.instances || len(split.Batches) != c.batches {
 			t.Errorf("%s: %d instances in %d batches, want %d in %d", c.name, len(split.Instances), len(split.Batches), c.instances, c.batches)
 		}
+	}
+}
+
+func TestScaledClipStaysInTheShader(t *testing.T) {
+	// A card that shrinks as a drawer slides in, its content scaled with
+	// it, the rounded cells in it among that content (#3340): the cells'
+	// clips cut in the shader as rectangles of the frame, rather than
+	// with masks rasterized anew on each frame of the animation.
+	r4 := func(v float32) [4]float32 { return [4]float32{v, v, v, v} }
+	card := scene.Rect{X: 40, Y: 30, W: 320, H: 240}
+	var b Builder
+	defer b.Release()
+	for frame := range 20 {
+		k := 1 - 0.29*float32(frame)/19
+		m := scene.Translation(card.X, card.Y).Mul(scene.Scaling(k, k)).Mul(scene.Translation(-card.X, -card.Y))
+		cell := scene.Rect{X: 70, Y: 60, W: 120, H: 80}
+		s := &scene.Scene{Width: 400, Height: 300, Ops: []scene.Op{
+			{Kind: scene.OpPushClip, Rect: card, Radii: r4(16)},
+			{Kind: scene.OpFill, Rect: card, Color: scene.Color{R: 250, G: 250, B: 250, A: 255}, Transform: m},
+			{Kind: scene.OpPushClip, Rect: cell, Radii: r4(10), Transform: m},
+			{Kind: scene.OpFill, Rect: scene.Rect{X: 60, Y: 50, W: 200, H: 40}, Color: scene.Color{B: 200, A: 255}, Transform: m},
+			{Kind: scene.OpPopClip},
+			{Kind: scene.OpPopClip},
+		}}
+		masks := 0
+		b.Build(s, func(*scene.Image) uintptr { masks++; return 1 })
+		if masks != 0 {
+			t.Fatalf("frame %d: %d clip masks for a clip scaled with its element", frame, masks)
+		}
+		want := m.Bounds(cell)
+		if in := b.Instances[len(b.Instances)-1]; in.Transform1[3] != 0 || in.Clip != [4]float32{want.X, want.Y, want.W, want.H} ||
+			in.ClipRadii != r4(10*k) {
+			t.Fatalf("frame %d: clip %v radii %v, mask mode %v; want %v", frame, in.Clip, in.ClipRadii, in.Transform1[3], want)
+		}
+	}
+}
+
+func TestScaledSquareClipSharesTheDrawing(t *testing.T) {
+	// A square cell against the edge of a rounded card with fractional
+	// edges, both in content an animation scales: the cell cuts in the
+	// shader in the coordinates of the drawing it shares its transform
+	// with, within the card's mask, which stays as it was, rather than
+	// with a mask of both made anew on each frame (#3340).
+	card := scene.Rect{X: 40.5, Y: 30.5, W: 320, H: 240}
+	cell := scene.Rect{X: 40.5, Y: 80, W: 150, H: 60}
+	var b Builder
+	defer b.Release()
+	type version struct {
+		image   *scene.Image
+		version uint64
+	}
+	rasterized := map[version]bool{}
+	for frame := 1; frame <= 20; frame++ {
+		k := 1 - 0.29*float32(frame)/20
+		m := scene.Translation(card.X, card.Y).Mul(scene.Scaling(k, k)).Mul(scene.Translation(-card.X, -card.Y))
+		s := &scene.Scene{Width: 400, Height: 300, Ops: []scene.Op{
+			{Kind: scene.OpPushClip, Rect: card, Radii: [4]float32{16, 16, 16, 16}},
+			{Kind: scene.OpFill, Rect: card, Color: scene.Color{R: 250, G: 250, B: 250, A: 255}, Transform: m},
+			{Kind: scene.OpPushClip, Rect: cell, Transform: m},
+			{Kind: scene.OpFill, Rect: scene.Rect{X: 30, Y: 70, W: 200, H: 40}, Color: scene.Color{B: 200, A: 255}, Transform: m},
+			{Kind: scene.OpPopClip},
+			{Kind: scene.OpPopClip},
+		}}
+		b.Build(s, func(img *scene.Image) uintptr { rasterized[version{img, img.Version()}] = true; return 1 })
+		if in := b.Instances[len(b.Instances)-1]; in.Transform1[3] != 2 || in.Clip != [4]float32{cell.X, cell.Y, cell.W, cell.H} {
+			t.Fatalf("frame %d: clip %v, mask mode %v; want the cell in the drawing's coordinates", frame, in.Clip, in.Transform1[3])
+		}
+	}
+	if len(rasterized) != 1 {
+		t.Fatalf("rasterized %d clip masks in 20 frames of the scale, want the card's once", len(rasterized))
 	}
 }
 

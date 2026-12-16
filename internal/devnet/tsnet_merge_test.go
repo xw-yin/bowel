@@ -56,6 +56,55 @@ func TestWithTsnet(t *testing.T) {
 	}
 }
 
+// A tailnet name kept out of the developer overlay's fake-ip exceptions:
+// only the node resolves it, and a public server answers NXDOMAIN
+// (issue 573: Android's built-in Tailscale reached 100.x but not *.ts.net).
+func TestWithTsnetKeepsTailnetNamesOutOfFakeIP(t *testing.T) {
+	// The catalog's Mesh scenario puts +.ts.net and +.beta.tailscale.net in
+	// Compile's fake-ip exceptions; Android compiles with nothing detected.
+	dev := Compile(Options{}, Env{})
+	if !slices.Contains(dev.FakeIPFilter, "+.ts.net") {
+		t.Fatalf("the catalog no longer makes the exceptions this guards: %v", dev.FakeIPFilter)
+	}
+	for _, ts := range []Tsnet{
+		{Hostname: "bowel-android"},
+		{Hostname: "bowel-android", Domain: "tail.example.com"},
+	} {
+		o := dev.WithTsnet(ts)
+		for _, entry := range []string{"+.ts.net", "+.beta.tailscale.net"} {
+			if slices.Contains(o.FakeIPFilter, entry) {
+				t.Errorf("%+v keeps %s in fake-ip: %v", ts, entry, o.FakeIPFilter)
+			}
+		}
+		if ts.Domain != "" && slices.Contains(o.FakeIPFilter, "+."+ts.Domain) {
+			t.Errorf("%+v keeps its own domain in fake-ip: %v", ts, o.FakeIPFilter)
+		}
+		// Other developer names keep their exceptions.
+		if !slices.Contains(o.FakeIPFilter, "+.corp") {
+			t.Errorf("%+v dropped a developer network's exception: %v", ts, o.FakeIPFilter)
+		}
+		// And the tailnet's names still go by the node.
+		if r, ok := o.Match("box.tail0acd7d.ts.net"); !ok || r.Target != TailscaleOutbound {
+			t.Errorf("%+v: ts.net goes by %+v (%v)", ts, r, ok)
+		}
+	}
+}
+
+// A developer network's own exceptions for names under a tailnet domain
+// (a user's Extra entry, say) are the node's too.
+func TestWithTsnetDropsNamesUnderTheNode(t *testing.T) {
+	dev := Compile(Options{Extra: []string{"nas.tail0acd7d.ts.net", "corp.example"}}, Env{})
+	o := dev.WithTsnet(Tsnet{Hostname: "p"})
+	for _, entry := range o.FakeIPFilter {
+		if strings.HasSuffix(strings.TrimPrefix(entry, "+."), ".ts.net") {
+			t.Errorf("%s under ts.net stays in fake-ip: %v", entry, o.FakeIPFilter)
+		}
+	}
+	if !slices.Contains(o.FakeIPFilter, "+.corp.example") {
+		t.Errorf("a name outside the tailnet lost its exception: %v", o.FakeIPFilter)
+	}
+}
+
 // With no developer overlay (turned off) the merge is the node's alone.
 func TestWithTsnetAlone(t *testing.T) {
 	ts := Tsnet{Hostname: "h"}

@@ -36,7 +36,7 @@ func TestDefaultGoesDirect(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := string(out)
-	for _, want := range []string{"- MATCH,DIRECT", "- DOMAIN-SUFFIX,corp.example,DIRECT", "- DOMAIN-SUFFIX,openai.com,AI 服务", "name: 默认", "name: 默认·自动"} {
+	for _, want := range []string{"- MATCH,DIRECT", "- DOMAIN-SUFFIX,corp.example,DIRECT", "- DOMAIN-SUFFIX,openai.com,AI 服务", "name: 默认", "name: 默认·自动", "geodata-loader: memconservative"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("config lacks %q:\n%s", want, s)
 		}
@@ -216,4 +216,56 @@ func TestGroupGoesDirectRuns(t *testing.T) {
 	users := []routes.UserRule{{Kind: routes.KindSuffix, Value: "hit.bowel-test.dev", Route: "ai"}}
 	goesBy(t, directGroup(users), users, map[string]string{
 		"api.hit.bowel-test.dev": "using AI 服务[DIRECT]", "miss.bowel-test.dev": "match Match using 默认"})
+}
+
+// TestGroupFollowsDefault: a group that follows the default route keeps its
+// rules and its name in the core, as a group holding the default route's,
+// and none of its own node groups; while the default route goes direct, it
+// holds DIRECT instead.
+func TestGroupFollowsDefault(t *testing.T) {
+	users := []routes.UserRule{{Kind: routes.KindSuffix, Value: "corp.example", Route: "ai"}}
+	for _, defDirect := range []bool{false, true} {
+		var p routes.Plan
+		p.ChangePolicy("ai", func(q *routes.Policy) { q.Follow = true })
+		p.ChangePolicy(routes.Default, func(q *routes.Policy) { q.Direct = defDirect })
+		out, err := BuildConfig(Input{Routes: routes.Build(p, users), UserRules: users, Mode: "rule", MixedPort: 7899, ProbePort: 7900, TestURL: "x",
+			Orders: map[string][]string{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cfg struct {
+			Groups []struct {
+				Name, Type string
+				Proxies    []string
+			} `yaml:"proxy-groups"`
+			Rules []string
+		}
+		if err := yaml.Unmarshal(out, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"默认"}
+		if defDirect {
+			want = []string{"DIRECT"}
+		}
+		found := false
+		for _, g := range cfg.Groups {
+			if strings.HasPrefix(g.Name, "AI 服务·") {
+				t.Errorf("default direct %v: a node group of a group that follows: %+v", defDirect, g)
+			}
+			if g.Name == "AI 服务" {
+				found = true
+				if g.Type != "select" || !slices.Equal(g.Proxies, want) {
+					t.Errorf("default direct %v: its group: %+v", defDirect, g)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("default direct %v: no group of its own: %+v", defDirect, cfg.Groups)
+		}
+		for _, w := range []string{"DOMAIN-SUFFIX,corp.example,AI 服务", "DOMAIN-SUFFIX,openai.com,AI 服务"} {
+			if !slices.Contains(cfg.Rules, w) {
+				t.Errorf("default direct %v: rules lack %q", defDirect, w)
+			}
+		}
+	}
 }

@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/oboo/moho/internal/i18n"
@@ -182,10 +183,10 @@ func stressLogs(n int) []LogLine {
 func stressUI() *UI {
 	fontsOnce.Do(registerFonts)
 	u := newUI(nil)
-	u.snap = stressFixture()
+	u.snap.Set(stressFixture())
 	for i := 0; i < 90; i++ {
 		t := stressTick(i)
-		u.tick = t
+		u.tick.Set(t)
 		u.home.pushTick(t)
 	}
 	return u
@@ -211,8 +212,9 @@ var fontSizes = []float32{10, 10.5, 11, 11.5, 12, 12.5, 13, 13.5, 14, 15, 16, 17
 func cutText(text string, box ui.Rect) (bool, float32) {
 	plausible, need := false, float32(0)
 	for _, s := range fontSizes {
-		f := ui.Font{Family: sans, Size: s, Weight: 400}
-		w1, lh := ui.ShapeText(text, f, 0).Size()
+		f := style.Of(style.Font(sans), style.FontSize(s), style.FontWeight(400))
+		one := ui.ShapeText(text, f, 0)
+		w1, lh := one.Width, one.Height
 		if lh > box.H+2 {
 			break
 		}
@@ -228,7 +230,7 @@ func cutText(text string, box ui.Rect) (bool, float32) {
 				need = w1
 				continue
 			}
-			if _, h := ui.ShapeText(text, f, box.W+3).Size(); h <= box.H+2 {
+			if h := ui.ShapeText(text, f, box.W+3).Height; h <= box.H+2 {
 				return false, 0
 			}
 		}
@@ -254,7 +256,7 @@ func holdsOther(labs []lab, i int) bool {
 // shownText: the label is a text's own words, not a control's name for
 // assistive technology, as a switch's.
 func shownText(tt *ui.Tester, s string) bool {
-	a, ok := tt.Access(s)
+	a, ok := tt.AccessNamed(s)
 	return !ok || a.Role == ui.RoleText || a.Role == ui.RoleHeading || a.Role == ui.RoleGroup
 }
 
@@ -364,7 +366,7 @@ func TestActivityEveryLanguage(t *testing.T) {
 	defer i18n.Set("zh")
 	for _, lang := range i18n.Languages {
 		i18n.Set(lang)
-		u := actUI()
+		u := actUI(t)
 		tt := ui.NewTester(u.view, 1060, 760)
 		tt.Advance(time.Second)
 		if n := len(u.actFiltered()); n != 13 {
@@ -418,33 +420,37 @@ func TestStress(t *testing.T) {
 
 func stressHome(r *stressReport, tag string, w, h int) {
 	u := stressUI()
-	u.snap.State = StateDegraded
-	u.snap.Issue = &Issue{Level: "warn", Text: i18n.T("3 个节点连续失败，默认路由已自动切换到备用节点", "3 nodes keep failing; the default route switched to a backup node by itself"),
-		Detail: strings.Repeat("detail ", 30), Action: "activity", Label: i18n.T("查看日志", "Show log")}
-	tt := ui.NewTester(u.view, w, h)
+	u.editSnap(func(s *Snapshot) { s.State = StateDegraded })
+	u.editSnap(func(s *Snapshot) {
+		s.Issue = &Issue{Level: "warn", Text: i18n.T("3 个节点连续失败，默认路由已自动切换到备用节点", "3 nodes keep failing; the default route switched to a backup node by itself"),
+			Detail: strings.Repeat("detail ", 30), Action: "activity", Label: i18n.T("查看日志", "Show log")}
+	})
+	tt := ui.NewTester(u.view, float32(w), float32(h))
 	tt.Advance(time.Second)
 	r.snap(tt, "home-"+tag, w, h)
 	for _, id := range []string{"hero", "takeover", "map", "routes", "apps", "traffic"} {
-		u.home.x, u.home.sub = id, ""
+		u.home.x.Set(id)
+		u.home.sub.Set("")
 		tt.Frame()
 		tt.Advance(2 * time.Second)
 		r.snap(tt, "home-x-"+id+"-"+tag, w, h)
 	}
 	// The node picker with 400 nodes: scroll to the end, the last node
 	// must show and take a click.
-	u.home.x, u.home.sub = "routes", "ai"
+	u.home.x.Set("routes")
+	u.home.sub.Set("ai")
 	tt.Frame()
 	tt.Advance(2 * time.Second)
 	r.snap(tt, "home-x-routes-ai-"+tag, w, h)
 	// The picker ranks nodes by latency: its last row is the last of that.
-	ranked := slices.Clone(u.snap.Nodes)
+	ranked := slices.Clone(u.snap.Peek().Nodes)
 	sort.SliceStable(ranked, func(i, j int) bool { return rankOf(ranked[i]) < rankOf(ranked[j]) })
 	last := ranked[len(ranked)-1].Display
 	// Wheel over the list just under its toolbar: a node's name may be
 	// the exit's too, and then Find lands on the header instead.
 	if box, ok := tt.Find(i18n.T("测速", "Test")); ok {
 		for i := 0; i < 400 && !visible(tt, last, w, h); i++ {
-			tt.Wheel(box.X-120, box.Y+box.H+80, 0, 120) // under a row's height of the shortest list
+			tt.Scroll(ui.Point{X: box.X - 120, Y: box.Y + box.H + 80}, 0, 120) // under a row's height of the shortest list
 			tt.Advance(100 * time.Millisecond)
 		}
 	}
@@ -460,8 +466,8 @@ func stressHome(r *stressReport, tag string, w, h int) {
 		tt.CloseMenu()
 	}
 	// Off: the board's headline and its button.
-	u.home.x = ""
-	u.snap.Takeover.On, u.snap.State, u.snap.Issue = false, StateOff, nil
+	u.home.x.Set("")
+	u.editSnap(func(s *Snapshot) { s.Takeover.On, s.State, s.Issue = false, StateOff, nil })
 	tt.Frame()
 	tt.Advance(2 * time.Second)
 	r.snap(tt, "home-off-"+tag, w, h)
@@ -469,8 +475,8 @@ func stressHome(r *stressReport, tag string, w, h int) {
 	for _, pg := range pages {
 		if err := tt.Click(i18n.T(pg.zh, pg.en)); err != nil {
 			r.fail("tabs-"+tag, "tab %s: %v", pg.id, err)
-		} else if tt.Frame(); u.page != pg.id {
-			r.fail("tabs-"+tag, "tab %s shows %s", pg.id, u.page)
+		} else if tt.Frame(); u.page.Peek() != pg.id {
+			r.fail("tabs-"+tag, "tab %s shows %s", pg.id, u.page.Peek())
 		}
 	}
 }
@@ -483,12 +489,12 @@ func visible(tt *ui.Tester, s string, w, h int) bool {
 
 func stressActivity(r *stressReport, tag string, w, h int) {
 	u := stressUI()
-	u.page = "activity"
+	u.page.Set("activity")
 	u.act.apply(stressConns(3000), stressLogs(5000))
-	tt := ui.NewTester(u.view, w, h)
+	tt := ui.NewTester(u.view, float32(w), float32(h))
 	tt.Advance(time.Second)
 	r.snap(tt, "activity-"+tag, w, h)
-	u.act.status = slices.Index(actStatuses, "all")
+	u.act.status.Set(slices.Index(actStatuses, "all"))
 	tt.Frame()
 	tt.Advance(time.Second)
 	r.snap(tt, "activity-all-"+tag, w, h)
@@ -498,7 +504,7 @@ func stressActivity(r *stressReport, tag string, w, h int) {
 	firstHost := rows[0].Host
 	if box, ok := findPart(tt, firstHost); ok {
 		for i := 0; i < 2000 && !visiblePart(tt, lastHost, h); i++ {
-			tt.Wheel(box.X+box.W/2, box.Y+box.H/2, 0, 2000)
+			tt.Scroll(ui.Point{X: box.X + box.W/2, Y: box.Y + box.H/2}, 0, 2000)
 			tt.Advance(50 * time.Millisecond)
 		}
 	}
@@ -507,22 +513,22 @@ func stressActivity(r *stressReport, tag string, w, h int) {
 	} else {
 		r.snap(tt, "activity-end-"+tag, w, h)
 		b, _ := findPart(tt, lastHost)
-		tt.ClickAt(b.X+b.W/2, b.Y+b.H/2)
+		tt.ClickAt(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
 		tt.Advance(time.Second)
-		if u.act.open == "" {
+		if u.act.open.Peek() == "" {
 			r.fail("activity-end-"+tag, "clicking the last row opens no detail")
 		} else if !visible(tt, i18n.T("网络", "Network"), w, h) {
 			r.fail("activity-detail-"+tag, "the last row's detail opens out of sight")
 		}
 		r.snap(tt, "activity-detail-"+tag, w, h)
 	}
-	u.act.open = ""
-	u.act.status = 2 // failed: long errors
+	u.act.open.Set("")
+	u.act.status.Set(2) // failed: long errors
 	tt.Frame()
 	tt.Advance(time.Second)
 	r.snap(tt, "activity-failed-"+tag, w, h)
 	// Logs, 5000 lines, some one long word.
-	u.act.logTab = true
+	u.act.showLogs()
 	tt.Frame()
 	tt.Advance(time.Second)
 	r.snap(tt, "activity-logs-"+tag, w, h)
@@ -535,16 +541,16 @@ func visiblePart(tt *ui.Tester, s string, h int) bool {
 
 func stressProviders(r *stressReport, tag string, w, h int) {
 	u := stressUI()
-	u.page = "providers"
-	tt := ui.NewTester(u.view, w, h)
+	u.page.Set("providers")
+	tt := ui.NewTester(u.view, float32(w), float32(h))
 	tt.Advance(time.Second)
 	r.snap(tt, "providers-"+tag, w, h)
 	// The last of 40 providers: reachable, and it opens.
-	last := u.snap.Providers[len(u.snap.Providers)-1]
-	first := u.snap.Providers[0]
+	last := u.snap.Peek().Providers[len(u.snap.Peek().Providers)-1]
+	first := u.snap.Peek().Providers[0]
 	if box, ok := tt.Find(first.Name); ok {
 		for i := 0; i < 200 && !visible(tt, last.Name, w, h); i++ {
-			tt.Wheel(box.X+box.W/2, box.Y+box.H/2, 0, 600)
+			tt.Scroll(ui.Point{X: box.X + box.W/2, Y: box.Y + box.H/2}, 0, 600)
 			tt.Advance(100 * time.Millisecond)
 		}
 	}
@@ -554,13 +560,13 @@ func stressProviders(r *stressReport, tag string, w, h int) {
 		r.snap(tt, "providers-end-"+tag, w, h)
 	}
 	// One with many nodes opened.
-	u.prov.open = "a"
+	u.prov.open.Set("a")
 	tt.Frame()
 	tt.Advance(time.Second)
 	r.snap(tt, "providers-open-"+tag, w, h)
 	// The add bar with a long paste.
-	u.prov.open = ""
-	u.prov.input = strings.Repeat("vmess://eyJhZGQiOiJ2ZXJ5LWxvbmctaG9zdC5leGFtcGxlLmNvbSJ9\n", 30)
+	u.prov.open.Set("")
+	u.prov.input.Set(strings.Repeat("vmess://eyJhZGQiOiJ2ZXJ5LWxvbmctaG9zdC5leGFtcGxlLmNvbSJ9\n", 30))
 	tt.Frame()
 	tt.Advance(time.Second)
 	r.snap(tt, "providers-add-"+tag, w, h)
@@ -568,7 +574,7 @@ func stressProviders(r *stressReport, tag string, w, h int) {
 
 func stressSettings(r *stressReport, tag string, w, h int) {
 	u := stressUI()
-	tt := ui.NewTester(u.settingsView, w, h)
+	tt := ui.NewTester(u.settingsView, float32(w), float32(h))
 	tt.Advance(time.Second)
 	for _, sec := range settingsSections {
 		if err := tt.Click(sec.name()); err != nil {
@@ -577,7 +583,7 @@ func stressSettings(r *stressReport, tag string, w, h int) {
 		}
 		tt.Frame()
 		tt.Advance(500 * time.Millisecond)
-		if u.set.section != sec.id {
+		if u.set.section.Peek() != sec.id {
 			r.fail("settings-"+tag, "clicking %s chose %q", sec.name(), u.set.section)
 		}
 		r.snap(tt, "settings-"+sec.id+"-"+tag, w, h)
@@ -586,9 +592,11 @@ func stressSettings(r *stressReport, tag string, w, h int) {
 
 func stressPanel(r *stressReport, tag string, h int) {
 	u := stressUI()
-	u.snap.State = StateDegraded
-	u.snap.Issue = &Issue{Level: "warn", Text: i18n.T("3 个节点连续失败，默认路由已自动切换到备用节点", "3 nodes keep failing; the default route switched to a backup node by itself"), Action: "activity", Label: i18n.T("查看日志", "Show log")}
-	tt := ui.NewTester(u.panelView, panelWidth, h)
+	u.editSnap(func(s *Snapshot) { s.State = StateDegraded })
+	u.editSnap(func(s *Snapshot) {
+		s.Issue = &Issue{Level: "warn", Text: i18n.T("3 个节点连续失败，默认路由已自动切换到备用节点", "3 nodes keep failing; the default route switched to a backup node by itself"), Action: "activity", Label: i18n.T("查看日志", "Show log")}
+	})
+	tt := ui.NewTester(u.panelView, panelWidth, float32(h))
 	tt.Advance(time.Second)
 	r.snap(tt, "panel-"+tag, panelWidth, h)
 }

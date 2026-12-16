@@ -15,17 +15,21 @@ import (
 
 func TestProviderShareQR(t *testing.T) {
 	const sub = "https://sub.example-a.com/api/v1/client/subscribe?token=abc"
-	u := providersUIFixture()
+	var pv *ui.Memo[ProviderView]
+	u, tt := provParts(t, 1060, 760, func(u *UI, p *pal) {
+		pv = ui.NewMemoFunc(u.provCur, provSame[ProviderView])
+		ui.Dynamic(func() { u.provActions(p, pv.Get(), false) })
+		u.provShareDialog(p)
+	})
 	u.prov.share = func(id string) (string, error) { return sub, nil }
-	u.prov.open = "a"
-	tt := ui.NewTesterWith(u.view, 1060, 760, ui.TesterOptions{})
-	tt.Advance(time.Second)
+	u.prov.open.Set("a")
+	tt.Frame()
 	// 更多 › 分享 opens the code and the link, to copy or save.
-	choose(t, tt, "更多", "分享")
+	provChoose(t, tt, "更多", "分享")
 	tt.Advance(time.Second)
 	shot(t, tt, "providers-share")
-	if !u.prov.shareOpen || u.prov.shareCode == nil || !tt.HasText(sub) || !tt.HasText("存储图片…") {
-		t.Fatalf("share dialog: open=%v %q", u.prov.shareOpen, tt.Texts())
+	if !u.prov.shareOpen.Peek() || u.prov.shareCode == nil || !tt.HasText(sub) || !tt.HasText("存储图片…") {
+		t.Fatalf("share dialog: open=%v %q", u.prov.shareOpen.Peek(), tt.Texts())
 	}
 	if err := tt.Click("复制订阅链接"); err != nil {
 		t.Fatal(err)
@@ -42,43 +46,72 @@ func TestProviderShareQR(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
-	if u.prov.shareOpen || u.prov.shareText != "" {
+	if u.prov.shareOpen.Peek() || u.prov.shareText != "" {
 		t.Errorf("share dialog did not close and forget the link")
 	}
 
 	// A local file has neither.
-	u.prov.open = "d"
-	for i, pv := range u.snap.Providers {
-		if pv.ID == "d" {
-			u.snap.Providers[i].Kind = "file"
+	u.prov.open.Set("d")
+	u.editSnap(func(s *Snapshot) {
+		for i, pv := range s.Providers {
+			if pv.ID == "d" {
+				s.Providers[i].Kind = "file"
+			}
 		}
-	}
+	})
 	tt.Frame()
 	tt.Advance(time.Second)
-	if m := menuItems(t, tt, "更多"); slices.Contains(m, "分享") || !slices.Contains(m, "删除") {
+	if m := provMenu(t, tt, "更多"); slices.Contains(m, "分享") || !slices.Contains(m, "删除") {
 		t.Errorf("a file offers 分享: %q", m)
 	}
+	noUntracked(t, tt)
+}
+
+// provMenu is the items of button's menu, which it opens and shuts.
+func provMenu(t *testing.T, tt *ui.Tester, button string) []string {
+	t.Helper()
+	if err := tt.Click(button); err != nil {
+		t.Fatalf("no %q: %v: %q", button, err, tt.Texts())
+	}
+	tt.Frame()
+	m := tt.Menu()
+	if m == nil {
+		t.Fatalf("%q opened no menu", button)
+	}
+	tt.CloseMenu()
+	tt.Frame()
+	return m
+}
+
+// provChoose opens button's menu and chooses path in it.
+func provChoose(t *testing.T, tt *ui.Tester, button string, path ...string) {
+	t.Helper()
+	if err := tt.Click(button); err != nil {
+		t.Fatalf("no %q: %v: %q", button, err, tt.Texts())
+	}
+	tt.Frame()
+	if err := tt.ChooseMenuItem(path...); err != nil {
+		t.Fatalf("%q: %v: %q", button, err, tt.Menu())
+	}
+	tt.Frame()
 }
 
 func TestProviderScanMenu(t *testing.T) {
-	u := providersUIFixture()
-	tt := ui.NewTesterWith(u.view, 1060, 760, ui.TesterOptions{})
-	tt.Advance(time.Second)
-	openMenu(t, tt, "扫码")
-	shot(t, tt, "providers-scan-menu")
+	u, tt := provParts(t, 1060, 760, func(u *UI, p *pal) { u.provAddBar(p) })
+	m := provMenu(t, tt, "扫码")
 	for _, s := range []string{"用摄像头扫描", "扫描屏幕上的二维码", "从图片读取…", "从剪贴板里的图片读取"} {
-		if !slices.Contains(tt.Menu(), s) {
-			t.Errorf("scan menu lacks %q: %q", s, tt.Menu())
+		if !slices.Contains(m, s) {
+			t.Errorf("scan menu lacks %q: %q", s, m)
 		}
 	}
 	// A code read fills the add bar, to be checked before 添加.
-	tt.CloseMenu()
 	u.provQRRead("trojan://pw@hk.example.com:443#香港")
 	tt.Frame() // as the window's Update does
 	tt.Advance(time.Second)
-	if u.prov.input == "" || !tt.HasText("节点链接") {
-		t.Errorf("add bar after a read: %q %q", u.prov.input, tt.Texts())
+	if in := u.prov.input.Peek(); in == "" || !tt.HasText("节点链接") {
+		t.Errorf("add bar after a read: %q %q", in, tt.Texts())
 	}
+	noUntracked(t, tt)
 }
 
 // TestScreenSpots puts codes read off the screen's captures on their
@@ -110,16 +143,17 @@ func TestScreenSpots(t *testing.T) {
 
 // TestQRHintView frames a code with what became of it.
 func TestQRHintView(t *testing.T) {
-	u := providersUIFixture()
+	u := snapUI()
 	for _, c := range []struct {
 		ok   bool
 		word string
 	}{{true, "已读取这个二维码"}, {false, "读到了，但不是节点二维码"}} {
-		h := &qrHint{spots: qrSpots{Display: mygo.Rectangle{Width: 1200, Height: 800}, Rects: []mygo.Rectangle{{X: 500, Y: 20, Width: 200, Height: 200}}}, ok: c.ok, shown: true}
-		tt := ui.NewTesterWith(func(cx *ui.Context) { u.qrHintView(cx, h) }, 1200, 800, ui.TesterOptions{})
+		h := &qrHint{spots: qrSpots{Display: mygo.Rectangle{Width: 1200, Height: 800}, Rects: []mygo.Rectangle{{X: 500, Y: 20, Width: 200, Height: 200}}}, ok: c.ok, shown: ui.NewSignal(true)}
+		tt := ui.NewTesterWith(func() { u.qrHintView(h) }, 1200, 800, ui.TesterOptions{})
 		tt.Advance(time.Second)
 		if !tt.HasText(c.word) {
 			t.Errorf("ok=%v: no %q", c.ok, c.word)
 		}
+		noUntracked(t, tt)
 	}
 }

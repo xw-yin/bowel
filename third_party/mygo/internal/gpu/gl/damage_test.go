@@ -11,10 +11,10 @@ import (
 )
 
 // TestPartialFramesMatchWhole draws random scenes changing a little at a
-// time into a framebuffer that keeps what was drawn, as a GtkGLArea's,
+// time into a framebuffer that keeps what was drawn, as a canvas's,
 // each frame only where it changed, and requires the bytes of each frame
 // drawn whole, over an opaque color and a translucent one. Now and then
-// the framebuffer loses what it held, as GTK makes the area's buffers
+// the framebuffer loses what it held, as when its buffers are made
 // anew, which Invalidate tells.
 func TestPartialFramesMatchWhole(t *testing.T) {
 	seeds := uint64(12)
@@ -59,7 +59,7 @@ func TestPartialFramesMatchWhole(t *testing.T) {
 						what = m.Change(s)
 					}
 					if step%11 == 10 {
-						// GTK made the buffers anew: what they hold is undefined.
+						// The buffers were made anew: what they hold is undefined.
 						glBindFramebuffer(glFramebuffer, uint32(outer))
 						glClearColor(1, 0, 1, 1)
 						glClear(glColorBufferBit)
@@ -97,6 +97,87 @@ func TestPartialFramesMatchWhole(t *testing.T) {
 			}
 			if partial < frames/3 {
 				t.Errorf("%d frames of %d drawn in part", partial, frames)
+			}
+		})
+	}
+}
+
+// Draw a page change followed by a bottom bar animation into a rotating
+// set of buffers. Every presented buffer must match a full redraw, even
+// when the only damage since the previous presentation is in the bar.
+func TestPartialWindowBufferAge(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		buffers int
+		age     int
+	}{{"preserved", 1, 1}, {"double", 2, 2}, {"triple", 3, 3}, {"unknown", 2, 0}} {
+		t.Run(tc.name, func(t *testing.T) {
+			const w, h = 128, 96
+			read := offscreen(t, false, w, h)
+			var reference int32
+			glGetIntegerv(glFramebufferBinding, &reference)
+			var buffers []uint32
+			for range tc.buffers {
+				tex := newTexture(glRGBA8, glRGBA, w, h, nil, 0)
+				var fb uint32
+				glGenFramebuffers(1, &fb)
+				glBindFramebuffer(glFramebuffer, fb)
+				glFramebufferTexture2D(glFramebuffer, glColorAttachment0, glTexture2D, tex, 0)
+				glClearColor(1, 0, 1, 1)
+				glClear(glColorBufferBit)
+				defer glDeleteTextures(1, &tex)
+				defer glDeleteFramebuffers(1, &fb)
+				buffers = append(buffers, fb)
+			}
+			r, err := New()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Release()
+			r.Partial = true
+			var age int
+			r.BufferAge = func() int { return age }
+			whole, err := New()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer whole.Release()
+			s := &scene.Scene{Width: w, Height: h, Clear: scene.Color{A: 255}, Ops: []scene.Op{
+				{Kind: scene.OpFill, Rect: scene.Rect{X: 8, Y: 4, W: 60, H: 48}, Color: scene.Color{R: 200, A: 255}},
+				{Kind: scene.OpFill, Rect: scene.Rect{X: 4, Y: 80, W: 16, H: 8}, Color: scene.Color{G: 200, A: 255}},
+			}}
+			// Before the switch each buffer already shows the old page.
+			for _, fb := range buffers {
+				glBindFramebuffer(glFramebuffer, fb)
+				if err := whole.Render(s); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for frame := range 3*tc.buffers + 2 {
+				if frame == 1 {
+					s.Ops[0].Color = scene.Color{B: 230, A: 255}
+				}
+				if frame > 0 {
+					s.Ops[1].Rect.X += 2
+				}
+				if frame > 0 {
+					age = tc.age
+				}
+				glBindFramebuffer(glFramebuffer, buffers[frame%tc.buffers])
+				if err := r.Render(s); err != nil {
+					t.Fatal(err)
+				}
+				got := read()
+				glBindFramebuffer(glFramebuffer, uint32(reference))
+				if err := whole.Render(s); err != nil {
+					t.Fatal(err)
+				}
+				if !bytes.Equal(got, read()) {
+					t.Fatalf("frame %d age %d differs from full redraw", frame, age)
+				}
+				if want := age > 0; frame > tc.buffers+1 && (r.redrew == redrewPart) != want {
+					t.Fatalf("frame %d age %d drawn in part: %v, want %v", frame, age, !want, want)
+				}
 			}
 		})
 	}

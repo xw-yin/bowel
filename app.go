@@ -153,6 +153,7 @@ type App struct {
 	you         *locate.Result
 	lastNode    map[string]string // route id → node, to notice automatic switches
 	switched    *switchNote
+	journal     journal // 最近事件 (app_notes.go)
 	shareDay    string
 	routeBytes  map[string]int64 // today's download per route id
 	groupSeen   map[string]int64 // the monitor's GroupBytes when last added in
@@ -172,6 +173,12 @@ type App struct {
 	// winShown is whether the main window is shown, kept from its events
 	// for goroutines that may not wait on the main thread to ask.
 	winShown atomic.Bool
+	// trayTrim releases baked canvases and trims process memory after all
+	// desktop windows stay hidden in the tray for trayTrimAfter.
+	trayTrim *time.Timer
+	// showGen counts calls to showWindow, so a prompt does not hide a
+	// window the user brought back while it waited for an answer.
+	showGen atomic.Uint64
 	// away is whether a phone's app is in the background (app_android.go):
 	// its frames stop there, and so do the polls only the window needs,
 	// while the VPN keeps the process running. Never set on desktops.
@@ -234,6 +241,7 @@ func newApp() (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	ps.SetUserAgent(st.Get().SubscriptionUserAgent)
 	sets, err := ruleset.Open(storeDir(data, "rulesets", runtime.GOOS))
 	if err != nil {
 		return nil, err
@@ -298,6 +306,8 @@ func newApp() (*App, error) {
 	a.revive = &reviver{state: func() core.State { return cm.Status().State }, quitting: a.isQuitting, apply: a.applyConfig, sleep: time.Sleep}
 	cm.OnStatus = func(s core.Status) { a.onCoreStatus(s) }
 	cm.OnListenError = func() { a.emit() }
+	cm.ProbeTurn = a.loc.Hold
+	cm.OnLoaded = func() { go a.coreLoaded() }
 	cm.OnLog = a.mon.Feed // the log of a core Spawn started: see onCoreStatus
 	a.mon.OnTick(a.onTick)
 	return a, nil
@@ -311,10 +321,11 @@ func newApp() (*App, error) {
 // environment and none of the app's, so there the files live inside the
 // core's directory, and what an earlier version kept beside it is moved
 // in once. A move that fails (a file in use) leaves the files where they
-// were, for the next start to try again.
+// were, for the next start to try again. On iOS the core runs in the VPN's
+// tunnel, which the app can't give an environment either (app_ios.go).
 func storeDir(data, name, goos string) string {
 	old := filepath.Join(data, name)
-	if goos != "windows" {
+	if goos != "windows" && goos != "ios" {
 		return old
 	}
 	dir := filepath.Join(data, "core", name)
@@ -427,7 +438,7 @@ func (a *App) start() {
 	a.upd.notify = a.emit
 	a.loadUpdateOutcome(mygo.App.Version())
 	a.openWindow()
-	if !onAndroid { // a phone has no tray: mygo would only log that it can't
+	if desktopServices() { // a phone has no tray: mygo would only log that it can't
 		a.setupTray()
 	}
 	a.startHotkey()
@@ -461,7 +472,7 @@ func (a *App) openWindow() {
 	// Before the window, so that its first frame already knows what there
 	// is: nothing to list opens on the first-run screen.
 	u.setSnapshot(a.snapshot())
-	u.setup.on = len(u.snap.Providers) == 0
+	u.setup.on.Set(len(u.snap.Peek().Providers) == 0)
 	win := mygo.NewWindow(mygo.WindowOptions{
 		Title: "Bowel", Width: 1060, Height: 760, MinWidth: 960, MinHeight: 660,
 		TitleBarStyle: mygo.TitleBarHidden, StateKey: "main",
@@ -498,13 +509,73 @@ func (a *App) openWindow() {
 	})
 	// The Dock icon is there while a window is: hidden, Moho lives in
 	// the menu bar alone.
-	win.OnShow(func() { a.winShown.Store(true); a.mon.Wake(); a.syncDock() })
-	win.OnHide(func() { a.winShown.Store(false); a.syncDock() })
-	a.winShown.Store(!(a.settings.Get().StartHidden && mygo.App.WasOpenedAtLogin()))
+	win.OnShow(func() { a.winShown.Store(true); a.cancelTrayTrim(); a.mon.Wake(); a.syncDock() })
+	win.OnHide(func() { a.winShown.Store(false); a.armTrayTrim(); a.syncDock() })
+	startHidden := a.settings.Get().StartHidden && mygo.App.WasOpenedAtLogin()
+	a.winShown.Store(!startHidden)
 	a.mu.Lock()
 	a.win = win
 	a.mu.Unlock()
+	if startHidden {
+		a.armTrayTrim()
+	}
 	a.syncDock()
+}
+
+// trayTrimAfter is how long all desktop windows stay hidden in the tray
+// before Bowel drops baked skin canvases and trims OS memory. Runs shortly
+// after MyGo's hidden GPU/atlas reclaim (5 s) so freed buffers are returned
+// together in one pass.
+var trayTrimAfter = 6 * time.Second
+
+func (a *App) armTrayTrim() {
+	a.mu.Lock()
+	if a.trayTrim != nil {
+		a.trayTrim.Stop()
+	}
+	a.trayTrim = time.AfterFunc(trayTrimAfter, a.runTrayTrim)
+	a.mu.Unlock()
+}
+
+func (a *App) cancelTrayTrim() {
+	a.mu.Lock()
+	if a.trayTrim != nil {
+		a.trayTrim.Stop()
+		a.trayTrim = nil
+	}
+	a.mu.Unlock()
+}
+
+func (a *App) runTrayTrim() {
+	if a.winShown.Load() {
+		return
+	}
+	a.mu.Lock()
+	win, u, q := a.win, a.ui, a.quitting
+	a.trayTrim = nil
+	a.mu.Unlock()
+	if q || a.winShown.Load() {
+		return
+	}
+	if u != nil && (u.set.win.Load() != nil || u.clog.win.Load() != nil) {
+		return
+	}
+	if win != nil {
+		done := make(chan struct{})
+		win.Update(func() {
+			defer close(done)
+			if !a.winShown.Load() {
+				clearBakes()
+			}
+		})
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+		}
+	}
+	if !a.winShown.Load() {
+		trimProcessMemory()
+	}
 }
 
 // syncDock shows the Dock icon while the main or settings window is
@@ -529,20 +600,45 @@ func (a *App) syncDock() {
 	}
 }
 
+// promptWindow is the part of the main window showing and tunPrompt need.
+// Tests use a fake so they need no native window or running MyGo loop.
+type promptWindow interface {
+	Show()
+	Focus()
+	Hide()
+	IsVisible() bool
+	IsMinimized() bool
+	FlashFrame(bool)
+	NativeHandle() uintptr
+}
+
 func (a *App) showWindow() {
 	a.mu.Lock()
 	win := a.win
 	a.mu.Unlock()
-	// Back in the Dock before the window shows, so it comes to the front
-	// with the menu bar.
-	if runtime.GOOS == "darwin" {
-		mygo.App.Dock.Show()
+	var w promptWindow
+	if win != nil {
+		w = win
 	}
+	a.showMainWindow(w, func() {
+		// Back in the Dock before the window shows, so it comes to the
+		// front with the menu bar.
+		if runtime.GOOS == "darwin" {
+			mygo.App.Dock.Show()
+		}
+	}, mygo.App.Focus)
+}
+
+// showMainWindow is the shared reopen operation. Its app-level hooks are
+// parameters so tests can use a fake window without a running MyGo loop.
+func (a *App) showMainWindow(win promptWindow, dock, focus func()) {
+	a.showGen.Add(1)
+	dock()
 	if win != nil {
 		win.Show()
 		win.Focus()
 	}
-	mygo.App.Focus()
+	focus()
 }
 
 // onSecondInstance runs when bowel is started again while it runs: the
@@ -578,7 +674,7 @@ func (a *App) pollEvery() time.Duration {
 		return time.Second
 	}
 	// A phone has no menu bar to show the rates in.
-	if st := a.settings.Get(); !onAndroid && st.TraySpeed && (a.takeoverOn(st) || trafficNow(a.tick())) {
+	if st := a.settings.Get(); desktopServices() && st.TraySpeed && (a.takeoverOn(st) || trafficNow(a.tick())) {
 		return traySpeedEvery
 	}
 	return 5 * time.Second
@@ -693,19 +789,30 @@ func (a *App) refresh() {
 	}
 	if c, err := a.core.Client(); err == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		px, err := c.Proxies(ctx)
+		px, err := a.core.Groups(ctx)
+		// While the core loads a config its groups wait (Groups), and its
+		// providers say what has not come down yet.
+		loading := errors.Is(err, core.ErrLoading)
+		if loading {
+			err = nil
+		}
 		// /proxies has the groups only. The nodes, and so their tests, are
 		// in the providers' lists: read them when the names change or some
 		// seconds on, since a big subscription makes a long answer.
 		sig := nodeSig(px)
 		a.mu.Lock()
-		nodes, known, stale := a.provNodes, a.nodeProxies, sig != a.nodesSig || time.Since(a.nodesAt) > nodesEvery
+		nodes, known, stale := a.provNodes, a.nodeProxies, loading || sig != a.nodesSig || time.Since(a.nodesAt) > nodesEvery
 		homes := a.nodeHome
 		waiting := a.impWaiting
 		a.mu.Unlock()
 		if err == nil && stale {
 			var pp map[string]mihomo.ProxyProvider
-			if pp, err = c.ProxyProviders(ctx); err == nil {
+			if loading {
+				pp, err = sourceProviders(ctx, c, a.importedNow())
+			} else {
+				pp, err = a.core.Providers(ctx)
+			}
+			if err == nil {
 				nodes, known, homes = map[string][]string{}, map[string]mihomo.Proxy{}, map[string]string{}
 				im := a.importedNow()
 				waiting = importedWaiting{}
@@ -736,11 +843,18 @@ func (a *App) refresh() {
 						homes[n.Name] = name
 					}
 				}
-				a.carry.Fill(known)
+				if !loading {
+					a.carry.Fill(known)
+				}
 			}
 		}
 		cancel()
-		if err == nil {
+		if err == nil && loading {
+			a.mu.Lock()
+			slices.Sort(waiting.subs)
+			a.impWaiting = waiting
+			a.mu.Unlock()
+		} else if err == nil {
 			addNodes(px, known)
 			a.refused.Note(px)
 			a.mu.Lock()
@@ -758,8 +872,67 @@ func (a *App) refresh() {
 				a.keepMeasured()
 			}
 		}
+	} else if onIOS && a.core.Status().State == core.Stopped {
+		a.listFileNodes()
 	}
+	a.noteChanges()
 	a.emit()
+}
+
+// sourceProviders are the subscriptions of the config in use, im, each read
+// by its name: the core's list of all its providers has the one it makes
+// for GLOBAL, whose groups would pick their node as they are read, and
+// while it loads a config that must wait (core.Manager.Groups).
+func sourceProviders(ctx context.Context, c *mihomo.Client, im *core.Imported) (map[string]mihomo.ProxyProvider, error) {
+	pp := map[string]mihomo.ProxyProvider{}
+	if im == nil {
+		return pp, nil
+	}
+	for _, name := range im.ProviderNames() {
+		p, err := c.ProxyProvider(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		pp[name] = p
+	}
+	return pp, nil
+}
+
+// listFileNodes lists the nodes as the enabled providers' files have them,
+// by the names the core gives them (core.NodeSep), while no core runs to
+// list them: on iOS with the VPN off (core.ErrIdle), where every source
+// said 0 节点 and 主控 还没有节点. What only a running core knows of a node
+// (its kind, its tests, which a group has chosen) is not there. The files
+// are read again when the providers change, not at every refresh.
+func (a *App) listFileNodes() {
+	list := a.providers.List()
+	h := fnv.New64a()
+	for _, p := range list {
+		fmt.Fprintf(h, "%s\x00%v\x00%d\x00%d\x00", p.ID, p.Enabled, p.UpdatedAt.UnixNano(), len(p.Hidden))
+	}
+	sig := h.Sum64()
+	a.mu.Lock()
+	same := a.proxies != nil && a.nodesSig == sig
+	a.mu.Unlock()
+	if same {
+		return
+	}
+	nodes, known := map[string][]string{}, map[string]mihomo.Proxy{}
+	for _, p := range list {
+		if !p.Enabled {
+			continue
+		}
+		for _, n := range a.providers.Names(p.ID) {
+			full := n + core.NodeSep + p.ID
+			nodes[p.ID] = append(nodes[p.ID], full)
+			known[full] = mihomo.Proxy{Name: full}
+		}
+	}
+	a.mu.Lock()
+	// The zero time: a core that comes up lists its own at once.
+	a.proxies, a.provNodes, a.nodeProxies, a.nodeHome = maps.Clone(known), nodes, known, map[string]string{}
+	a.nodesSig, a.nodesAt = sig, time.Time{}
+	a.mu.Unlock()
 }
 
 func (a *App) onCoreStatus(s core.Status) {
@@ -855,10 +1028,10 @@ func (a *App) lockFallback(s settings.Settings, cs core.Status) bool {
 	return a.takeoverOn(s) && !s.SystemProxy && locks(s) && a.tunLost(s, cs)
 }
 
-// noSystemProxy is onAndroid, which has no system proxy: its takeover is
-// the VPN, TUN's (app_android.go), so nothing here turns one on, whatever
-// a settings file says. A test sets it.
-var noSystemProxy = onAndroid
+// noSystemProxy is onMobile: a phone's system has no system proxy, and its
+// takeover is the VPN, TUN's (app_android.go, app_ios.go), so nothing here
+// turns one on, whatever a settings file says. A test sets it.
+var noSystemProxy = onMobile
 
 // proxyWanted says whether the system proxy is to point at the core: for
 // takeover, for the exit lock while takeover is off, or for the exit lock
@@ -900,6 +1073,9 @@ func (a *App) applyConfigKeep(keep, sameNodes bool) error {
 	}
 	a.dropImported() // a provider's file, or whether it is in use, may have changed
 	s := a.settings.Get()
+	a.mon.SetLogLevel(s.LogLevel)
+	a.core.SetLogLevel(s.LogLevel)
+	a.core.SetExternalController(s.ExtController, s.ExtSecret)
 	a.useTunCore(s)
 	a.ensureIPv6(s)
 	im := a.importedNow()
@@ -1012,6 +1188,14 @@ func (a *App) buildConfig(s settings.Settings, dev devnet.Overlay, im *core.Impo
 		LogLevel: s.LogLevel, TestURL: s.TestURL, MainURLs: mainURLs(s), ProbePort: a.probePort, Controller: a.core.ControllerFields(), Finish: coreFinish,
 		Options: tunOptions(s, tun), Dev: dev, IPv6Usable: a.devEnv().IPv6.Usable, Imported: im, Devices: a.deviceRoutes(s),
 	})
+}
+
+// coreLoaded does what an apply left for a core that was still loading its
+// config, which reading the groups would have spoilt (core.Manager.Groups).
+func (a *App) coreLoaded() {
+	a.adoptSelections()
+	logPolicyErr(a.followPolicies())
+	a.refresh()
 }
 
 // pointGlobal makes global mode use the default route.
@@ -1285,6 +1469,7 @@ func (a *App) begin(key string) func() {
 		a.mu.Lock()
 		delete(a.pending, key)
 		a.mu.Unlock()
+		a.noteChanges()
 		a.emit()
 	}
 }
@@ -1302,9 +1487,8 @@ func (a *App) setTakeover(on bool) error {
 	defer done()
 	_, err := a.settings.Update(func(s *settings.Settings) {
 		s.Paused = !on
-		if on && !s.SystemProxy && !s.Tun {
-			s.SystemProxy = !onAndroid // Android has no system proxy: the VPN
-			s.Tun = onAndroid
+		if on {
+			firstWay(s)
 		}
 	})
 	if err != nil {
@@ -1313,9 +1497,19 @@ func (a *App) setTakeover(on bool) error {
 	return a.afterTakeover()
 }
 
+// firstWay gives s the way taking over goes by when none is picked yet:
+// the system proxy, or on a phone's system, which has none, TUN, the VPN.
+func firstWay(s *settings.Settings) {
+	if s.SystemProxy || s.Tun {
+		return
+	}
+	s.SystemProxy = !onMobile
+	s.Tun = onMobile
+}
+
 func (a *App) setSystemProxy(on bool) error {
-	if onAndroid {
-		// Android has no system proxy: taking over is the VPN, TUN's.
+	if onMobile {
+		// A phone's system has no system proxy: taking over is the VPN, TUN's.
 		_, _ = a.settings.Update(func(s *settings.Settings) { s.SystemProxy = false })
 		return a.setTun(on)
 	}
@@ -1639,10 +1833,11 @@ func migrateData(dir string) {
 func appOnly(old, next settings.Settings) bool {
 	next.Language, next.StartHidden, next.Accent, next.Appearance = old.Language, old.StartHidden, old.Accent, old.Appearance
 	next.Skin, next.Borders, next.CommonRegions, next.HeroRoute = old.Skin, old.Borders, old.CommonRegions, old.HeroRoute
-	next.SkinStill = old.SkinStill
+	next.SkinStill, next.LargeText = old.SkinStill, old.LargeText
 	next.TraySpeed, next.TraySpeedTwoLines, next.NoNotifySpeed = old.TraySpeed, old.TraySpeedTwoLines, old.NoNotifySpeed
 	next.ToggleShortcut = old.ToggleShortcut
 	next.MCPPolicy = old.MCPPolicy                  // the MCP server's, not the core's
+	next.WebDAVKeepBackups = old.WebDAVKeepBackups  // the WebDAV backup's
 	if routingCoreSame(old.Routing, next.Routing) { // a strategy is a selector's position
 		next.Routing = old.Routing
 	}
@@ -1731,6 +1926,9 @@ func (a *App) updateSettingsAnd(fn func(*settings.Settings), reapply bool) error
 			_ = a.setHotkey(old.ToggleShortcut)
 		}
 		return err
+	}
+	if next.SubscriptionUserAgent != old.SubscriptionUserAgent {
+		a.providers.SetUserAgent(next.SubscriptionUserAgent)
 	}
 	i18n.Set(next.Language)
 	if appearanceOf(next) != appearanceOf(old) && !a.headless {
@@ -1857,7 +2055,7 @@ func (a *App) route(id string) routes.Route {
 // selectNode pins a route group to node; "" sends it back to the fastest.
 func (a *App) selectNode(routeID, node string) error {
 	r := a.route(routeID)
-	if r.ID == "" || !r.NodeGroups() {
+	if r.ID == "" || !r.NodeGroups() && !r.Follows() { // a node picked stops the following
 		return errors.New(i18n.T("没有这条路由", "No such route"))
 	}
 	if a.importedNow() != nil {
@@ -1881,7 +2079,8 @@ func (a *App) selectNode(routeID, node string) error {
 
 // testRoute tests, now, what a route's page shows: each node the route can
 // use on its main target, one request per node and a few at a time; the
-// route's other sites through the node it uses; and those nodes' pings.
+// route's other sites through the node it uses; and those nodes' pings,
+// which show as they come.
 func (a *App) testRoute(ctx context.Context, routeID string) error {
 	r := a.route(routeID)
 	if r.ID == "" || !r.NodeGroups() {
@@ -1910,10 +2109,8 @@ func (a *App) testRoute(ctx context.Context, routeID string) error {
 			list = append(list, speed.Target{Node: n, URL: t.URL})
 		}
 	}
-	var wg sync.WaitGroup
-	wg.Go(func() { a.pinger.Now(ctx, nodes) })
+	go a.pinger.Now(ctx, nodes) // not waited for: many servers leave a ping unanswered
 	a.tests.Now(ctx, list)
-	wg.Wait()
 	a.readTests() // the new results are in the providers' lists
 	if ctx.Err() != nil {
 		return errors.New(i18n.T("还没有测完，其余的结果会陆续出来", "Not all tested yet; the rest of the results will follow"))
@@ -1922,7 +2119,8 @@ func (a *App) testRoute(ctx context.Context, routeID string) error {
 }
 
 // testProvider tests, now, what a provider's row shows: each of its nodes
-// on the default route's main target, a few at a time, and their pings.
+// on the default route's main target, a few at a time, and their pings,
+// which show as they come.
 // The row of a config in use lists its own subscriptions' nodes too, which
 // carry no marker of the source.
 func (a *App) testProvider(ctx context.Context, id string) error {
@@ -1972,10 +2170,8 @@ func (a *App) testProviderOn(ctx context.Context, id, route string) error {
 			pinged = append(pinged, n)
 		}
 	}
-	var wg sync.WaitGroup
-	wg.Go(func() { a.pinger.Now(ctx, pinged) })
+	go a.pinger.Now(ctx, pinged) // not waited for: many servers leave a ping unanswered
 	a.tests.Now(ctx, list)
-	wg.Wait()
 	a.readTests()
 	a.mu.Lock()
 	byHand := stopped
@@ -2077,6 +2273,23 @@ func currentNode(px map[string]mihomo.Proxy, r routes.Route) string {
 	return n
 }
 
+// nodeNow is the node route r is on as the snapshot shows it: what the core
+// says, or, with no core running to say (iOS with the VPN off, whose nodes
+// come from the providers' files: listFileNodes), the node the group is
+// fixed to, if the files still hold it. The Flutter app showed it so; a
+// group that chooses its own node has none until a core chooses.
+func nodeNow(px map[string]mihomo.Proxy, r routes.Route, cs core.Status) string {
+	if n := currentNode(px, r); n != "" || cs.State == core.Running {
+		return n
+	}
+	if q := r.Policy; q.Mode == routes.ModeFixed && q.Fixed != "" && !r.Follows() { // the kept strategy is not in use
+		if _, ok := px[q.Fixed]; ok {
+			return q.Fixed
+		}
+	}
+	return ""
+}
+
 // noticeSwitches records a route's automatic group moving off a failed node.
 // What is kept here is the core's own names: how they read is worked out when
 // the note is shown (switchFor), where a.mu is not held and a name that
@@ -2099,7 +2312,9 @@ func (a *App) noticeSwitches() {
 		if len(targets) == 0 {
 			continue
 		}
-		if speed.Failed(a.proxies[prev].HistoryOf(targets[0].URL)) {
+		failed := speed.Failed(a.proxies[prev].HistoryOf(targets[0].URL))
+		a.noteSwitched(r.ID, prev, n, failed)
+		if failed {
 			note := &switchNote{route: r.ID, from: prev, to: n, at: time.Now()}
 			a.switched = note
 			a.hideSwitchAt(note)
@@ -2245,6 +2460,20 @@ func (a *App) updateProvider(ctx context.Context, id string) error {
 	if _, err := a.providers.Update(ctx, a.http, id); err != nil {
 		a.emit()
 		return err
+	}
+	err := a.applyConfig()
+	go a.healthCheck(id)
+	return err
+}
+
+// setProviderSource points subscription id at another link, keeping it
+// the same provider to everything that refers to it. The new link is
+// downloaded and checked first; if it won't do, nothing changes.
+func (a *App) setProviderSource(ctx context.Context, id, src string) error {
+	done := a.begin("provider:" + id)
+	defer done()
+	if _, err := a.providers.SetSource(ctx, a.http, id, src); err != nil {
+		return errors.New(redact(err, src))
 	}
 	err := a.applyConfig()
 	go a.healthCheck(id)
@@ -2602,7 +2831,7 @@ func (a *App) rerouteWhere(match func(host, ip, process, path string) bool, keep
 // routeOfGroup maps a mihomo group name (or DIRECT, REJECT) to a route id.
 func (a *App) routeOfGroup(group, rule string) string {
 	for _, r := range a.routes() {
-		if (!r.Direct || r.OwnExit()) && (group == routes.Group(r) || routes.Internal(r, group)) {
+		if (!r.Direct || r.OwnExit() || r.Follows()) && (group == routes.Group(r) || routes.Internal(r, group)) {
 			return r.ID
 		}
 	}
@@ -2814,7 +3043,7 @@ func (a *App) tick() Tick {
 
 func (a *App) buildTick() Tick {
 	n := a.mon.Now()
-	t := Tick{Down: n.Down, Up: n.Up, ByRoute: map[string]int64{}, Active: n.Active,
+	t := Tick{Down: n.Down, Up: n.Up, Memory: n.Memory, ByRoute: map[string]int64{}, Active: n.Active,
 		TodayDown: n.TodayDown, TodayUp: n.TodayUp, MonthDown: n.MonthDown, Apps: []AppRate{}, Events: []Event{},
 		// Only "always" asks the core to look every connection up.
 		AppsUnknown: n.Unnamed && a.settings.Get().FindProcess == "always",
@@ -2828,7 +3057,9 @@ func (a *App) buildTick() Tick {
 	}
 	// Today's share per route: the bytes since the last tick, as the
 	// monitor counted them, however long ago that was.
-	day := time.Now().Format("2006-01-02")
+	today := time.Now()
+	day := today.Format("2006-01-02")
+	t.Blocked = a.mon.Usage(today.Sub(time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, today.Location())), 0).Blocked
 	a.mu.Lock()
 	if a.shareDay != day {
 		a.shareDay, a.routeBytes = day, map[string]int64{}
@@ -2850,48 +3081,100 @@ func (a *App) buildTick() Tick {
 		start time.Time
 		id    string
 	}
-	apps := map[string]*AppRate{}
-	best := map[string]top{}
-	for _, c := range a.mon.Rates() {
-		r := apps[c.App]
+	type appIn struct{ app, route string } // route "" for all of them
+	apps := map[appIn]*AppRate{}
+	best := map[appIn]top{}
+	t.Routes = map[string]RouteTick{}
+	count := func(k appIn, c monitor.Rate, route string) {
+		r := apps[k]
 		if r == nil {
 			r = &AppRate{App: c.App}
-			apps[c.App] = r
+			apps[k] = r
 		}
 		r.Down += c.DownRate
 		r.Up += c.UpRate
 		r.Conns++
-		b, seen := best[c.App]
+		b, seen := best[k]
 		if !seen || c.DownRate > b.rate || c.DownRate == b.rate &&
 			(c.Start.Before(b.start) || c.Start.Equal(b.start) && c.ID > b.id) {
-			best[c.App] = top{c.DownRate, c.Start, c.ID}
-			r.Host, r.Route = c.Host, a.routeOfGroup(c.Group, c.Rule)
+			best[k] = top{c.DownRate, c.Start, c.ID}
+			r.Host, r.Route = c.Host, route
 		}
 	}
-	for _, r := range apps {
-		t.Apps = append(t.Apps, *r)
-	}
-	sort.Slice(t.Apps, func(i, j int) bool {
-		if t.Apps[i].Down != t.Apps[j].Down {
-			return t.Apps[i].Down > t.Apps[j].Down
+	// A group's route is the same for each of its connections: worked out
+	// once a tick, as there may be hundreds.
+	type way struct{ group, rule string }
+	ways := map[way]string{}
+	routeOf := func(group, rule string) string {
+		w := way{group, rule}
+		id, known := ways[w]
+		if !known {
+			id = a.routeOfGroup(group, rule)
+			ways[w] = id
 		}
-		return t.Apps[i].Conns > t.Apps[j].Conns
-	})
-	if len(t.Apps) > 8 {
-		t.Apps = t.Apps[:8]
+		return id
 	}
-	for _, e := range a.mon.Events(30) {
-		group := ""
-		if len(e.Chains) > 0 {
-			group = e.Chains[len(e.Chains)-1]
+	for _, c := range a.mon.Rates() {
+		route := routeOf(c.Group, c.Rule)
+		count(appIn{app: c.App}, c, route)
+		if route != "" {
+			count(appIn{c.App, route}, c, route)
+			rt := t.Routes[route]
+			rt.Conns++
+			rt.Up += c.UpRate
+			t.Routes[route] = rt
 		}
-		ev := Event{Time: e.Time, Text: e.App + " → " + e.Host, Route: a.routeOfGroup(group, "x"), Failed: e.Failed}
+	}
+	for k, r := range apps {
+		if k.route == "" {
+			t.Apps = append(t.Apps, *r)
+			continue
+		}
+		rt := t.Routes[k.route]
+		rt.Apps = append(rt.Apps, *r)
+		t.Routes[k.route] = rt
+	}
+	t.Apps = topApps(t.Apps)
+	for id, rt := range t.Routes {
+		rt.Apps = topApps(rt.Apps)
+		t.Routes[id] = rt
+	}
+	all := a.mon.Events(0)
+	t.Notes = a.notes(all, routeOf)
+	for _, e := range all {
+		if !e.Failed || time.Since(e.Time) > 10*time.Minute {
+			continue
+		}
+		if id := routeOf(lastOf(e.Chains), "x"); id != "" {
+			rt := t.Routes[id]
+			rt.Failed++
+			t.Routes[id] = rt
+		}
+	}
+	for _, e := range all[:min(len(all), 30)] {
+		ev := Event{Time: e.Time, Text: e.App + " → " + e.Host, Route: routeOf(lastOf(e.Chains), "x"), Failed: e.Failed}
 		if len(e.Chains) > 1 {
 			ev.Node = a.display(e.Chains[0])
 		}
 		t.Events = append(t.Events, ev)
 	}
 	return t
+}
+
+// topApps are the busiest of apps, in order, the same ones each time for
+// the same rates.
+func topApps(apps []AppRate) []AppRate {
+	sort.Slice(apps, func(i, j int) bool {
+		x, y := apps[i], apps[j]
+		switch {
+		case x.Down != y.Down:
+			return x.Down > y.Down
+		case x.Conns != y.Conns:
+			return x.Conns > y.Conns
+		}
+		return x.App < y.App
+	})
+	return apps[:min(len(apps), 8)]
 }
 
 // ---- Snapshot ----
@@ -2957,7 +3240,7 @@ func (a *App) snapshot() Snapshot {
 		Settings: s, ConfigPath: a.core.ConfigPath(), OpenAtLogin: openAtLogin, LoginNeedsAdmin: loginAdmin, RuleSets: a.ruleSetViews(s),
 		ControllerTCP: a.core.TCPAddr(),
 		CanUndoImport: a.canUndoImport(),
-		Core:          Core{State: string(cs.State), Version: cs.Version, Error: cs.Error},
+		Core:          Core{State: string(cs.State), Version: cs.Version, Memory: a.mon.Now().Memory, Error: cs.Error},
 		Routes:        []RouteView{},
 		Nodes:         []NodeView{},
 		Providers:     []ProviderView{},
@@ -3111,8 +3394,8 @@ func (a *App) snapshot() Snapshot {
 			rv.Locked, rv.Refused, rv.Unheld = true, guard && held, !held
 		}
 		if !r.Direct {
-			rv.Policy, rv.Auto = r.Policy, r.Policy.Mode == routes.ModeAuto
-			rv.Node = a.listedNode(currentNode(px, r), provNodes)
+			rv.Policy, rv.Auto = r.Policy, r.Policy.Mode == routes.ModeAuto && !r.Follows()
+			rv.Node = a.listedNode(nodeNow(px, r, cs), provNodes)
 			if rv.Node == "DIRECT" {
 				rv.Node = ""
 			}
@@ -3133,7 +3416,9 @@ func (a *App) snapshot() Snapshot {
 				}
 				rv.Download = d
 			}
-			rv.Broken = brokenWhy(r.Policy, snap.Nodes, r.ID)
+			if !r.Follows() { // the default route's own says why
+				rv.Broken = brokenWhy(r.Policy, snap.Nodes, r.ID)
+			}
 			if rv.Broken == "" && rv.Locked && noneAlive(snap.Nodes, r.ID) {
 				rv.Broken = "all" // the lock leaves it REJECT where another group would go direct
 			}
@@ -3151,7 +3436,7 @@ func (a *App) snapshot() Snapshot {
 
 	// Exit and the user's place.
 	if def := a.route(routes.Default); !def.Direct || def.Policy.Direct && s.Mode == "global" {
-		if n := a.listedNode(currentNode(px, def), provNodes); n != "" && n != "DIRECT" {
+		if n := a.listedNode(nodeNow(px, def, cs), provNodes); n != "" && n != "DIRECT" {
 			snap.Exit = &Exit{Node: n, Where: view(n).Where}
 		}
 	}

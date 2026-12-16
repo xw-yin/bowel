@@ -10,14 +10,15 @@ import (
 // 日志 › 设备: a device's own route stands beside its name, and its detail
 // offers the rules, each route group and leaving it out.
 func TestActivityDeviceRoutes(t *testing.T) {
-	u := gatewayFixture()
+	u := gatewayFixture(t)
 	now := time.Now()
-	u.snap.Devices = []DeviceView{
+	devices := []DeviceView{
 		{IP: "192.168.31.101", MAC: "a4:83:e7:01:02:03", Name: "Living-Room-TV", Via: "auto", Online: true, Seen: now, Events: []DeviceEvent{}, Route: "media", RouteName: "流媒体"},
 		{IP: "192.168.31.60", Name: "Camera", Via: "auto", Online: true, Seen: now, Events: []DeviceEvent{}, Bypass: true, Note: "Bowel 给它的网关和 DNS 是路由器，它不经过这里（改了之后最晚下次续租生效，10 分钟内；重连 Wi-Fi 立刻生效）"},
 		{IP: "192.168.31.40", Via: "manual", Online: true, Seen: now, Events: []DeviceEvent{}},
 	}
-	u.page = "activity"
+	u.editSnap(func(s *Snapshot) { s.Devices = devices })
+	u.page.Set("activity")
 	u.act.showDevices()
 	tt := ui.NewTesterWith(u.view, 1060, 760, ui.TesterOptions{})
 	tt.Advance(time.Second)

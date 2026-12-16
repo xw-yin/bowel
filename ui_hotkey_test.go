@@ -58,12 +58,11 @@ func TestHotkeyLabel(t *testing.T) {
 // keys typing uses are not taken, Escape gives up without closing the
 // window, and Backspace takes the shortcut away.
 func TestHotkeyRecord(t *testing.T) {
-	u := fixtureUI()
-	u.snap.Settings = settings.Defaults.Clone()
-	if got, want := u.snap.Settings.ToggleShortcut, settings.DefaultToggleShortcut(runtime.GOOS); got != want {
+	u := snapUI()
+	if got, want := u.snap.Peek().Settings.ToggleShortcut, settings.DefaultToggleShortcut(runtime.GOOS); got != want {
 		t.Fatalf("the shortcut by default: %q, want %q", got, want)
 	}
-	u.snap.Settings.ToggleShortcut = "" // as after Backspace: from empty
+	u.editSnap(func(s *Snapshot) { s.Settings.ToggleShortcut = "" }) // as after Backspace: from empty
 	tt := ui.NewTester(u.settingsView, 760, 1600)
 	tt.Advance(time.Second)
 	if !tt.HasText("全局快捷键") || !tt.HasText("点击录制") {
@@ -73,18 +72,18 @@ func TestHotkeyRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !u.set.rec.on || !tt.HasText("按下快捷键…") {
-		t.Fatalf("not recording: %+v %q", u.set.rec, tt.Texts())
+	if !u.set.rec.on.Peek() || !tt.HasText("按下快捷键…") {
+		t.Fatalf("not recording: %q", tt.Texts())
 	}
 	tt.Key(ui.Shift, ui.KeyB)
 	tt.Frame()
-	if !u.set.rec.on || u.set.rec.hint == "" || u.shownSettings().ToggleShortcut != "" {
-		t.Fatalf("Shift+B taken: %+v %q", u.set.rec, u.shownSettings().ToggleShortcut)
+	if !u.set.rec.on.Peek() || u.set.rec.hint.Peek() == "" || u.shownSettings().ToggleShortcut != "" {
+		t.Fatalf("Shift+B taken: on %v, hint %q, %q", u.set.rec.on.Peek(), u.set.rec.hint.Peek(), u.shownSettings().ToggleShortcut)
 	}
 	tt.Key(ui.Ctrl|ui.Alt, ui.KeyB)
 	tt.Frame()
-	if u.set.rec.on || u.shownSettings().ToggleShortcut != "Ctrl+Alt+B" {
-		t.Fatalf("after Ctrl+Alt+B: %+v %q", u.set.rec, u.shownSettings().ToggleShortcut)
+	if u.set.rec.on.Peek() || u.shownSettings().ToggleShortcut != "Ctrl+Alt+B" {
+		t.Fatalf("after Ctrl+Alt+B: on %v, %q", u.set.rec.on.Peek(), u.shownSettings().ToggleShortcut)
 	}
 	if !tt.HasText(hotkeyLabel("Ctrl+Alt+B")) {
 		t.Errorf("the shortcut isn't shown: %q", tt.Texts())
@@ -98,8 +97,8 @@ func TestHotkeyRecord(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if u.set.rec.on || u.closes != closes || u.shownSettings().ToggleShortcut != "Ctrl+Alt+B" {
-		t.Fatalf("after Escape: rec %+v, closes %d→%d, %q", u.set.rec, closes, u.closes, u.shownSettings().ToggleShortcut)
+	if u.set.rec.on.Peek() || u.closes != closes || u.shownSettings().ToggleShortcut != "Ctrl+Alt+B" {
+		t.Fatalf("after Escape: on %v, closes %d→%d, %q", u.set.rec.on.Peek(), closes, u.closes, u.shownSettings().ToggleShortcut)
 	}
 
 	// Backspace while recording clears it.
@@ -109,9 +108,10 @@ func TestHotkeyRecord(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyBackspace)
 	tt.Frame()
-	if u.set.rec.on || u.shownSettings().ToggleShortcut != "" || !tt.HasText("点击录制") {
-		t.Fatalf("after Backspace: %+v %q", u.set.rec, u.shownSettings().ToggleShortcut)
+	if u.set.rec.on.Peek() || u.shownSettings().ToggleShortcut != "" || !tt.HasText("点击录制") {
+		t.Fatalf("after Backspace: on %v, %q", u.set.rec.on.Peek(), u.shownSettings().ToggleShortcut)
 	}
+	noUntracked(t, tt)
 }
 
 // TestSetHotkey: new keys replace the old ones; keys the system refuses

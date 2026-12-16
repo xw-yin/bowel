@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,8 @@ import (
 	"io"
 	mrand "math/rand/v2"
 	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,6 +27,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/oboo/moho/internal/i18n"
 	"github.com/oboo/moho/internal/mihomo"
@@ -57,6 +62,16 @@ type Status struct {
 // ErrClosed is what starting a core says after Close.
 var ErrClosed = errors.New("the core manager is closed")
 
+// ErrLoading is Groups' answer while the core loads a config: reading the
+// groups then would have the fastest ones pick their empty fallback.
+var ErrLoading = errors.New("the core is loading its config")
+
+// ErrIdle is Spawn's word that no core is to run for the config now: on
+// iOS the core runs in the VPN's tunnel, and with the VPN off there is
+// none. The manager is then Stopped, not Failed, and starting it is no
+// error.
+var ErrIdle = errors.New("no core is to run now")
+
 // StartError is a core that did not come up, as against a config it
 // refused or a reload that failed: the one failure another executable may
 // not have. It reads as the error it holds.
@@ -78,8 +93,9 @@ type Manager struct {
 	// (mihomo refuses provider paths elsewhere).
 	SafePaths []string
 
-	// ReloadWait is how long Apply waits for a running core to answer a
-	// reload; 0 is 15 s. See Loading for what happens after.
+	// ReloadWait is how long Apply waits for the core to load a config: for
+	// a running core to answer a reload, or for one it starts to forward;
+	// 0 is 15 s. See Loading for what happens after.
 	ReloadWait time.Duration
 	// LoadSettle is how long a reload that was never answered is still
 	// believed to be loading; 0 is 2 minutes. See Loading.
@@ -121,34 +137,50 @@ type Manager struct {
 	// (TunKey), nor take TUN up or down: whether it reads the VPN's
 	// descriptor is fixed at its start.
 	Renew func(cfg []byte) bool
+	// Tester, if set, checks a config file in place of `mihomo -t` (Test):
+	// an iOS app can run no core of its own to ask.
+	Tester func(path string) error
+	// ProbeTurn, if set, waits for the probe group to be free and keeps it
+	// until release: the check of whether a core forwards points it at
+	// DIRECT, and the location probes point it at nodes.
+	ProbeTurn func(ctx context.Context) (release func(), err error)
+	// OnLoaded is called when a core that was running and loading (see
+	// Loading) has loaded its config: what Groups refused meanwhile can be
+	// read now.
+	OnLoaded func()
+
+	// reloading is held for writing while a running core reloads: Groups
+	// reads under it.
+	reloading sync.RWMutex
 
 	// applyMu makes Apply one at a time: two at once share the file the
 	// next config is written to, and one would rename it from under the
 	// other (a command that arrives while the first config is applied).
 	applyMu sync.Mutex
 
-	mu        sync.Mutex
-	cmd       Process
-	spawned   bool // cmd is Spawn's: its log comes from the controller
-	exited    chan struct{}
-	client    *mihomo.Client
-	status    Status
-	listenErr string // the proxy port the running core could not open
-	tunErr    string // why the running core could not bring the TUN device up
+	mu           sync.Mutex
+	cmd          Process
+	spawned      bool // cmd is Spawn's: its log comes from the controller
+	exited       chan struct{}
+	client       *mihomo.Client
+	status       Status
+	listenErr    string    // the proxy port the running core could not open
+	tunErr       string    // why the running core could not bring the TUN device up
 	loading      bool      // see Loading
 	loadingUntil time.Time // when loading stops being believed, if the core never answers again (see Loading)
 	loaded       []byte    // the config the running core loaded in full; nil when not known (see Loaded)
-	timing    ApplyTiming
-	stopping  bool
-	closed    bool // by Close
-	detached  bool // by Detach: the core runs on, and is not this manager's
-	cancel    context.CancelFunc
+	timing       ApplyTiming
+	stopping     bool
+	closed       bool // by Close
+	detached     bool // by Detach: the core runs on, and is not this manager's
+	cancel       context.CancelFunc
 
-	// The controller's address: a unix socket, or TCP with a secret on
-	// Windows, kept from run to run (tcpController).
-	socket, tcpAddr, secret string
+	// The controller's address: a unix socket, a named pipe on Windows,
+	// or TCP with a secret when the unix socket path is too long.
+	socket, pipe, tcpAddr, secret, privateAddr, privateSecret string
 
-	logs logRing
+	logs      logRing
+	logStream mihomo.LogStream // streamLogs'
 }
 
 // Process is a running core.
@@ -184,20 +216,47 @@ func (c child) kill()       { _ = c.cmd.Process.Kill() }
 
 // New prepares a manager; it starts nothing.
 func New(bin, dir string) (*Manager, error) {
+	return newManager(bin, dir, runtime.GOOS)
+}
+
+func newManager(bin, dir, goos string) (*Manager, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
 	m := &Manager{Bin: bin, Dir: dir, status: Status{State: Stopped}}
-	socket := filepath.Join(dir, "mihomo.sock")
-	// Unix socket paths are limited to ~104 bytes; fall back to TCP.
-	if runtime.GOOS == "windows" || len(socket) > 100 {
-		if err := m.tcpController(); err != nil {
-			return nil, err
-		}
-	} else {
+	if pipe := controllerPipe(dir, goos); pipe != "" {
+		m.pipe = pipe
+	} else if socket, unix := controllerSocket(dir, goos); unix {
 		m.socket = socket
+	} else if err := m.tcpController(); err != nil {
+		return nil, err
 	}
 	return m, nil
+}
+
+// controllerSocket is the controller's unix socket for a core whose folder
+// is dir, and whether it has one: not on Windows, nor where the path is
+// too long for a unix socket (about 104 bytes), which needs TCP. On iOS the
+// folder is in the App Group's container, 88 bytes deep
+// (/private/var/mobile/Containers/Shared/AppGroup/<UUID>/core), where
+// "mihomo.sock" would be 100: the Flutter app's tunnel's short name there.
+func controllerSocket(dir, goos string) (string, bool) {
+	name := "mihomo.sock"
+	if goos == "ios" {
+		name = "c.sock"
+	}
+	socket := filepath.Join(dir, name)
+	return socket, goos != "windows" && len(socket) <= 100
+}
+
+// controllerPipe is mihomo's private Windows controller. Named pipes leave
+// the TCP controller available for dashboards.
+func controllerPipe(dir, goos string) string {
+	if goos != "windows" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(dir))
+	return `\\.\pipe\bowel-` + hex.EncodeToString(sum[:8])
 }
 
 // controllerFile keeps the TCP controller's address and secret, so that
@@ -220,6 +279,7 @@ func (m *Manager) tcpController() error {
 		}
 		if free || liveCore(m.pidFile()) != 0 {
 			m.tcpAddr, m.secret = s.Addr, s.Secret
+			m.privateAddr, m.privateSecret = m.tcpAddr, m.secret
 			return nil
 		}
 	}
@@ -228,6 +288,7 @@ func (m *Manager) tcpController() error {
 		return err
 	}
 	m.tcpAddr, m.secret = "127.0.0.1:"+strconv.Itoa(port), randomHex(16)
+	m.privateAddr, m.privateSecret = m.tcpAddr, m.secret
 	b, _ := json.Marshal(saved{m.tcpAddr, m.secret})
 	return os.WriteFile(path, b, 0o600)
 }
@@ -243,10 +304,19 @@ func (m *Manager) ConfigPath() string { return filepath.Join(m.Dir, "config.yaml
 // ControllerFields are the config keys that point mihomo's controller
 // where this manager expects it, overriding those of the profile.
 func (m *Manager) ControllerFields() map[string]any {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.socket != "" {
 		return map[string]any{
 			"external-controller":      "",
 			"external-controller-unix": m.socket,
+			"secret":                   "",
+		}
+	}
+	if m.pipe != "" {
+		return map[string]any{
+			"external-controller":      "",
+			"external-controller-pipe": m.pipe,
 			"secret":                   "",
 		}
 	}
@@ -257,17 +327,37 @@ func (m *Manager) ControllerFields() map[string]any {
 }
 
 // TCPAddr is the controller's TCP address when Moho fell back to TCP, ""
-// on the unix socket.
+// on a unix socket or named pipe.
 func (m *Manager) TCPAddr() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.socket != "" {
 		return ""
 	}
 	return m.tcpAddr
 }
 
+// SetExternalController makes the dashboard controller use addr and secret.
+// An empty address restores the manager's private controller address.
+func (m *Manager) SetExternalController(addr, secret string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.socket != "" || m.pipe != "" || addr == "" {
+		if addr == "" && m.privateAddr != "" {
+			m.tcpAddr, m.secret = m.privateAddr, m.privateSecret
+		}
+		return
+	}
+	m.tcpAddr, m.secret = addr, secret
+}
+
+// newClient returns the client for the controller currently written to config.
 func (m *Manager) newClient() *mihomo.Client {
 	if m.socket != "" {
 		return mihomo.NewUnix(m.socket)
+	}
+	if m.pipe != "" {
+		return mihomo.NewPipe(m.pipe)
 	}
 	return mihomo.NewTCP(m.tcpAddr, m.secret)
 }
@@ -330,6 +420,9 @@ func (m *Manager) setStatus(s Status) {
 
 // Test checks a config file with `mihomo -t`, without starting anything.
 func (m *Manager) Test(path string) error {
+	if m.Tester != nil {
+		return m.Tester(path)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := nowindow.CommandContext(ctx, m.source(), "-t", "-d", m.Dir, "-f", path)
@@ -407,15 +500,16 @@ func (m *Manager) Apply(cfg []byte) error {
 		if err := m.start(); err != nil {
 			return err
 		}
-		m.setLoaded(cfg)
+		if !m.Loading() { // else it runs and loads cfg still (watch)
+			m.setLoaded(cfg)
+		}
 		return nil
 	}
-	wait := m.ReloadWait
-	if wait <= 0 {
-		wait = 15 * time.Second // what the client waits for any answer
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	ctx, cancel := context.WithTimeout(context.Background(), m.reloadWait())
 	defer cancel()
+	// The core puts in the config's groups before their nodes (Groups).
+	m.reloading.Lock()
+	defer m.reloading.Unlock()
 	m.mu.Lock()
 	listenErr := m.listenErr
 	m.mu.Unlock()
@@ -450,6 +544,7 @@ func (m *Manager) Apply(cfg []byte) error {
 	m.mu.Unlock()
 	if slow {
 		m.setLoaded(nil) // not in full yet
+		go m.settle(c)
 		return nil
 	}
 	if err != nil {
@@ -458,6 +553,47 @@ func (m *Manager) Apply(cfg []byte) error {
 	}
 	m.setLoaded(cfg)
 	return nil
+}
+
+// Groups is the running core's groups (GET /proxies), or ErrLoading while
+// it reloads or loads a config. Reading a group asks whether it carries UDP,
+// which has the fastest group it ends at pick its node, and the core keeps
+// that pick for 10 s: made while the group's nodes are not loaded yet, it
+// is the group's empty fallback, direct or REJECT, and stays so after.
+func (m *Manager) Groups(ctx context.Context) (px map[string]mihomo.Proxy, err error) {
+	err = m.loadedRead(func(c *mihomo.Client) (err error) {
+		px, err = c.Proxies(ctx)
+		return err
+	})
+	return px, err
+}
+
+// Providers is the running core's proxy providers (GET /providers/proxies),
+// or ErrLoading as Groups: the list has the one the core makes for GLOBAL,
+// which holds every group.
+func (m *Manager) Providers(ctx context.Context) (pp map[string]mihomo.ProxyProvider, err error) {
+	err = m.loadedRead(func(c *mihomo.Client) (err error) {
+		pp, err = c.ProxyProviders(ctx)
+		return err
+	})
+	return pp, err
+}
+
+// loadedRead runs read on the running core's client unless the core
+// reloads or loads a config (ErrLoading).
+func (m *Manager) loadedRead(read func(*mihomo.Client) error) error {
+	if !m.reloading.TryRLock() {
+		return ErrLoading
+	}
+	defer m.reloading.RUnlock()
+	c, err := m.Client()
+	if err != nil {
+		return err
+	}
+	if m.Loading() {
+		return ErrLoading
+	}
+	return read(c)
 }
 
 // Loaded reports whether the running core has cfg loaded already, in full
@@ -493,6 +629,13 @@ func (m *Manager) loadingNow() bool {
 		m.loading, m.loadingUntil = false, time.Time{}
 	}
 	return m.loading
+}
+
+func (m *Manager) reloadWait() time.Duration {
+	if m.ReloadWait > 0 {
+		return m.ReloadWait
+	}
+	return 15 * time.Second // what the client waits for any answer
 }
 
 const loadSettleDefault = 2 * time.Minute
@@ -608,6 +751,10 @@ func (m *Manager) run() error {
 	var tail *logTail
 	if m.Spawn != nil {
 		p, err := m.Spawn(m.Bin)
+		if errors.Is(err, ErrIdle) {
+			m.setStatus(Status{State: Stopped})
+			return nil
+		}
 		if err != nil {
 			return fail(err)
 		}
@@ -694,9 +841,18 @@ func (m *Manager) watch(cmd Process, tail *logTail) error {
 		return ErrClosed
 	}
 
-	// Wait for the controller.
+	// Wait for the controller, and then for the core to forward: it opens
+	// its ports and its controller before it loads its providers and rule
+	// sets, and closes every connection it takes until it has. A rule set or
+	// subscription it can't reach holds it there for 20 s: past the reload's
+	// wait, it runs and is loading, as after a slow reload.
 	client := m.newClient()
-	deadline := time.Now().Add(15 * time.Second)
+	began := time.Now()
+	deadline := began.Add(15 * time.Second)
+	fwd := m.forwardCheck()
+	defer fwd.close()
+	up := false
+	var v mihomo.Version
 	for {
 		select {
 		case <-exited:
@@ -704,16 +860,27 @@ func (m *Manager) watch(cmd Process, tail *logTail) error {
 		default:
 		}
 		c, cc := context.WithTimeout(ctx, time.Second)
-		v, err := client.Version(c)
-		if err == nil {
-			err = proxiesLoaded(c, client)
+		if !up {
+			var err error
+			if v, err = client.Version(c); err == nil {
+				err = proxiesLoaded(c, client)
+			}
+			up = err == nil
 		}
+		forwards := up && fwd.forwards(c, client)
 		cc()
-		if err == nil {
+		if forwards || up && time.Since(began) > m.reloadWait() {
 			m.mu.Lock()
 			m.client = client
+			m.loading, m.loadingUntil = false, time.Time{}
+			if !forwards {
+				m.loading, m.loadingUntil = true, time.Now().Add(m.loadSettle())
+			}
 			m.mu.Unlock()
 			m.setStatus(Status{State: Running, Version: v.Version, PID: cmd.Pid(), StartedAt: time.Now()})
+			if !forwards {
+				go m.settle(client)
+			}
 			if spawned {
 				go m.streamLogs(ctx, client, pw)
 			}
@@ -722,29 +889,141 @@ func (m *Manager) watch(cmd Process, tail *logTail) error {
 			}
 			return nil
 		}
-		if time.Now().After(deadline) {
+		if !up && time.Now().After(deadline) {
 			m.Stop()
 			err := errors.New(i18n.T("内核启动超时: ", "The core took too long to start: ") + m.logs.last(2))
 			m.setStatus(Status{State: Failed, Error: err.Error()})
 			return err
 		}
-		time.Sleep(150 * time.Millisecond)
+		time.Sleep(50 * time.Millisecond)
 	}
 }
 
 // proxiesLoaded reports whether the core has built its proxies and groups.
 // mihomo opens its controller before it applies the config, so /version
 // answers while /proxies is still empty and selecting a group fails with
-// "Resource not found".
+// "Resource not found". The core puts in every proxy of the config at once,
+// so DIRECT alone tells. Not GLOBAL, nor all of /proxies: reading a group
+// asks whether it carries UDP, which has the fastest group it ends at pick
+// its node, and the core keeps that pick for 10 s; made before the nodes
+// are loaded, it is the group's empty fallback, direct or REJECT.
 func proxiesLoaded(ctx context.Context, c *mihomo.Client) error {
-	ps, err := c.Proxies(ctx)
-	if err != nil {
-		return err
+	_, err := c.Proxy(ctx, "DIRECT")
+	return err
+}
+
+// settle waits for c's core, which runs and is loading, to forward: it has
+// loaded the config then, downloads that failed and all. Loading ends there,
+// and OnLoaded is called. It gives up once the core is another or Loading
+// ended some other way.
+func (m *Manager) settle(c *mihomo.Client) {
+	fwd := m.forwardCheck()
+	defer fwd.close()
+	for {
+		time.Sleep(250 * time.Millisecond)
+		m.mu.Lock()
+		ours := m.client == c && m.loadingNow()
+		m.mu.Unlock()
+		if !ours {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		ok := fwd.forwards(ctx, c)
+		cancel()
+		if !ok {
+			continue
+		}
+		m.mu.Lock()
+		ours = m.client == c && m.loading
+		if ours {
+			m.loading, m.loadingUntil = false, time.Time{}
+		}
+		fn := m.OnLoaded
+		m.mu.Unlock()
+		if ours && fn != nil {
+			fn()
+		}
+		return
 	}
-	if _, ok := ps["GLOBAL"]; !ok {
-		return errors.New("proxies not loaded yet")
+}
+
+// forwardCheck tells whether a core forwards yet: a request through its
+// probe listener, its group put on DIRECT, to a server of the check's own
+// on loopback.
+type forwardCheck struct {
+	ln       net.Listener
+	via      *http.Client
+	url, say string
+	turn     func(context.Context) (func(), error)
+}
+
+// forwardCheck is the check for a core of the config in use, nil when the
+// config has no probe listener to go through.
+func (m *Manager) forwardCheck() *forwardCheck {
+	b, err := os.ReadFile(m.ConfigPath())
+	if err != nil {
+		return nil
+	}
+	var cfg struct {
+		Listeners []struct {
+			Name  string
+			Port  int
+			Users []struct{ Username, Password string }
+		}
+	}
+	if yaml.Unmarshal(b, &cfg) != nil {
+		return nil
+	}
+	for _, l := range cfg.Listeners {
+		if l.Name != ProbeListener || l.Port <= 0 {
+			continue
+		}
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return nil
+		}
+		way := &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(l.Port))}
+		if len(l.Users) > 0 { // Android's lock (droidlock.go)
+			way.User = url.UserPassword(l.Users[0].Username, l.Users[0].Password)
+		}
+		f := &forwardCheck{ln: ln, url: "http://" + ln.Addr().String() + "/", say: randomHex(8), turn: m.ProbeTurn,
+			via: &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(way), DisableKeepAlives: true}}}
+		go http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, f.say) }))
+		return f
 	}
 	return nil
+}
+
+// forwards is true when the request got through, or there is no way to
+// tell (nil).
+func (f *forwardCheck) forwards(ctx context.Context, c *mihomo.Client) bool {
+	if f == nil {
+		return true
+	}
+	if f.turn != nil {
+		release, err := f.turn(ctx)
+		if err != nil {
+			return false
+		}
+		defer release()
+	}
+	if c.Select(ctx, ProbeGroup, "DIRECT") != nil {
+		return false
+	}
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, f.url, nil)
+	res, err := f.via.Do(req)
+	if err != nil {
+		return false
+	}
+	defer res.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(res.Body, 64))
+	return res.StatusCode == http.StatusOK && string(body) == f.say
+}
+
+func (f *forwardCheck) close() {
+	if f != nil {
+		f.ln.Close()
+	}
 }
 
 func (m *Manager) traffic(ctx context.Context, c *mihomo.Client) {
@@ -1024,19 +1303,18 @@ func (m *Manager) LogStreamed() bool {
 // core exited or is being stopped). What the core said before its
 // controller answered is lost.
 func (m *Manager) streamLogs(ctx context.Context, c *mihomo.Client, w io.Writer) {
-	for ctx.Err() == nil {
-		_ = c.StreamLogs(ctx, "info", func(l mihomo.Log) {
-			fmt.Fprintf(w, "level=%s msg=%q\n", l.Type, l.Payload)
-			if fn := m.OnLog; fn != nil {
-				fn(l)
-			}
-		})
-		select {
-		case <-ctx.Done():
-		case <-time.After(time.Second):
+	m.logStream.Run(ctx, c, func(l mihomo.Log) {
+		fmt.Fprintf(w, "level=%s msg=%q\n", l.Type, l.Payload)
+		if fn := m.OnLog; fn != nil {
+			fn(l)
 		}
-	}
+	})
 }
+
+// SetLogLevel sets the user's log level, which streamLogs takes at once:
+// it streams debug for debug and info for the rest, the least that has
+// the errors the manager looks for and what OnLog's taker reads (#594).
+func (m *Manager) SetLogLevel(level string) { m.logStream.SetLevel(level) }
 
 func (m *Manager) readLogs(r io.Reader) {
 	sc := bufio.NewScanner(r)
@@ -1192,7 +1470,7 @@ func (m *Manager) Args() (args []string, dir string, env []string) {
 }
 
 func (m *Manager) env() []string {
-	env := os.Environ()
+	env := mihomo.Env()
 	if len(m.SafePaths) > 0 {
 		env = append(env, "SAFE_PATHS="+strings.Join(m.SafePaths, string(os.PathListSeparator)))
 	}

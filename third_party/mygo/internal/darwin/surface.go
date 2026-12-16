@@ -144,6 +144,7 @@ type surface struct {
 	// the view changed size or scale since.
 	linkRunning bool
 	due         bool
+	pacedHz     float64
 	// deferred tells that the content left the last paced frame to draw
 	// later (FrameNow): the link keeps running meanwhile. soon tells that
 	// a frame waits for the backend's queue (drawSoon), asked for after
@@ -160,6 +161,8 @@ type surface struct {
 	cursor    platform.Cursor
 	inside    bool
 	swipe     swipeTrack
+	// capture gives the content every key pressed first (CaptureKeys).
+	capture bool
 	// secondaryClick is set while the primary button is down for a secondary
 	// click: a Control-click, or a press of the secondary button that an event
 	// tap posted again as a primary one.
@@ -171,11 +174,15 @@ type surface struct {
 	// first responder, so NSTextInputClient queries and insertText: still
 	// reach the focused text element. marked is the input method's
 	// composition and markedSel its selection in it.
-	input     platform.TextInputState
-	blurred   platform.TextInputState
-	marked    string
-	markedSel nsRange
-	keyDown   bool // in interpretKeyEvents: text typed with the key
+	input      platform.TextInputState
+	blurred    platform.TextInputState
+	asciiInput bool
+	// asciiSource is the input source the user had before an ASCII field
+	// took the keyboard, which it puts back as it leaves.
+	asciiSource uintptr
+	marked      string
+	markedSel   nsRange
+	keyDown     bool // in interpretKeyEvents: text typed with the key
 	// withheld is the key keyDown: kept from the content while the input
 	// method composed, or Backspace, during interpretKeyEvents:
 	// doCommandBySelector: sends it if the input method ends the
@@ -223,8 +230,8 @@ func (w *window) createSurface(content NSRect) {
 	send(layer, "setContentsGravity:", uintptr(nsString("resize")))
 	// Tracking for hover, inside the visible part of the view.
 	options := uint(0x01 | 0x02 | 0x04 | 0x40 | 0x200) // entered/exited, moved, cursor update, active app, visible rect
-	if w.opts.Panel || w.opts.Flyout != nil {
-		options = options&^0x40 | 0x80 // active always: panels and flyouts never make the app active
+	if w.opts.Panel || w.opts.Flyout != nil || !w.opts.Focusable {
+		options = options&^0x40 | 0x80 // active always: panels, flyouts and non-focusable windows never make the app active
 	}
 	s.tracking = msgInitTracking(send(class("NSTrackingArea"), "alloc"), sel("initWithRect:options:owner:userInfo:"), NSRect{}, options, s.view, 0)
 	send(s.view, "addTrackingArea:", uintptr(s.tracking))
@@ -267,7 +274,35 @@ func (b *Backend) watchCommandKeyUps() {
 	commandKeyUps = retain(send(class("NSEvent"), "addLocalMonitorForEventsMatchingMask:handler:", mask, uintptr(blk)))
 }
 
+// capturedKeys is the monitor of the app's events that gives a surface
+// capturing keys (CaptureKeys) the keys pressed in its window before
+// NSApplication's sendEvent: does, which would run the key equivalents of
+// the menus first, as Cmd+Q quitting while a shortcut recorder records
+// it. It is made once, as a surface first captures.
+var capturedKeys id
+
+// CaptureKeys gives the content every key pressed while the surface has
+// the keyboard, menus' key equivalents included.
+func (s *surface) CaptureKeys(on bool) {
+	s.capture = on
+	if !on || capturedKeys != 0 {
+		return
+	}
+	b := s.w.b
+	const mask = 1 << 10 // NSEventMaskKeyDown
+	blk := newBlock(func(_ objc.Block, ev id) id {
+		s := b.bySurface[send(send(ev, "window"), "firstResponder")]
+		if s == nil || !s.capture {
+			return ev
+		}
+		s.send(platform.SurfaceEvent{Kind: platform.KeyPressed, Key: eventKey(ev), PhysicalKey: physicalKey(ev), Code: eventKeyCode(ev), Mods: eventMods(ev), Repeat: sendBool(ev, "isARepeat")})
+		return 0
+	})
+	capturedKeys = retain(send(class("NSEvent"), "addLocalMonitorForEventsMatchingMask:handler:", mask, uintptr(blk)))
+}
+
 func (s *surface) destroy() {
+	s.setASCIIInput(false)
 	s.CancelDataDrag()
 	if s.link != 0 {
 		send(s.link, "invalidate")
@@ -318,6 +353,10 @@ func (s *surface) PlaceGlass(places []platform.GlassPlacement) {
 			v := s.glass[p.ID]
 			if v == 0 {
 				v = msgInitRect(send(class("NSGlassEffectView"), "alloc"), sel("initWithFrame:"), NSRect{})
+				// Kept at its distance from the top as the content view's
+				// height changes, which places it from the bottom: frames
+				// whose placements stay the same don't place it again.
+				send(v, "setAutoresizingMask:", nsViewMinYMargin)
 				s.glass[p.ID] = v
 			}
 			f := p.Frame
@@ -425,10 +464,16 @@ func (s *surface) RequestFrame() {
 	// a view that asks for one in each would keep the backend's queue from
 	// ever emptying, and the main thread in it.
 	if s.link != 0 && sendBool(s.w.win, "isVisible") {
+		step := s.refresh()
+		if s.pacedHz > 0 {
+			if paced := time.Duration(float64(time.Second) / s.pacedHz); paced > step {
+				step = paced
+			}
+		}
 		switch {
 		case s.linkRunning:
 			s.due = true
-		case time.Since(s.lastFrame) > 2*s.refresh() && (s.visible() || !s.drawn):
+		case time.Since(s.lastFrame) > 2*step && (s.visible() || !s.drawn):
 			// After a pause, the frame draws at once, in this pass of the
 			// run loop (drawSoon). A window out of sight waits for the
 			// link, which ticks once it shows: AppKit draws the views of
@@ -537,6 +582,7 @@ func (s *surface) drawSoon() {
 // link, the timer goes on at the display's rate, and package ui draws only
 // the frames due.
 func (s *surface) SetFrameRate(fps float64) {
+	s.pacedHz = fps
 	if s.link == 0 {
 		return
 	}
@@ -601,10 +647,11 @@ func (s *surface) metalLayer() id {
 // get display link ticks.
 func (s *surface) Occluded() bool { return !s.visible() }
 
-// visible reports whether some of the window shows on screen.
+// visible reports whether some of the window shows on screen: none since
+// Hide ordered it out (orderedOut), before AppKit tells so.
 func (s *surface) visible() bool {
 	const occlusionStateVisible = 1 << 1
-	return sendInt(s.w.win, "occlusionState")&occlusionStateVisible != 0
+	return !s.w.orderedOut && sendInt(s.w.win, "occlusionState")&occlusionStateVisible != 0
 }
 
 // refresh returns the time between two refreshes of the window's display.
@@ -826,8 +873,38 @@ func (s *surface) SetTextInput(t platform.TextInputState) {
 	}
 	moved := t.Active != s.input.Active || t.Caret != s.input.Caret
 	s.input = t
+	s.setASCIIInput(asciiInput(t))
 	if t.Active && moved {
 		send(send(s.view, "inputContext"), "invalidateCharacterCoordinates")
+	}
+}
+
+// asciiInput says whether the input starts in a roman input source.
+func asciiInput(t platform.TextInputState) bool {
+	return t.Active && !t.NoInputMethod && t.Traits.Keyboard.ASCII()
+}
+
+func (s *surface) setASCIIInput(ascii bool) {
+	if ascii == s.asciiInput || ascii && !sendBool(s.w.win, "isKeyWindow") {
+		return
+	}
+	s.asciiInput = ascii
+	if ascii {
+		s.asciiSource = tisCopyCurrentKeyboardInputSource()
+	}
+	withPool(func() {
+		var locales id
+		if ascii {
+			roman := appKitString("NSAllRomanInputSourcesLocaleIdentifier")
+			locales = send(class("NSArray"), "arrayWithObject:", uintptr(roman))
+		}
+		send(send(s.view, "inputContext"), "setAllowedInputSourceLocales:", uintptr(locales))
+	})
+	// Allowing every source again leaves the roman one selected.
+	if !ascii && s.asciiSource != 0 {
+		tisSelectInputSource(s.asciiSource)
+		cfRelease(s.asciiSource)
+		s.asciiSource = 0
 	}
 }
 
@@ -843,9 +920,13 @@ func (w *window) surfaceKeyChanged(key bool) {
 	if key {
 		s.blurred = platform.TextInputState{}
 		s.send(platform.SurfaceEvent{Kind: platform.SurfaceFocus})
+		// A field that took the focus before the window had the
+		// keyboard switches now: the content need not tell it again.
+		s.setASCIIInput(asciiInput(s.input))
 		return
 	}
 	prev := s.input
+	s.setASCIIInput(false)
 	s.send(platform.SurfaceEvent{Kind: platform.SurfaceBlur})
 	if prev.Active && !s.input.Active {
 		s.blurred = prev
@@ -1287,7 +1368,7 @@ func registerSurfaceClass() {
 			}
 		}),
 	}
-	classDef("MyGoSurfaceView", "NSView", []string{"NSTextInputClient"}, append(append(methods, accessViewMethods()...), []objc.MethodDef{
+	classDef("MyGoSurfaceView", "NSView", []string{"NSTextInputClient", "NSTextContent"}, append(append(methods, accessViewMethods()...), []objc.MethodDef{
 		method("isFlipped", func(self id, _ objc.SEL) bool { return true }),
 		// The pointer goes through to the web views under the surface
 		// where the content shows them (webview.go).
@@ -1398,6 +1479,7 @@ func registerSurfaceClass() {
 		method("resignFirstResponder", func(self id, _ objc.SEL) bool {
 			if s := b().surfaceOf(self); s != nil {
 				s.blurred = platform.TextInputState{}
+				s.setASCIIInput(false)
 				s.send(platform.SurfaceEvent{Kind: platform.SurfaceBlur})
 			}
 			return true
@@ -1582,6 +1664,15 @@ func registerSurfaceClass() {
 			}
 		}),
 		method("validAttributesForMarkedText", func(self id, _ objc.SEL) id { return nsArray() }),
+		// NSTextContent: what the system's AutoFill offers the input with
+		// the focus, as a code from a message.
+		method("contentType", func(self id, _ objc.SEL) id {
+			if s := b().surfaceOf(self); s != nil {
+				return s.contentType()
+			}
+			return 0
+		}),
+		method("setContentType:", func(self id, _ objc.SEL, _ id) {}),
 		method("attributedSubstringForProposedRange:actualRange:", func(self id, _ objc.SEL, r nsRange, actual *nsRange) id {
 			if s := b().surfaceOf(self); s != nil {
 				return s.substring(r, actual)

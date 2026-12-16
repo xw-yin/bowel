@@ -4,6 +4,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -28,9 +29,13 @@ type Env struct {
 	Bake  float32
 	// Token gives the app's colors (the accent and those made from it)
 	// over the palette's.
-	Token func(name string) (ui.Color, bool)
+	Token func(name string) (style.Color, bool)
 	// Radius is an adorned control's corner radius.
 	Radius float32
+	// On says an adorned control is on or chosen, or is the primary one
+	// (when.on); Cell is the board's cell that is drawn (when.cell).
+	On   bool
+	Cell string
 }
 
 type copyState struct{ i, seed int }
@@ -146,7 +151,7 @@ func (d *drawer) inArea(fn func()) {
 		fn()
 		return
 	}
-	d.pt.Transform(ui.Translation(d.ax, d.ay), 0, 0, fn)
+	d.pt.Transform(ui.Translation(d.ax, d.ay), fn)
 }
 
 // layerScale is a layer's k.
@@ -184,11 +189,11 @@ func (d *drawer) layerScale(v any) float32 {
 }
 
 // xf draws fn in a frame transformed by t, scaled sx, sy.
-func (d *drawer) xf(t ui.Transform, sx, sy float32, fn func()) {
+func (d *drawer) xf(t ui.Matrix, sx, sy float32, fn func()) {
 	osx, osy := d.sx, d.sy
 	d.sx, d.sy = d.sx*sx, d.sy*sy
 	if d.pt != nil {
-		d.pt.Transform(t, 0, 0, fn)
+		d.pt.Transform(t, fn)
 	} else {
 		fn()
 	}
@@ -328,6 +333,10 @@ func (d *drawer) kind(kind string, o *Obj) {
 		}
 		rad := min(d.length(o.Get("radius"), 0), w/2, h/2)
 		r := ui.Rect{X: x, Y: y, W: w, H: h}
+		if o.Has("cut") {
+			d.cutRect(r, d.cuts(o.Get("cut"), min(w, h)/2), o)
+			return
+		}
 		d.fillShape(r, max(rad, 0), d.paint(o.Get("fill")))
 		if s := d.paint(o.Get("stroke")); s.ok && d.prim() {
 			d.strokeRect(r, s.c, rad, d.strokeWidth(o.Get("width"), 1))
@@ -437,7 +446,7 @@ func (d *drawer) prim() bool {
 }
 
 // col is a color, at the drawing's alpha.
-func (d *drawer) col(v any) ui.Color { return d.color(v).Alpha(d.alpha) }
+func (d *drawer) col(v any) style.Color { return d.color(v).Alpha(d.alpha) }
 
 func (d *drawer) size(v any) (float32, float32) {
 	a, _ := d.res(v).([]any)
@@ -496,7 +505,7 @@ func (d *drawer) radialIn(r ui.Rect, g *radial) ui.RadialGradient {
 // rectangle to its own pixels, one a DIP, before the scale it is drawn at,
 // which would set a speck of a pixel on a grid of two; so it is filled in
 // the canvas's pixels.
-func (d *drawer) fillRect(r ui.Rect, c ui.Color, radius float32) {
+func (d *drawer) fillRect(r ui.Rect, c style.Color, radius float32) {
 	if c.A == 0 || !d.prim() {
 		return
 	}
@@ -505,9 +514,9 @@ func (d *drawer) fillRect(r ui.Rect, c ui.Color, radius float32) {
 }
 
 // strokeRect strokes a rectangle, as fillRect fills one.
-func (d *drawer) strokeRect(r ui.Rect, c ui.Color, radius, w float32) {
+func (d *drawer) strokeRect(r ui.Rect, c style.Color, radius, w float32) {
 	k := d.pixels()
-	d.inPixels(k, func() { d.pt.Stroke(scaleRect(r, k), c, radius*k, w*k) })
+	d.inPixels(k, func() { d.pt.Border(scaleRect(r, k), c, w*k, radius*k) })
 }
 
 // pixels is what lengths are multiplied by to draw in a canvas's pixels:
@@ -531,6 +540,162 @@ func (d *drawer) inPixels(k float32, fn func()) {
 		return
 	}
 	d.xf(ui.Scaling(1/k, 1/k), 1/k, 1/k, fn)
+}
+
+// cuts are the corners a rect has cut off, clockwise from the top left:
+// one length for all, or one each. None is longer than most.
+func (d *drawer) cuts(v any, most float32) (c [4]float32) {
+	if a, ok := d.res(v).([]any); ok && len(a) == 4 {
+		for i := range c {
+			c[i] = min(max(d.length(a[i], 0), 0), most)
+		}
+		return c
+	}
+	n := min(max(d.length(v, 0), 0), most)
+	return [4]float32{n, n, n, n}
+}
+
+// cutRect draws a rect with its corners cut off at 45 degrees. A stroke
+// runs inside the shape, as a rect's border does.
+func (d *drawer) cutRect(r ui.Rect, c [4]float32, o *Obj) {
+	if r.W <= 0 || r.H <= 0 {
+		return
+	}
+	shape := func(in float32) *kPath {
+		// Moved in by in, a cut's ends move by in·tan(22.5°).
+		t := in * .41421356
+		x0, y0, x1, y1 := r.X+in, r.Y+in, r.X+r.W-in, r.Y+r.H-in
+		k := c
+		for i := range k {
+			if k[i] > 0 {
+				k[i] = max(k[i]-in+t, 0)
+			}
+		}
+		p := d.newPath()
+		p.MoveTo(x0+k[0], y0).LineTo(x1-k[1], y0).LineTo(x1, y0+k[1]).LineTo(x1, y1-k[2]).
+			LineTo(x1-k[2], y1).LineTo(x0+k[3], y1).LineTo(x0, y1-k[3]).LineTo(x0, y0+k[0])
+		p.Close()
+		return p
+	}
+	k := d.pixels()
+	if f := d.paint(o.Get("fill")); f.ok && f.linear == nil && max(r.W, r.H)*d.px() > cutMask {
+		if d.prim() {
+			d.cutFill(r, c, f.c)
+		}
+	} else if f.ok {
+		d.masks++
+		if d.prim() {
+			p := shape(0)
+			d.inPixels(k, func() {
+				if f.linear != nil {
+					d.pt.FillPathGradient(&p.Path, *f.linear)
+				} else {
+					d.pt.FillPath(&p.Path, f.c)
+				}
+			})
+		}
+	}
+	if s := d.paint(o.Get("stroke")); s.ok {
+		d.masks++
+		if d.prim() {
+			w := d.strokeWidth(o.Get("width"), 1)
+			if s.linear == nil && max(r.W, r.H)*d.px() > cutMask {
+				d.cutStroke(r, d.cuts(o.Get("cut"), min(r.W, r.H)/2), w, s.c)
+				return
+			}
+			p := shape(w / 2)
+			d.inPixels(k, func() { d.pt.StrokePath(&p.Path, w*k, s.c) })
+		}
+	}
+}
+
+// cutMask is the size in pixels past which a shape's mask is made of tiles.
+const cutMask = 400
+
+// cutFill fills a rect with cut corners in one color: rects, and a small
+// triangle for each corner. As one path, a plate as large as a cell takes a
+// mask as large, whose tiles show a seam where they meet.
+func (d *drawer) cutFill(r ui.Rect, c [4]float32, col style.Color) {
+	k := d.pixels()
+	for i := range c { // whole pixels, so that the pieces meet without a seam
+		c[i] = float32(math.Round(float64(c[i]*k))) / k
+	}
+	fill := func(x0, y0, x1, y1 float32) {
+		if x1 > x0 && y1 > y0 {
+			d.pt.Fill(ui.Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}, col, 0)
+		}
+	}
+	x0, y0, x1, y1 := r.X, r.Y, r.X+r.W, r.Y+r.H
+	top, bottom := max(c[0], c[1]), max(c[2], c[3])
+	// At a scale of 1.5 the pieces don't end on whole pixels of the screen:
+	// opaque ones reach a little under each other, so that none of what is
+	// behind shows between them.
+	var o float32
+	if col.A >= 1 {
+		o = min(1, (r.H-top-bottom)/2, r.W/4)
+	}
+	fill(x0, y0+top, x1, y1-bottom)
+	fill(x0+c[0], y0, x1-c[1], y0+top+o)
+	fill(x0, y0+c[0], x0+c[0]+o, y0+top+o)
+	fill(x1-c[1]-o, y0+c[1], x1, y0+top+o)
+	fill(x0+c[3], y1-bottom-o, x1-c[2], y1)
+	fill(x0, y1-bottom-o, x0+c[3]+o, y1-c[3])
+	fill(x1-c[2]-o, y1-bottom-o, x1, y1-c[2])
+	// The corner at x, y, cut by n, its inside towards sx, sy.
+	corner := func(n, x, y, sx, sy float32) {
+		if n <= 0 {
+			return
+		}
+		p := d.newPath()
+		p.MoveTo(x, y+sy*n).LineTo(x+sx*n, y)
+		if o > 0 {
+			p.LineTo(x+sx*(n+o), y).LineTo(x+sx*(n+o), y+sy*(n+o)).LineTo(x, y+sy*(n+o))
+		} else {
+			p.LineTo(x+sx*n, y+sy*n)
+		}
+		p.Close()
+		d.inPixels(k, func() { d.pt.FillPath(&p.Path, col) })
+	}
+	corner(c[0], x0, y0, 1, 1)
+	corner(c[1], x1, y0, -1, 1)
+	corner(c[2], x1, y1, -1, -1)
+	corner(c[3], x0, y1, 1, -1)
+}
+
+// cutStroke draws the border of a rect with cut corners inside it: a rect
+// for each side and a small path for each corner, for cutFill's reason.
+func (d *drawer) cutStroke(r ui.Rect, c [4]float32, w float32, col style.Color) {
+	k := d.pixels()
+	for i := range c {
+		c[i] = float32(math.Round(float64(c[i]*k))) / k
+	}
+	x0, y0, x1, y1 := r.X, r.Y, r.X+r.W, r.Y+r.H
+	// A square corner is the top's or the bottom's.
+	l := func(v float32) float32 {
+		if v > 0 {
+			return v
+		}
+		return w
+	}
+	d.pt.Fill(ui.Rect{X: x0 + c[0], Y: y0, W: x1 - c[1] - x0 - c[0], H: w}, col, 0)
+	d.pt.Fill(ui.Rect{X: x0 + c[3], Y: y1 - w, W: x1 - c[2] - x0 - c[3], H: w}, col, 0)
+	d.pt.Fill(ui.Rect{X: x0, Y: y0 + l(c[0]), W: w, H: r.H - l(c[0]) - l(c[3])}, col, 0)
+	d.pt.Fill(ui.Rect{X: x1 - w, Y: y0 + l(c[1]), W: w, H: r.H - l(c[1]) - l(c[2])}, col, 0)
+	// The inner edge of a cut meets the sides' w further along by w·tan(22.5°).
+	t := w * .41421356
+	corner := func(n, x, y, sx, sy float32) {
+		if n <= 0 {
+			return
+		}
+		p := d.newPath()
+		p.MoveTo(x, y+sy*n).LineTo(x+sx*n, y).LineTo(x+sx*(n+t), y+sy*w).LineTo(x+sx*w, y+sy*(n+t))
+		p.Close()
+		d.inPixels(k, func() { d.pt.FillPath(&p.Path, col) })
+	}
+	corner(c[0], x0, y0, 1, 1)
+	corner(c[1], x1, y0, -1, 1)
+	corner(c[2], x1, y1, -1, -1)
+	corner(c[3], x0, y1, 1, -1)
 }
 
 func scaleRect(r ui.Rect, k float32) ui.Rect {
@@ -694,7 +859,7 @@ func (d *drawer) grid(o *Obj) {
 		every = int(d.num(m.Get("every")))
 		major = d.col(m.Get("color"))
 	}
-	at := func(i int) ui.Color {
+	at := func(i int) style.Color {
 		if every > 0 && i%every == 0 {
 			return major
 		}
@@ -861,8 +1026,9 @@ func (d *drawer) text(o *Obj) {
 	if c.A == 0 || !d.prim() {
 		return
 	}
-	d.pt.RichText(0, 0, maxW, ui.Span{Text: s, Font: Face(face), Size: size, Italic: d.boolean(o.Get("italic")),
-		Weight: int(d.num(o.Get("weight"))), Color: c})
+	d.pt.RichText(0, 0, maxW, ui.Span{Text: s, Style: style.Of(style.Font(Face(face)), style.FontSize(size), style.Italic(d.boolean(o.Get("italic"))),
+		style.FontWeight(style.Weight(
+			int(d.num(o.Get("weight"))))), style.TextColor(c))})
 }
 
 // scatter draws count copies of an item, placed by hash in a region.

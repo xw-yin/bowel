@@ -22,16 +22,15 @@ func escape(tt *ui.Tester) {
 func TestEscapePutsTheWindowAway(t *testing.T) {
 	u := fixtureUI()
 	tt := ui.NewTester(u.view, 1060, 760)
-	tt.Move(1040, 740)
+	tt.MoveTo(ui.Point{X: 1040, Y: 740})
 	tt.Advance(time.Second)
-	u.home.x, u.home.sub = "routes", "ai"
+	u.home.x.Set("traffic")
 	tt.Frame()
 	tt.Advance(time.Second)
 
-	// The routes cell shows its list beside the group: no step between.
 	escape(tt)
-	if u.home.x != "" || u.home.sub != "" || u.closes != 0 {
-		t.Fatalf("first Escape: x %q sub %q closes %d, want the whole board", u.home.x, u.home.sub, u.closes)
+	if u.home.x.Peek() != "" || u.home.sub.Peek() != "" || u.closes != 0 {
+		t.Fatalf("first Escape: x %q sub %q closes %d, want the whole board", u.home.x.Peek(), u.home.sub.Peek(), u.closes)
 	}
 	tt.KeyRepeat(0, ui.KeyEscape)
 	tt.Advance(time.Second)
@@ -42,6 +41,7 @@ func TestEscapePutsTheWindowAway(t *testing.T) {
 	if u.closes != 1 {
 		t.Fatalf("Escape on the whole board: closes %d, want 1", u.closes)
 	}
+	noUntracked(t, tt)
 }
 
 // TestEscapeInTheLog: an open connection closes first; a text field keeps
@@ -49,13 +49,13 @@ func TestEscapePutsTheWindowAway(t *testing.T) {
 // window has it again once the focus leaves.
 func TestEscapeInTheLog(t *testing.T) {
 	u := fixtureUI()
-	u.page = "activity"
+	u.page.Set("activity")
 	tt := ui.NewTester(u.view, 1060, 760)
 	tt.Advance(time.Second)
-	u.act.open = "x"
+	u.act.open.Set("x")
 	tt.Frame()
 	escape(tt)
-	if u.act.open != "" || u.closes != 0 {
+	if u.act.open.Peek() != "" || u.closes != 0 {
 		t.Fatalf("Escape with a connection open: open %q closes %d", u.act.open, u.closes)
 	}
 
@@ -67,10 +67,15 @@ func TestEscapeInTheLog(t *testing.T) {
 	if u.closes != 0 {
 		t.Fatalf("Escape in an empty search field hid the window")
 	}
+	// It gave the focus up (TestEscapeLeavesATextField): back in the field.
+	if err := tt.Click("筛选连接"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
 	tt.Type("zzzz")
 	tt.Advance(time.Second)
 	escape(tt)
-	if u.act.q != "" || u.closes != 0 {
+	if u.act.q.Peek() != "" || u.closes != 0 {
 		t.Fatalf("Escape in the search field: q %q closes %d, want it cleared", u.act.q, u.closes)
 	}
 	// Words that match a value (the app Arc) list it: Escape clears
@@ -82,25 +87,26 @@ func TestEscapeInTheLog(t *testing.T) {
 		t.Fatalf("arc suggests nothing: %q", tt.Texts())
 	}
 	escape(tt)
-	if u.act.q != "" || u.closes != 0 || tt.HasText("筛选为") {
+	if u.act.q.Peek() != "" || u.closes != 0 || tt.HasText("筛选为") {
 		t.Fatalf("Escape with suggestions: q %q closes %d, want them cleared", u.act.q, u.closes)
 	}
 	escape(tt)
 	if u.closes != 0 {
 		t.Fatalf("Escape in the cleared search field hid the window")
 	}
-	tt.ClickAt(1040, 740) // off the field
+	tt.ClickAt(ui.Point{X: 1040, Y: 740}) // off the field
 	tt.Advance(time.Second)
 	escape(tt)
 	if u.closes != 1 {
 		t.Fatalf("Escape after the search: closes %d, want 1", u.closes)
 	}
+	noUntracked(t, tt)
 }
 
 // TestEscapeLeavesSelectsAndSetup: a select's options open, and the first
 // setup never hides on Escape.
 func TestEscapeLeavesSelectsAndSetup(t *testing.T) {
-	u := providersUIFixture()
+	u := providersUIFixture(t)
 	tt := ui.NewTester(u.view, 1060, 760)
 	tt.Advance(time.Second)
 	// The options are the system's menu now, which takes Escape itself:
@@ -109,20 +115,21 @@ func TestEscapeLeavesSelectsAndSetup(t *testing.T) {
 		t.Fatalf("auto-update options did not open: %q (closes %d)", m, u.closes)
 	}
 
-	u = setupFixture()
+	u = setupFixture(t)
 	tt = ui.NewTester(u.view, 1060, 760)
 	tt.Advance(time.Second)
 	escape(tt)
 	if u.closes != 0 {
 		t.Fatalf("Escape in the first setup hid the window")
 	}
+	noUntracked(t, tt)
 }
 
 // TestEscapeClosesSettings: Escape clears a search, then closes, but not
 // from a text field, whose edit it would lose.
 func TestEscapeClosesSettings(t *testing.T) {
 	u := fixtureUI()
-	u.snap.Settings = settings.Defaults.Clone()
+	u.editSnap(func(s *Snapshot) { s.Settings = settings.Defaults.Clone() })
 	tt := ui.NewTesterWith(u.settingsView, 760, 900, ui.TesterOptions{})
 	tt.Advance(time.Second)
 
@@ -133,21 +140,22 @@ func TestEscapeClosesSettings(t *testing.T) {
 		t.Fatalf("Escape in the empty search field closed settings")
 	}
 
-	u.set.query = "端口"
+	u.set.query.Set("端口")
 	tt.Frame()
-	tt.ClickAt(5, 890) // off the field: the focus leaves it
+	tt.ClickAt(ui.Point{X: 5, Y: 890}) // off the field: the focus leaves it
 	tt.Advance(time.Second)
-	if u.set.query != "端口" {
+	if u.set.query.Peek() != "端口" {
 		t.Fatalf("the click off the field changed the search to %q", u.set.query)
 	}
 	escape(tt)
-	if u.set.query != "" || u.closes != 0 {
+	if u.set.query.Peek() != "" || u.closes != 0 {
 		t.Fatalf("Escape with a search: query %q closes %d, want it cleared", u.set.query, u.closes)
 	}
 	escape(tt)
 	if u.closes != 1 {
 		t.Fatalf("Escape in settings: closes %d, want 1", u.closes)
 	}
+	noUntracked(t, tt)
 }
 
 // TestEscapeClosesWhatsNew: What's new closes on Escape as on ⌘W.
@@ -159,4 +167,5 @@ func TestEscapeClosesWhatsNew(t *testing.T) {
 	if u.closes != 1 {
 		t.Fatalf("Escape in What's new: closes %d, want 1", u.closes)
 	}
+	noUntracked(t, tt)
 }

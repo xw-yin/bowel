@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 
@@ -28,7 +29,8 @@ func (t *proxyOrDirect) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := t.proxied.RoundTrip(req)
 	// The transport's name for a failure to connect to the proxy itself.
 	var op *net.OpError
-	if err == nil || !errors.As(err, &op) || op.Op != "proxyconnect" {
+	proxyDown := errors.As(err, &op) && op.Op == "proxyconnect"
+	if err == nil || !proxyDown && !errors.Is(err, io.EOF) {
 		return resp, err
 	}
 	if req.Body != nil && req.Body != http.NoBody { // may be half read

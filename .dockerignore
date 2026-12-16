@@ -1,5 +1,6 @@
-# Only what the image is built from: the Go sources, what they embed, and
-# the script that fetches the core.
+# Only what the image is built from: the Go sources, what they embed (the
+# skins too), MyGo (go.mod replaces it with third_party/mygo) and the script
+# that fetches the core.
 *
 !go.mod
 !go.sum
@@ -10,6 +11,8 @@
 !mygo.json
 !LICENSE
 !PACKAGING-EXCEPTION.md
+!skins/
 !scripts/fetch-core.sh
+!third_party/mygo/
 **/*_test.go
 **/testdata/

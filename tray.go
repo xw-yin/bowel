@@ -321,7 +321,10 @@ func (a *App) trayMenu(s Snapshot) *mygo.Menu {
 		&mygo.MenuItem{Label: i18n.T("接管", "Takeover"), Type: mygo.MenuItemCheckbox, Checked: s.Takeover.On, Accelerator: "CmdOrCtrl+T",
 			Click: func(it *mygo.MenuItem, _ *mygo.Window) { on := it.Checked; go func() { a.logErr(a.setTakeover(on)) }() }},
 		&mygo.MenuItem{Label: i18n.T("系统代理", "System proxy"), Type: mygo.MenuItemCheckbox, Checked: s.Takeover.On && s.Takeover.System.Wanted,
-			Click: func(it *mygo.MenuItem, _ *mygo.Window) { on := it.Checked; go func() { a.logErr(a.setSystemProxy(on)) }() }},
+			Click: func(it *mygo.MenuItem, _ *mygo.Window) {
+				on := it.Checked
+				go func() { a.logErr(a.setSystemProxy(on)) }()
+			}},
 		&mygo.MenuItem{Label: "TUN", Type: mygo.MenuItemCheckbox, Checked: s.Takeover.On && s.Takeover.Tun.Wanted,
 			Click: func(it *mygo.MenuItem, _ *mygo.Window) { on := it.Checked; go func() { a.logErr(a.setTun(on)) }() }},
 		mygo.Separator(),

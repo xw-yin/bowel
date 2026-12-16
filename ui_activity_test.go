@@ -13,91 +13,70 @@ import (
 	"github.com/oboo/moho/internal/routes"
 )
 
-// actFixtureConns is a realistic set of connections for the activity page.
-func actFixtureConns() []Conn {
-	now := time.Now()
-	type spec struct {
-		app, proc, host, ip string
-		port                int
-		net, rule, payload  string
-		route, node         string
-		chain               []string
-		down, up            int64
-		rate                int64
-		age                 time.Duration
-		status, err         string
-	}
-	specs := []spec{
-		{"Arc", "/Applications/Arc.app/Contents/MacOS/Arc", "rr3---sn-i3b7kn.googlevideo.com", "142.250.66.78", 443, "tcp", "GEOSITE", "youtube", "media", "新加坡 01", []string{"流媒体", "新加坡 01"}, 117e6, 1.1e6, 1.05e6, 61 * time.Second, "active", ""},
-		{"Arc", "/Applications/Arc.app/Contents/MacOS/Arc", "www.youtube.com", "142.250.66.46", 443, "tcp", "GEOSITE", "youtube", "media", "新加坡 01", []string{"流媒体", "新加坡 01"}, 50.6e6, 630e3, 160e3, 3 * time.Minute, "active", ""},
-		{"Docker", "/Applications/Docker.app/Contents/MacOS/com.docker.backend", "registry-1.docker.io", "54.227.20.253", 443, "tcp", "DOMAIN-SUFFIX", "docker.io", "dev", "东京 01", []string{"开发", "东京 01"}, 398e6, 1.2e6, 210e3, 40 * time.Second, "active", ""},
-		{"Claude", "/Applications/Claude.app/Contents/MacOS/Claude", "api.anthropic.com", "160.79.104.10", 443, "tcp", "DOMAIN-SUFFIX", "anthropic.com", "ai", "洛杉矶 VPS", []string{"AI 服务", "洛杉矶 VPS"}, 2.2e6, 860e3, 84e3, 12 * time.Second, "active", ""},
-		{"Spotify", "/Applications/Spotify.app/Contents/MacOS/Spotify", "audio-ak.spotifycdn.com", "23.45.12.9", 443, "tcp", "GEOSITE", "spotify", "media", "新加坡 01", []string{"流媒体", "新加坡 01"}, 19e6, 120e3, 41e3, 7 * time.Minute, "active", ""},
-		{"Slack", "/Applications/Slack.app/Contents/MacOS/Slack", "wss-primary.slack.com", "3.120.44.8", 443, "tcp", "MATCH", "", "default", "香港 03 IPLC", []string{"默认", "香港 03 IPLC"}, 430e3, 59e3, 12e3, 2 * time.Hour, "active", ""},
-		{"Arc", "/Applications/Arc.app/Contents/MacOS/Arc", "x.com", "104.244.42.1", 443, "tcp", "MATCH", "", "default", "东京 02", []string{"默认", "东京 02"}, 0, 0, 0, 5 * time.Second, "failed", "dial tcp 104.244.42.1:443: i/o timeout"},
-		{"WeChat", "/Applications/WeChat.app/Contents/MacOS/WeChat", "szshort.weixin.qq.com", "183.3.234.107", 443, "tcp", "GEOSITE", "cn", "direct", "", []string{"DIRECT"}, 88e3, 21e3, 900, 25 * time.Minute, "active", ""},
-		{"git", "/usr/bin/git", "github.com", "20.205.243.166", 22, "tcp", "DOMAIN-SUFFIX", "github.com", "dev", "东京 01", []string{"开发", "东京 01"}, 6.4e6, 210e3, 0, 50 * time.Second, "closed", ""},
-		{"Cursor", "/Applications/Cursor.app/Contents/MacOS/Cursor", "api2.cursor.sh", "35.190.27.112", 443, "tcp", "DOMAIN-SUFFIX", "cursor.sh", "ai", "洛杉矶 VPS", []string{"AI 服务", "洛杉矶 VPS"}, 1.4e6, 380e3, 9e3, 4 * time.Minute, "active", ""},
-		{"Arc", "/Applications/Arc.app/Contents/MacOS/Arc", "www.google.com", "142.250.66.36", 443, "udp", "MATCH", "", "default", "香港 03 IPLC", []string{"默认", "香港 03 IPLC"}, 920e3, 48e3, 3e3, 90 * time.Second, "active", ""},
-		{"mDNSResponder", "/usr/sbin/mDNSResponder", "", "8.8.8.8", 53, "udp", "IP-CIDR", "8.8.8.0/24", "default", "香港 03 IPLC", []string{"默认", "香港 03 IPLC"}, 1200, 400, 0, 2 * time.Second, "closed", ""},
-		{"Telegram", "/Applications/Telegram.app/Contents/MacOS/Telegram", "149.154.167.51", "149.154.167.51", 443, "tcp", "IP-CIDR", "149.154.160.0/20", "default", "香港 02", []string{"默认", "香港 02"}, 3.1e6, 640e3, 2.2e3, 38 * time.Minute, "active", ""},
-		{"Notion", "/Applications/Notion.app/Contents/MacOS/Notion", "www.notion.so", "104.18.23.110", 443, "tcp", "MATCH", "", "default", "香港 03 IPLC", []string{"默认", "香港 03 IPLC"}, 2.6e6, 190e3, 0, 3 * time.Minute, "closed", ""},
-		{"Docker", "/Applications/Docker.app/Contents/MacOS/com.docker.backend", "production.cloudflare.docker.com", "104.16.98.215", 443, "tcp", "DOMAIN-SUFFIX", "docker.com", "dev", "东京 01", []string{"开发", "东京 01"}, 212e6, 400e3, 0, 2 * time.Minute, "closed", ""},
-		{"Netflix", "/Applications/Netflix.app/Contents/MacOS/Netflix", "ipv4-c001-hkg001.1.oca.nflxvideo.net", "45.57.90.1", 443, "tcp", "GEOSITE", "netflix", "media", "新加坡 01", []string{"流媒体", "新加坡 01"}, 0, 0, 0, 3 * time.Second, "failed", "connect failed: connection refused"},
-		{"Zoom", "/Applications/zoom.us.app/Contents/MacOS/zoom.us", "zoom.us", "170.114.52.2", 8801, "udp", "GEOSITE", "zoom", "default", "香港 02", []string{"默认", "香港 02"}, 14e6, 11e6, 180e3, 22 * time.Minute, "active", ""},
-		// A page in Safari, as the core reports it: the WebKit process, not Safari.
-		{routes.WebKitProcess, webKitPath, "www.bilibili.com", "119.3.70.188", 443, "tcp", "GEOSITE", "cn", "direct", "", []string{"DIRECT"}, 5.8e6, 92e3, 64e3, 6 * time.Minute, "active", ""},
-		{"npm", "/opt/homebrew/bin/node", "registry.npmjs.org", "104.16.2.35", 443, "tcp", "DOMAIN-SUFFIX", "npmjs.org", "dev", "东京 01", []string{"开发", "东京 01"}, 31e6, 820e3, 0, 15 * time.Second, "closed", ""},
-		{"ChatGPT", "/Applications/ChatGPT.app/Contents/MacOS/ChatGPT", "chatgpt.com", "104.18.32.47", 443, "tcp", "DOMAIN-SUFFIX", "chatgpt.com", "ai", "洛杉矶 VPS", []string{"AI 服务", "洛杉矶 VPS"}, 620e3, 140e3, 22e3, 9 * time.Minute, "active", ""},
-	}
-	out := make([]Conn, len(specs))
-	for i, s := range specs {
-		c := Conn{
-			ID: fmt.Sprintf("c%02d", i+1), App: s.app, Process: s.proc, Host: s.host, IP: s.ip, Port: s.port, Network: s.net,
-			Rule: s.rule, Payload: s.payload, Route: s.route, Node: s.node, Chain: s.chain,
-			Down: s.down, Up: s.up, DownRate: s.rate, UpRate: s.rate / 20, Start: now.Add(-s.age), Status: s.status, Error: s.err,
-		}
-		if s.status != "active" {
-			c.End = now.Add(-s.age / 3)
-			c.DownRate, c.UpRate = 0, 0
-		}
-		out[i] = c
-	}
-	return out
-}
-
-func actFixtureLogs() []LogLine {
-	base := time.Date(2026, 11, 7, 19, 24, 10, 0, time.Local)
-	texts := []struct{ lv, text string }{
-		{"info", "[TCP] Arc → rr3---sn-i3b7kn.googlevideo.com:443 命中 GEOSITE(youtube) → 流媒体[新加坡 01]"},
-		{"info", "[TCP] Claude → api.anthropic.com:443 命中 DOMAIN-SUFFIX(anthropic.com) → AI 服务[洛杉矶 VPS]"},
-		{"warning", "东京 02 健康检查超时（连续第 3 次）"},
-		{"error", "[TCP] Arc → x.com:443 拨号失败：东京 02 i/o timeout"},
-		{"info", "默认 自动切换：东京 02 → 香港 03 IPLC（41 ms）"},
-		{"debug", "[DNS] x.com → 104.244.42.1（fake-ip 198.18.0.42）"},
-		{"info", "[TCP] Docker → registry-1.docker.io:443 命中 DOMAIN-SUFFIX(docker.io) → 开发[东京 01]"},
-		{"info", "[UDP] Zoom → zoom.us:8801 命中 GEOSITE(zoom) → 默认[香港 02]"},
-		{"debug", "[DNS] chatgpt.com → 104.18.32.47"},
-		{"warning", "服务商 B 流量已用 94%"},
-		{"info", "[TCP] com.apple.WebKit.Networking → www.bilibili.com:443 命中 GEOSITE(cn) → 直连"},
-		{"error", "[TCP] Netflix → ipv4-c001-hkg001.1.oca.nflxvideo.net:443 connect failed: connection refused"},
-	}
-	out := make([]LogLine, len(texts))
-	for i, t := range texts {
-		out[i] = LogLine{Seq: int64(i + 1), Time: base.Add(time.Duration(i) * 700 * time.Millisecond), Level: t.lv, Text: t.text}
-	}
-	return out
-}
-
-func actUI() *UI {
+// actUI is the window on the activity page over the fixture's traffic,
+// once the window's files are ported.
+func actUI(t *testing.T) *UI {
+	t.Helper()
 	u := fixtureUI()
-	u.page = "activity"
+	u.page.Set("activity")
 	u.act.apply(actFixtureConns(), actFixtureLogs())
 	return u
 }
 
+// actData is the page's state over the fixture's traffic, with no window,
+// for the tests of what it keeps and of its parts.
+func actData() *UI {
+	u := snapUI()
+	u.act.apply(actFixtureConns(), actFixtureLogs())
+	return u
+}
+
+// A rule of addresses that resolves, above the rule that takes the name,
+// may take it first: the tester says it depends on the lookup.
+func TestActivityResolveBefore(t *testing.T) {
+	u := actUI(t)
+	u.routes.test.Set("www.example.com")
+	u.editSnap(func(s *Snapshot) {
+		s.Mode = "rule"
+		s.Settings.Rules = []routes.UserRule{
+			{Kind: routes.KindIP, Value: "93.184.0.0/16", Route: "ai", Resolve: true},
+			{Kind: routes.KindSuffix, Value: "example.com", Route: "direct"},
+		}
+	})
+	tt := ui.NewTester(u.view, 1060, 760)
+	tt.Frame()
+	tt.Advance(time.Second)
+	if !tt.HasText("取决于解析结果") {
+		t.Error("a resolving rule above: missing 取决于解析结果")
+	}
+}
+
+func TestActivityUnmatchedAddress(t *testing.T) {
+	u := actUI(t)
+	u.routes.test.Set("aaaaa.com")
+	u.editSnap(func(s *Snapshot) { s.Routes[0].Name = "我的出口" })
+	tt := ui.NewTester(u.view, 1060, 760)
+	for _, tc := range []struct {
+		mode   string
+		direct bool
+		want   string
+	}{
+		{"rule", false, "兜底：我的出口"},
+		{"rule", true, "兜底：直接连接"},
+		{"direct", true, "直接连接"},
+		{"global", false, "🇭🇰 香港 03 IPLC"},
+	} {
+		u.editSnap(func(s *Snapshot) { s.Mode, s.Routes[0].Direct = tc.mode, tc.direct })
+		tt.Frame()
+		tt.Advance(time.Second)
+		if !tt.HasText(tc.want) {
+			t.Errorf("mode %s, direct %v: missing %q", tc.mode, tc.direct, tc.want)
+		}
+	}
+}
+
 func TestActivityList(t *testing.T) {
-	u := actUI()
+	u := actUI(t)
 	tt := ui.NewTester(u.view, 1060, 760)
 	tt.Advance(time.Second)
 	shot(t, tt, "activity")
@@ -123,16 +102,16 @@ func TestActivityList(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second) // the rows glide to their new places
-	if !u.act.asc || !above(tt, "www.youtube.com", "registry-1.docker.io") {
-		t.Errorf("速率 did not reverse: asc %v %v", u.act.asc, ys(tt, order...))
+	if !u.act.asc.Peek() || !above(tt, "www.youtube.com", "registry-1.docker.io") {
+		t.Errorf("速率 did not reverse: asc %v %v", u.act.asc.Peek(), ys(tt, order...))
 	}
 	// By duration: Slack's two hours first.
 	if err := tt.Click("时长"); err != nil {
 		t.Fatal(err)
 	}
 	rows := u.actFiltered()
-	if u.act.sort != "dur" || rows[0].App != "Slack" {
-		t.Errorf("时长 sort: %q first is %s", u.act.sort, rows[0].App)
+	if u.act.sort.Peek() != "dur" || rows[0].App != "Slack" {
+		t.Errorf("时长 sort: %q first is %s", u.act.sort.Peek(), rows[0].App)
 	}
 	// All, then failed.
 	if err := tt.Click("全部 20"); err != nil {
@@ -148,13 +127,14 @@ func TestActivityList(t *testing.T) {
 		t.Errorf("失败: %d rows, %q", n, tt.Texts())
 	}
 	shot(t, tt, "activity-failed")
+	noUntracked(t, tt)
 }
 
 // TestActivitySortWords: 应用, 目标, 命中规则 and 路由 · 出口 sort the rows
 // by what they show, A to Z on the first click and Z to A on the next,
 // with a row that shows nothing there last both ways (#288).
 func TestActivitySortWords(t *testing.T) {
-	u := actUI()
+	u := actUI(t)
 	conns := actFixtureConns()
 	conns[1].App = "" // www.youtube.com, from an app the core can't tell
 	u.act.apply(conns, nil)
@@ -163,8 +143,8 @@ func TestActivitySortWords(t *testing.T) {
 	sorted := func(head, key string, asc bool) {
 		t.Helper()
 		rows := u.actFiltered()
-		if u.act.sort != key || u.act.asc != asc || len(rows) < 2 {
-			t.Fatalf("%s: sort %q asc %v, %d rows", head, u.act.sort, u.act.asc, len(rows))
+		if u.act.sort.Peek() != key || u.act.asc.Peek() != asc || len(rows) < 2 {
+			t.Fatalf("%s: sort %q asc %v, %d rows", head, u.act.sort.Peek(), u.act.asc.Peek(), len(rows))
 		}
 		words := u.actWords(key, u.actDevNames())
 		for i := 1; i < len(rows); i++ {
@@ -210,6 +190,7 @@ func TestActivitySortWords(t *testing.T) {
 			}
 		}
 	}
+	noUntracked(t, tt)
 }
 
 // clickHead clicks the table's column head that says s, rather than the
@@ -225,14 +206,14 @@ func clickHead(tt *ui.Tester, s string) error {
 		return fmt.Errorf("no column head %q: %q", s, tt.Texts())
 	}
 	b := head.Bounds
-	tt.ClickAt(b.X+b.W/2, b.Y+b.H/2)
+	tt.ClickAt(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
 	return nil
 }
 
 // TestActivityBlocked: what a rule refused has its own filter and says so
 // where the others give a duration.
 func TestActivityBlocked(t *testing.T) {
-	u := actUI()
+	u := actUI(t)
 	now := time.Now()
 	u.act.apply(append(actFixtureConns(), Conn{ID: "blocked-1", App: "Arc", Host: "ads.example.com", Port: 443, Network: "tcp", Rule: "DomainSuffix",
 		Payload: "ads.example.com", Route: "reject", Chain: []string{"拦截"}, Start: now, End: now, Status: "blocked"}), actFixtureLogs())
@@ -254,14 +235,15 @@ func TestActivityBlocked(t *testing.T) {
 	if hasTextPart(tt, "registry-1.docker.io") {
 		t.Errorf("other connections show under 已拦截")
 	}
+	noUntracked(t, tt)
 }
 
 func TestActivitySearch(t *testing.T) {
-	u := actUI()
-	u.act.status = slices.Index(actStatuses, "all")
+	u := actUI(t)
+	u.act.status.Set(slices.Index(actStatuses, "all"))
 	tt := ui.NewTester(u.view, 1060, 760)
 	tt.Advance(time.Second)
-	u.act.q = "app:Arc"
+	u.act.q.Set("app:Arc")
 	tt.Frame()
 	rows := u.actFiltered()
 	if len(rows) != 4 {
@@ -287,59 +269,60 @@ func TestActivitySearch(t *testing.T) {
 		"youtube 142.250.66.46": 1,
 		"nothing-like-this":     0,
 	} {
-		u.act.q = q
+		u.act.q.Set(q)
 		if n := len(u.actFiltered()); n != want {
 			t.Errorf("%q keeps %d rows, want %d", q, n, want)
 		}
 	}
-	u.act.q = "nothing-like-this"
+	u.act.q.Set("nothing-like-this")
 	tt.Frame()
 	if !tt.HasText("没有符合条件的连接") {
 		t.Errorf("no empty state: %q", tt.Texts())
 	}
 	// Conditions: route, network, app; OR within one, AND across them.
-	u.act.q = ""
-	u.act.conds = []actCond{{Field: "route", Values: []string{"dev"}}}
+	u.act.q.Set("")
+	u.act.conds.Set([]actCond{{Field: "route", Values: []string{"dev"}}})
 	tt.Frame()
 	if n := len(u.actFiltered()); n != 4 {
 		t.Errorf("route dev keeps %d rows", n)
 	}
-	u.act.conds = []actCond{{Field: "net", Values: []string{"UDP"}}}
+	u.act.conds.Set([]actCond{{Field: "net", Values: []string{"UDP"}}})
 	if n := len(u.actFiltered()); n != 3 {
 		t.Errorf("UDP keeps %d rows", n)
 	}
-	u.act.conds = []actCond{{Field: "net", Neg: true, Values: []string{"UDP"}}}
+	u.act.conds.Set([]actCond{{Field: "net", Neg: true, Values: []string{"UDP"}}})
 	if n := len(u.actFiltered()); n != 17 {
 		t.Errorf("not UDP keeps %d rows", n)
 	}
-	u.act.conds = []actCond{{Field: "app", Values: []string{"Arc", "Docker"}}}
+	u.act.conds.Set([]actCond{{Field: "app", Values: []string{"Arc", "Docker"}}})
 	if n := len(u.actFiltered()); n != 6 {
 		t.Errorf("Arc or Docker keeps %d rows", n)
 	}
-	u.act.conds = append(u.act.conds, actCond{Field: "route", Values: []string{"default"}})
+	u.act.conds.Set(append(u.act.conds.Peek(), actCond{Field: "route", Values: []string{"default"}}))
 	if n := len(u.actFiltered()); n != 2 {
 		t.Errorf("Arc or Docker, and 其他流量, keeps %d rows", n)
 	}
-	u.act.conds = nil
+	u.act.conds.Set(nil)
 	u.act.filterApp("Docker")
 	tt.Frame()
 	if n := len(u.actFiltered()); n != 2 || !tt.HasText("Docker") {
 		t.Errorf("filterApp(Docker) keeps %d rows", n)
 	}
+	noUntracked(t, tt)
 }
 
 func TestActivityDetail(t *testing.T) {
-	u := actUI()
+	u := actUI(t)
 	tt := ui.NewTester(u.view, 1060, 760)
 	tt.Advance(time.Second)
 	if err := tt.Click("api.anthropic.com:443"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
-	if u.act.open != "c04" {
-		t.Fatalf("open %q", u.act.open)
+	if u.act.open.Peek() != "c04" {
+		t.Fatalf("open %q", u.act.open.Peek())
 	}
-	for _, want := range []string{"/Applications/Claude.app/Contents/MacOS/Claude", "160.79.104.10", "DOMAIN-SUFFIX,anthropic.com", "洛杉矶 · Hysteria2", "复制域名", "相关日志", "断开"} {
+	for _, want := range []string{"/Applications/Claude.app", "160.79.104.10 · TCP 443", "anthropic.com 和它的子域名", "洛杉矶 · Hysteria2", "复制域名", "相关日志", "断开"} {
 		if !hasTextPart(tt, want) {
 			t.Errorf("detail lacks %q: %q", want, tt.Texts())
 		}
@@ -352,27 +335,78 @@ func TestActivityDetail(t *testing.T) {
 		t.Errorf("clipboard %q", got)
 	}
 	// The failed one shows its error.
-	u.act.status, u.act.open = 2, "c07"
+	u.act.status.Set(2)
+	u.act.open.Set("c07")
 	tt.Frame()
 	tt.Advance(time.Second)
-	if !hasTextPart(tt, "dial tcp 104.244.42.1:443: i/o timeout") {
+	if !hasTextPart(tt, "dial tcp 104.244.42.1:443: i/o timeout") || !hasTextPart(tt, "超时，没有收到回应") {
 		t.Errorf("failed detail lacks the error: %q", tt.Texts())
 	}
 	shot(t, tt, "activity-open-failed")
 	// 相关日志 goes to the logs, filtered by the host.
-	u.act.status, u.act.open = 0, "c04"
+	u.act.status.Set(0)
+	u.act.open.Set("c04")
 	tt.Frame()
 	if err := tt.Click("相关日志"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
-	if !u.act.logTab || u.act.logQ != "api.anthropic.com" || len(u.act.filteredLogs()) != 1 {
-		t.Errorf("相关日志: tab %v q %q, %d lines", u.act.logTab, u.act.logQ, len(u.act.filteredLogs()))
+	if u.act.tab.Peek() != actTabLogs || u.act.logQ.Peek() != "api.anthropic.com" || len(u.act.filteredLogs()) != 1 {
+		t.Errorf("相关日志: tab %v q %q, %d lines", (u.act.tab.Peek() == actTabLogs), u.act.logQ.Peek(), len(u.act.filteredLogs()))
 	}
+	noUntracked(t, tt)
+}
+
+// TestActivityDetailExitIP: a connection's 出口 says the IP it leaves by,
+// the one the home shows, with its network; a node not measured yet
+// says its IP is unknown. The phone's sheet reads the same.
+func TestActivityDetailExitIP(t *testing.T) {
+	u := actUI(t)
+	u.editSnap(func(s *Snapshot) {
+		for i := range s.Nodes {
+			if s.Nodes[i].Display == "洛杉矶 VPS" {
+				s.Nodes[i].Where.IP, s.Nodes[i].Where.ASN, s.Nodes[i].Where.Org = "203.0.113.7", 13335, "Cloudflare, Inc."
+			}
+			if s.Nodes[i].Display == "新加坡 01" {
+				s.Nodes[i].Where.IP = ""
+			}
+		}
+	})
+	tt := ui.NewTester(u.view, 1060, 760)
+	tt.Advance(time.Second)
+	if err := tt.Click("api.anthropic.com:443"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	if !hasTextPart(tt, "203.0.113.7 · AS13335 Cloudflare, Inc.") {
+		t.Errorf("detail lacks the exit IP: %q", tt.Texts())
+	}
+	shot(t, tt, "activity-open-exit-ip")
+	u.act.open.Set("c01")
+	tt.Frame()
+	tt.Advance(time.Second)
+	if !hasTextPart(tt, "新加坡 · Shadowsocks · IP 未知") {
+		t.Errorf("detail of a node with no IP lacks IP 未知: %q", tt.Texts())
+	}
+	noUntracked(t, tt)
+
+	// The phone's sheet.
+	u.act.open.Set("")
+	ph := ui.NewTester(u.view, 360, 780)
+	actPhoneSettle(ph)
+	if err := ph.Click("api.anthropic.com:443"); err != nil {
+		t.Fatal(err)
+	}
+	actPhoneSettle(ph)
+	if !u.act.connSheet.Peek() || !hasTextPart(ph, "203.0.113.7 · AS13335 Cloudflare, Inc.") {
+		t.Errorf("phone sheet lacks the exit IP: %q", ph.Texts())
+	}
+	shot(t, ph, "activity-phone-sheet-exit-ip")
+	noUntracked(t, ph)
 }
 
 func TestActivityClose(t *testing.T) {
-	u := actUI()
+	u := actUI(t)
 	tt := ui.NewTester(u.view, 1060, 760)
 	tt.Advance(time.Second)
 	// One row's ×.
@@ -380,11 +414,11 @@ func TestActivityClose(t *testing.T) {
 	if err := tt.Click("断开"); err != nil {
 		t.Fatal(err)
 	}
-	if u.act.count("active") != before-1 || u.act.open != "" {
-		t.Errorf("× closed %d, opened %q", before-u.act.count("active"), u.act.open)
+	if u.act.count("active") != before-1 || u.act.open.Peek() != "" {
+		t.Errorf("× closed %d, opened %q", before-u.act.count("active"), u.act.open.Peek())
 	}
 	// 断开这 N 个 waits for a second click, then closes what the filter keeps.
-	u.act.q = "route:媒体"
+	u.act.q.Set("route:媒体")
 	tt.Frame()
 	if err := tt.Click("断开这 2 个"); err != nil {
 		t.Fatal(err)
@@ -401,7 +435,7 @@ func TestActivityClose(t *testing.T) {
 	if err := tt.Click("确认断开 2 个？"); err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range u.act.conns {
+	for _, c := range u.act.conns.Peek() {
 		if c.Route == "media" && c.Status == "active" {
 			t.Errorf("%s still active", c.Host)
 		}
@@ -409,11 +443,12 @@ func TestActivityClose(t *testing.T) {
 	if u.act.count("active") != before-3 {
 		t.Errorf("closed %d in all", before-u.act.count("active"))
 	}
+	noUntracked(t, tt)
 }
 
 func TestActivityLogs(t *testing.T) {
 	for _, dark := range []bool{false, true} {
-		u := actUI()
+		u := actUI(t)
 		u.act.showLogs()
 		tt := ui.NewTesterWith(u.view, 1060, 760, ui.TesterOptions{Dark: dark})
 		tt.Advance(time.Second)
@@ -428,25 +463,26 @@ func TestActivityLogs(t *testing.T) {
 		if n := len(u.act.filteredLogs()); n != 2 || hasTextPart(tt, "健康检查") {
 			t.Errorf("错误 keeps %d lines", n)
 		}
-		u.act.level, u.act.logQ = 0, "dns"
+		u.act.level.Set(0)
+		u.act.logQ.Set("dns")
 		if n := len(u.act.filteredLogs()); n != 2 {
 			t.Errorf("dns keeps %d lines", n)
 		}
 		// The log's filter is the connections': conditions as chips, and
 		// the level's numbers follow it.
-		u.act.logQ = ""
-		u.act.logConds = []actCond{{Field: "kind", Values: []string{"DNS"}}}
+		u.act.logQ.Set("")
+		u.act.logConds.Set([]actCond{{Field: "kind", Values: []string{"DNS"}}})
 		if n := len(u.act.filteredLogs()); n != 2 || u.act.levelCounts()["debug"] != 2 || u.act.levelCounts()["info"] != 0 {
 			t.Errorf("kind DNS keeps %d lines, counts %v", n, u.act.levelCounts())
 		}
-		u.act.logConds = []actCond{{Field: "app", Values: []string{"Arc"}}, {Field: "kind", Neg: true, Values: []string{"UDP"}}}
+		u.act.logConds.Set([]actCond{{Field: "app", Values: []string{"Arc"}}, {Field: "kind", Neg: true, Values: []string{"UDP"}}})
 		if n := len(u.act.filteredLogs()); n != 2 {
 			t.Errorf("app Arc keeps %d lines", n)
 		}
 		if !slices.ContainsFunc(u.actLogSrc().suggest("kind:"), func(s actSug) bool { return s.v == "DNS" }) {
 			t.Errorf("kind: offers %v", u.actLogSrc().suggest("kind:"))
 		}
-		u.act.logConds = nil
+		u.act.logConds.Set(nil)
 		tt.Frame()
 		if err := tt.Click("＋ 筛选"); err != nil {
 			t.Fatal(err)
@@ -456,58 +492,64 @@ func TestActivityLogs(t *testing.T) {
 			t.Errorf("the log's ＋ 筛选 lists %q", tt.Texts())
 		}
 		shot(t, tt, "activity-logs-filter"+suffix)
-		u.act.pop = false
-		u.act.logConds = []actCond{{Field: "kind", Values: []string{"TCP"}}, {Field: "app", Neg: true, Values: []string{"Arc"}}}
+		u.act.pop.Set(false)
+		u.act.logConds.Set([]actCond{{Field: "kind", Values: []string{"TCP"}}, {Field: "app", Neg: true, Values: []string{"Arc"}}})
 		tt.Frame()
 		shot(t, tt, "activity-logs-chips"+suffix)
-		u.act.logConds = nil
+		u.act.logConds.Set(nil)
 		if dark {
-			u.act.logTab, u.act.logQ = false, ""
-			u.act.open = "c01"
+			u.act.tab.Set(actTabConns)
+			u.act.logQ.Set("")
+			u.act.open.Set("c01")
 			tt.Frame()
 			tt.Advance(time.Second)
 			shot(t, tt, "activity-dark")
 		}
+		noUntracked(t, tt)
 	}
 }
 
 func TestActivityOff(t *testing.T) {
-	u := actUI()
-	u.snap.Takeover.On, u.snap.State = false, StateOff
+	u := actUI(t)
+	u.editSnap(func(s *Snapshot) { s.Takeover.On, s.State = false, StateOff })
 	// Nothing observed: no connection, no event, no history.
-	u.act.conns, u.tick, u.home.hist = nil, Tick{}, nil
+	u.act.conns.Set(nil)
+	u.tick.Set(Tick{})
+	u.home.hist.Set(nil)
 	tt := ui.NewTester(u.view, 1060, 760)
 	tt.Advance(time.Second)
 	if !hasTextPart(tt, "流量现在不经过 Bowel") || !tt.HasText("0") || !tt.HasText("个活跃连接") {
 		t.Errorf("off lacks its note: %q", tt.Texts())
 	}
 	shot(t, tt, "activity-off")
+	noUntracked(t, tt)
 }
 
 func TestActivityNarrow(t *testing.T) {
-	u := actUI()
-	u.act.open = "c01"
+	u := actUI(t)
+	u.act.open.Set("c01")
 	tt := ui.NewTester(u.view, 960, 660)
 	tt.Advance(time.Second)
 	shot(t, tt, "activity-narrow")
+	noUntracked(t, tt)
 }
 
 func TestActivityApplyKeepsLast(t *testing.T) {
-	var a activityUI
+	a := newActivityUI()
 	var lines []LogLine
 	for i := 1; i <= 2500; i++ {
 		lines = append(lines, LogLine{Seq: int64(i), Text: "x"})
 	}
 	a.apply(nil, lines[:1500])
 	a.apply(nil, lines[1400:]) // overlapping lines come once
-	if len(a.logs) != actMaxLogs || a.logs[0].Seq != 501 || a.lastSeq != 2500 {
-		t.Errorf("%d lines from %d, last %d", len(a.logs), a.logs[0].Seq, a.lastSeq)
+	if logs := a.logs.Peek(); len(logs) != actMaxLogs || logs[0].Seq != 501 || a.lastSeq != 2500 {
+		t.Errorf("%d lines from %d, last %d", len(logs), logs[0].Seq, a.lastSeq)
 	}
 }
 
 func TestActivityPoller(t *testing.T) {
 	var mu sync.Mutex // the main thread
-	var a activityUI
+	a := newActivityUI()
 	wanted := true
 	fetches := 0
 	update := func(fn func()) { mu.Lock(); defer mu.Unlock(); fn() }
@@ -531,21 +573,12 @@ func TestActivityPoller(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the poller did not stop")
 	}
-	if a.polling || len(a.conns) != 2 || len(a.logs) != 2 || a.lastSeq != 2 {
-		t.Errorf("polling %v, %d conns, %d logs, last %d", a.polling, len(a.conns), len(a.logs), a.lastSeq)
+	if a.polling || len(a.conns.Peek()) != 2 || len(a.logs.Peek()) != 2 || a.lastSeq != 2 {
+		t.Errorf("polling %v, %d conns, %d logs, last %d", a.polling, len(a.conns.Peek()), len(a.logs.Peek()), a.lastSeq)
 	}
 }
 
 // ---- Helpers ----
-
-func hasTextPart(tt *ui.Tester, s string) bool {
-	for _, t := range tt.Texts() {
-		if strings.Contains(t, s) {
-			return true
-		}
-	}
-	return false
-}
 
 func ys(tt *ui.Tester, texts ...string) []float32 {
 	var out []float32
@@ -584,7 +617,7 @@ func findPart(tt *ui.Tester, s string) (ui.Rect, bool) {
 // Mac's many daemons do.
 func TestActivityAppValuesScroll(t *testing.T) {
 	u := fixtureUI()
-	u.page = "activity"
+	u.page.Set("activity")
 	base := actFixtureConns()[0]
 	var conns []Conn
 	for i := range 60 {
@@ -607,15 +640,15 @@ func TestActivityAppValuesScroll(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
-	if u.act.popField != "app" {
-		t.Fatalf("opened field %q", u.act.popField)
+	if u.act.popField.Peek() != "app" {
+		t.Fatalf("opened field %q", u.act.popField.Peek())
 	}
 	fv, ok := tt.AccessByRole(ui.RoleButton, "daemon00")
 	first := fv.Bounds
 	if !ok || first.H == 0 {
 		t.Fatalf("no app values: %q", tt.Texts())
 	}
-	tt.Scroll(first.X+first.W/2, first.Y+first.H/2+40, 0, 4000)
+	tt.Scroll(ui.Point{X: first.X + first.W/2, Y: first.Y + first.H/2 + 40}, 0, 4000)
 	tt.Advance(time.Second)
 	// The value's row, not the table's row of the same app.
 	v, ok := tt.AccessByRole(ui.RoleButton, "daemon59")
@@ -623,20 +656,21 @@ func TestActivityAppValuesScroll(t *testing.T) {
 	if !ok || last.Y < 0 || last.Y+last.H > 660 {
 		t.Fatalf("daemon59 at %+v (found %v), out of the window", last, ok)
 	}
-	tt.ClickAt(last.X+last.W/2, last.Y+last.H/2)
+	tt.ClickAt(ui.Point{X: last.X + last.W/2, Y: last.Y + last.H/2})
 	tt.Frame()
-	if cd := u.act.cond("app"); cd == nil || !slices.Equal(cd.Values, []string{"daemon59"}) {
+	if cd := u.actConnSrc().cond("app"); cd == nil || !slices.Equal(cd.Values, []string{"daemon59"}) {
 		t.Errorf("chose %+v, want daemon59", cd)
 	}
 	if n := len(u.actFiltered()); n != 1 {
 		t.Errorf("daemon59 keeps %d rows", n)
 	}
+	noUntracked(t, tt)
 }
 
 // The filter bar: words become a keyword or a field's value, chips show
 // the conditions, Backspace in an empty bar takes the last one out.
 func TestActivityFilterBar(t *testing.T) {
-	u := actUI()
+	u := actUI(t)
 	tt := ui.NewTester(u.view, 1060, 760)
 	tt.Advance(time.Second)
 	// The placeholder names the keys.
@@ -667,15 +701,15 @@ func TestActivityFilterBar(t *testing.T) {
 	}
 	// A value picked from the list becomes a chip.
 	u.act.showConnsOf("app", "Arc")
-	u.act.status = 0
+	u.act.status.Set(0)
 	tt.Frame()
 	if !tt.HasText("Arc") || !tt.HasText("筛选出") || !hasTextPart(tt, "清除筛选") {
 		t.Errorf("chip or title missing: %q", tt.Texts())
 	}
 	shot(t, tt, "activity-filtered")
-	u.act.toggleValue("route", "other")
-	if len(u.act.conds) != 2 {
-		t.Fatalf("conds %+v", u.act.conds)
+	u.actConnSrc().toggle("route", "other", u.act.popNeg)
+	if len(u.act.conds.Peek()) != 2 {
+		t.Fatalf("conds %+v", u.act.conds.Peek())
 	}
 	// Backspace in the empty bar takes the last condition out.
 	if err := tt.Click("筛选连接"); err != nil {
@@ -683,20 +717,20 @@ func TestActivityFilterBar(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyBackspace)
 	tt.Frame()
-	if len(u.act.conds) != 1 || u.act.conds[0].Field != "app" {
-		t.Errorf("Backspace left %+v", u.act.conds)
+	if len(u.act.conds.Peek()) != 1 || u.act.conds.Peek()[0].Field != "app" {
+		t.Errorf("Backspace left %+v", u.act.conds.Peek())
 	}
 	// Enter takes the words as a keyword; Down and Enter, the value
 	// suggested below it, which becomes a condition in their place.
-	u.act.conds = nil
+	u.act.conds.Set(nil)
 	tt.Type("docker")
 	tt.Advance(time.Second)
 	tt.Key(0, ui.KeyEnter)
 	tt.Advance(time.Second)
-	if u.act.q != "docker" || len(u.act.conds) != 0 {
-		t.Errorf("Enter on docker: q %q conds %+v", u.act.q, u.act.conds)
+	if u.act.q.Peek() != "docker" || len(u.act.conds.Peek()) != 0 {
+		t.Errorf("Enter on docker: q %q conds %+v", u.act.q.Peek(), u.act.conds.Peek())
 	}
-	u.act.q = ""
+	u.act.q.Set("")
 	tt.Frame()
 	tt.Type("docker")
 	tt.Advance(time.Second)
@@ -704,31 +738,32 @@ func TestActivityFilterBar(t *testing.T) {
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Advance(time.Second)
-	if u.act.q != "" || len(u.act.conds) != 1 {
-		t.Errorf("Down, Enter on docker: q %q conds %+v", u.act.q, u.act.conds)
+	if u.act.q.Peek() != "" || len(u.act.conds.Peek()) != 1 {
+		t.Errorf("Down, Enter on docker: q %q conds %+v", u.act.q.Peek(), u.act.conds.Peek())
 	}
 	// 清除筛选 empties it.
 	if err := tt.Click("清除筛选"); err != nil {
 		t.Fatal(err)
 	}
 	if u.act.filtered() {
-		t.Errorf("清除筛选 left %+v %q", u.act.conds, u.act.q)
+		t.Errorf("清除筛选 left %+v %q", u.act.conds.Peek(), u.act.q.Peek())
 	}
 	if !tt.HasText("全部断开") {
 		t.Errorf("no filter, no 全部断开: %q", tt.Texts())
 	}
 	// No close in a view without active connections.
-	u.act.status = slices.Index(actStatuses, "closed")
+	u.act.status.Set(slices.Index(actStatuses, "closed"))
 	tt.Frame()
 	if hasTextPart(tt, "断开") {
 		t.Errorf("已关闭 offers to close: %q", tt.Texts())
 	}
+	noUntracked(t, tt)
 }
 
 // The head: three lenses, the error link before 实时, and the export of
 // the log's view.
 func TestActivityHeadAndExport(t *testing.T) {
-	u := actUI()
+	u := actUI(t)
 	tt := ui.NewTester(u.view, 1060, 760)
 	tt.Advance(time.Second)
 	if !hasTextPart(tt, "条错误日志") {
@@ -738,8 +773,8 @@ func TestActivityHeadAndExport(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
-	if !u.act.logTab || actLevels[u.act.level].id != "error" {
-		t.Errorf("error link: tab %v level %d", u.act.logTab, u.act.level)
+	if u.act.tab.Peek() != actTabLogs || actLevels[u.act.level.Peek()].id != "error" {
+		t.Errorf("error link: tab %v level %d", (u.act.tab.Peek() == actTabLogs), u.act.level.Peek())
 	}
 	n := len(u.act.filteredLogs())
 	if !tt.HasText(fmt.Sprintf("导出这 %d 行", n)) {
@@ -752,27 +787,442 @@ func TestActivityHeadAndExport(t *testing.T) {
 	if err := tt.Click("连接"); err != nil {
 		t.Fatal(err)
 	}
-	if u.act.logTab || u.act.devTab {
-		t.Errorf("连接 lens: log %v dev %v", u.act.logTab, u.act.devTab)
+	if (u.act.tab.Peek() == actTabLogs) || (u.act.tab.Peek() == actTabDevs) {
+		t.Errorf("连接 lens: log %v dev %v", (u.act.tab.Peek() == actTabLogs), (u.act.tab.Peek() == actTabDevs))
+	}
+	noUntracked(t, tt)
+}
+
+// What points to the node, and what to the target.
+func TestConnHint(t *testing.T) {
+	cn := Conn{ID: "x", Node: "A", Status: "failed"}
+	ok := []NodeView{{Name: "A", Tested: true, Delay: 40}}
+	for _, c := range []struct {
+		conns []Conn
+		nodes []NodeView
+		want  string
+	}{
+		{nil, ok, ""},
+		{[]Conn{cn}, ok, ""},
+		{[]Conn{cn, {ID: "y", Node: "A", Status: "active", Down: 9}, {ID: "z", Node: "B", Status: "active", Down: 9}}, ok, "其他 1 个连接正常"},
+		{[]Conn{cn, {ID: "y", Node: "A", Status: "failed"}}, ok, "还有 1 个连接失败"},
+		{nil, []NodeView{{Name: "A", Tested: true}}, "测速也没有通过"},
+	} {
+		if got := connHint(c.conns, c.nodes, cn); c.want == "" && got != "" || !strings.Contains(got, c.want) {
+			t.Errorf("%+v: %q, want %q", c.conns, got, c.want)
+		}
 	}
 }
 
 // A failed connection shows the log's lines about its host, and the
 // detail filters to its app.
 func TestActivityDetailLinks(t *testing.T) {
-	u := actUI()
-	u.act.status, u.act.open = slices.Index(actStatuses, "failed"), "c07"
+	u := actUI(t)
+	u.act.status.Set(slices.Index(actStatuses, "failed"))
+	u.act.open.Set("c07")
 	tt := ui.NewTester(u.view, 1060, 760)
 	tt.Advance(time.Second)
 	// The fixture's log has a line on x.com, c07's host.
-	if !hasTextPart(tt, "相关日志 · 2 行") || !hasTextPart(tt, "拨号失败") || !tt.HasText("在日志中看全部 →") {
+	if !hasTextPart(tt, "相关日志 · 2 行") || !hasTextPart(tt, "i/o timeout") || !tt.HasText("在日志中看全部 →") {
 		t.Errorf("failed detail lacks its log lines: %q", tt.Texts())
 	}
 	shot(t, tt, "activity-open-failed-logs")
 	if err := tt.Click("只看这个应用"); err != nil {
 		t.Fatal(err)
 	}
-	if cd := u.act.cond("app"); cd == nil || len(cd.Values) != 1 {
-		t.Errorf("只看这个应用 made %+v", u.act.conds)
+	if cd := u.actConnSrc().cond("app"); cd == nil || len(cd.Values) != 1 {
+		t.Errorf("只看这个应用 made %+v", u.act.conds.Peek())
+	}
+	noUntracked(t, tt)
+}
+
+// ---- Without the window ----
+//
+// What the page keeps and its filter bar, on their own: they run while
+// the window's other files wait to be ported.
+
+// What the words and the conditions keep: key:value or plain words, the
+// conditions OR within a field and AND across fields.
+func TestActivityKeeps(t *testing.T) {
+	u := actData()
+	u.act.status.Set(slices.Index(actStatuses, "all"))
+	for q, want := range map[string]int{
+		"app:Arc":               4,
+		"route:ai":              3,
+		"route:流媒体":             4,
+		"node:东京":               5,
+		"host:docker":           2,
+		"直连":                    2,
+		"anthropic":             1,
+		"app:arc route:其他流量":    2,
+		"youtube 142.250.66.46": 1,
+		"nothing-like-this":     0,
+	} {
+		u.act.q.Set(q)
+		if n := len(u.actFiltered()); n != want {
+			t.Errorf("%q keeps %d rows, want %d", q, n, want)
+		}
+	}
+	u.act.q.Set("")
+	for _, c := range []struct {
+		conds []actCond
+		want  int
+	}{
+		{[]actCond{{Field: "route", Values: []string{"dev"}}}, 4},
+		{[]actCond{{Field: "net", Values: []string{"UDP"}}}, 3},
+		{[]actCond{{Field: "net", Neg: true, Values: []string{"UDP"}}}, 17},
+		{[]actCond{{Field: "app", Values: []string{"Arc", "Docker"}}}, 6},
+		{[]actCond{{Field: "app", Values: []string{"Arc", "Docker"}}, {Field: "route", Values: []string{"default"}}}, 2},
+	} {
+		u.act.conds.Set(c.conds)
+		if n := len(u.actFiltered()); n != c.want {
+			t.Errorf("%+v keeps %d rows, want %d", c.conds, n, c.want)
+		}
+	}
+	u.act.filterApp("Docker")
+	if n := len(u.actFiltered()); n != 2 {
+		t.Errorf("filterApp(Docker) keeps %d rows", n)
+	}
+	// By status: 活跃 by default.
+	u.act.clearFilter()
+	for st, want := range map[string]int{"active": 13, "closed": 5, "failed": 2, "all": 20} {
+		u.act.status.Set(slices.Index(actStatuses, st))
+		if n := len(u.actFiltered()); n != want {
+			t.Errorf("%s keeps %d rows, want %d", st, n, want)
+		}
+	}
+}
+
+// 应用, 目标, 命中规则 and 路由 · 出口 sort the rows by what they show, A to Z
+// and Z to A, a row that shows nothing there last both ways (#288).
+func TestActivitySortKeys(t *testing.T) {
+	u := actData()
+	conns := actFixtureConns()
+	conns[1].App = "" // www.youtube.com, from an app the core can't tell
+	u.act.apply(conns, nil)
+	for _, c := range []struct{ key, first, last string }{
+		{"app", "rr3---sn-i3b7kn.googlevideo.com", "zoom.us"},
+		{"host", "149.154.167.51", "zoom.us"},
+		{"rule", "api.anthropic.com", "wss-primary.slack.com"},
+		{"exit", "api.anthropic.com", "szshort.weixin.qq.com"},
+	} {
+		for _, asc := range []bool{true, false} {
+			u.act.sort.Set(c.key)
+			u.act.asc.Set(asc)
+			rows := u.actFiltered()
+			words := u.actWords(c.key, u.actDevNames())
+			for i := 1; i < len(rows); i++ {
+				x, y := strings.ToLower(words(rows[i-1])), strings.ToLower(words(rows[i]))
+				if y != "" && (x == "" || asc && x > y || !asc && x < y) {
+					t.Errorf("%s (asc %v): %q before %q", c.key, asc, x, y)
+				}
+			}
+			at := func(host string) int {
+				return slices.IndexFunc(rows, func(r Conn) bool { return r.Host == host })
+			}
+			if asc && !(at(c.first) >= 0 && at(c.first) < at(c.last)) {
+				t.Errorf("%s A to Z: %s at %d, %s at %d", c.key, c.first, at(c.first), c.last, at(c.last))
+			}
+			if c.key == "app" && rows[len(rows)-1].App != "" {
+				t.Errorf("应用 (asc %v): the row with no app is not last but %s", asc, rows[len(rows)-1].App)
+			}
+		}
+	}
+}
+
+// The log's filter is the connections': a level, words, conditions as
+// chips, and the level's numbers follow it.
+func TestActivityLogKeeps(t *testing.T) {
+	u := actData()
+	errLevel := slices.IndexFunc(actLevels, func(l struct{ id, zh, en, tag string }) bool { return l.id == "error" })
+	u.act.level.Set(errLevel)
+	if n := len(u.act.filteredLogs()); n != 2 {
+		t.Errorf("错误 keeps %d lines", n)
+	}
+	u.act.level.Set(0)
+	u.act.logQ.Set("dns")
+	if n := len(u.act.filteredLogs()); n != 2 {
+		t.Errorf("dns keeps %d lines", n)
+	}
+	u.act.logQ.Set("")
+	u.act.logConds.Set([]actCond{{Field: "kind", Values: []string{"DNS"}}})
+	if n := len(u.act.filteredLogs()); n != 2 || u.act.levelCounts()["debug"] != 2 || u.act.levelCounts()["info"] != 0 {
+		t.Errorf("kind DNS keeps %d lines, counts %v", n, u.act.levelCounts())
+	}
+	u.act.logConds.Set([]actCond{{Field: "app", Values: []string{"Arc"}}, {Field: "kind", Neg: true, Values: []string{"UDP"}}})
+	if n := len(u.act.filteredLogs()); n != 2 {
+		t.Errorf("app Arc keeps %d lines", n)
+	}
+	if !slices.ContainsFunc(u.actLogSrc().suggest("kind:"), func(s actSug) bool { return s.v == "DNS" }) {
+		t.Errorf("kind: offers %v", u.actLogSrc().suggest("kind:"))
+	}
+}
+
+// What typing offers: the words themselves first, then values that have
+// them; key: offers that field's values only.
+func TestActivitySuggest(t *testing.T) {
+	u := actData()
+	for _, k := range []string{"app:", "route:", "node:", "net:", "host:"} {
+		if !strings.Contains(actPlaceholder(false), k) {
+			t.Errorf("placeholder lacks %s: %q", k, actPlaceholder(false))
+		}
+	}
+	sugs := u.actSuggest("arc")
+	if len(sugs) < 2 || sugs[0].kind != "kw" {
+		t.Fatalf("arc suggests %+v", sugs)
+	}
+	if !slices.ContainsFunc(sugs, func(sg actSug) bool { return sg.field == "app" && sg.v == "Arc" }) {
+		t.Errorf("arc does not offer app Arc: %+v", sugs)
+	}
+	for _, sg := range u.actSuggest("net:") {
+		if sg.kind != "kw" && sg.field != "net" {
+			t.Errorf("net: offers %+v", sg)
+		}
+	}
+}
+
+// A condition is a value toggled in or out; one left without values goes,
+// and a new one takes 不是 from the popover, which it then clears.
+func TestActivityToggle(t *testing.T) {
+	u := actData()
+	s := u.actConnSrc()
+	s.toggle("app", "Arc", u.act.popNeg)
+	s.toggle("app", "Docker", u.act.popNeg)
+	if cd := s.cond("app"); cd == nil || !slices.Equal(cd.Values, []string{"Arc", "Docker"}) || cd.Neg {
+		t.Fatalf("two values: %+v", cd)
+	}
+	before := u.act.conds.Peek()
+	s.toggle("app", "Arc", u.act.popNeg)
+	if !slices.Equal(before[0].Values, []string{"Arc", "Docker"}) {
+		t.Errorf("a toggle changed the conditions it replaced: %+v", before)
+	}
+	s.toggle("app", "Docker", u.act.popNeg)
+	if s.cond("app") != nil || len(u.act.conds.Peek()) != 0 {
+		t.Errorf("a condition without values stays: %+v", u.act.conds.Peek())
+	}
+	u.act.popNeg.Set(true)
+	s.toggle("net", "UDP", u.act.popNeg)
+	if cd := s.cond("net"); cd == nil || !cd.Neg || u.act.popNeg.Peek() {
+		t.Errorf("不是: %+v, neg left %v", cd, u.act.popNeg.Peek())
+	}
+	if !condsEqual([]actCond{{Field: "a", Values: []string{"x"}}}, []actCond{{Field: "a", Values: []string{"x"}}}) ||
+		condsEqual([]actCond{{Field: "a", Values: []string{"x"}}}, []actCond{{Field: "a", Neg: true, Values: []string{"x"}}}) {
+		t.Error("condsEqual")
+	}
+}
+
+// actBarParts is the connections' filter bar and the result's line under
+// it, as the page has them.
+func actBarParts(u *UI) *ui.Tester {
+	tt := ui.NewTester(func() {
+		p := palette()
+		u.actBar(p, u.actConnSrc(), nil, func() { u.actResultHead(p) })
+	}, 1060, 500)
+	tt.Advance(time.Second)
+	return tt
+}
+
+// The filter bar: a value becomes a chip, Backspace in an empty bar takes
+// the last condition out, Enter takes the words as a keyword, Down and
+// Enter the value offered under them; 清除筛选 empties it.
+func TestActivityFilterBarParts(t *testing.T) {
+	u := actData()
+	tt := actBarParts(u)
+	if !tt.HasText("全部断开") || !hasTextPart(tt, "活跃 13") {
+		t.Errorf("no filter, no 全部断开: %q", tt.Texts())
+	}
+	u.act.showConnsOf("app", "Arc")
+	u.act.status.Set(0)
+	tt.Advance(time.Second)
+	if !tt.HasText("Arc") || !tt.HasText("筛选出") || !hasTextPart(tt, "清除筛选") {
+		t.Errorf("chip or title missing: %q", tt.Texts())
+	}
+	shot(t, tt, "activity-filtered-bar")
+	u.actConnSrc().toggle("route", "other", u.act.popNeg)
+	if len(u.act.conds.Peek()) != 2 {
+		t.Fatalf("conds %+v", u.act.conds.Peek())
+	}
+	if err := tt.Click("筛选连接"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyBackspace)
+	tt.Frame()
+	if c := u.act.conds.Peek(); len(c) != 1 || c[0].Field != "app" {
+		t.Errorf("Backspace left %+v", c)
+	}
+	u.act.conds.Set(nil)
+	tt.Type("docker")
+	tt.Advance(time.Second)
+	tt.Key(0, ui.KeyEnter)
+	tt.Advance(time.Second)
+	if u.act.q.Peek() != "docker" || len(u.act.conds.Peek()) != 0 {
+		t.Errorf("Enter on docker: q %q conds %+v", u.act.q.Peek(), u.act.conds.Peek())
+	}
+	u.act.q.Set("")
+	tt.Frame()
+	tt.Type("docker")
+	tt.Advance(time.Second)
+	tt.Key(0, ui.KeyDown)
+	tt.Frame()
+	tt.Key(0, ui.KeyEnter)
+	tt.Advance(time.Second)
+	if u.act.q.Peek() != "" || len(u.act.conds.Peek()) != 1 {
+		t.Errorf("Down, Enter on docker: q %q conds %+v", u.act.q.Peek(), u.act.conds.Peek())
+	}
+	if err := tt.Click("清除筛选"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	if u.act.filtered() || !tt.HasText("全部断开") {
+		t.Errorf("清除筛选 left %+v %q: %q", u.act.conds.Peek(), u.act.q.Peek(), tt.Texts())
+	}
+	// No close in a view without active connections.
+	u.act.status.Set(slices.Index(actStatuses, "closed"))
+	tt.Advance(time.Second)
+	if hasTextPart(tt, "断开") {
+		t.Errorf("已关闭 offers to close: %q", tt.Texts())
+	}
+	noUntracked(t, tt)
+}
+
+// 断开这 N 个 waits for a second click, then closes what the filter keeps;
+// unclicked, it puts itself back after 3 s.
+func TestActivityCloseArmsParts(t *testing.T) {
+	u := actData()
+	tt := actBarParts(u)
+	before := u.act.count("active")
+	u.act.q.Set("route:媒体")
+	tt.Advance(time.Second)
+	// Four connections of 流媒体, three of them active.
+	if err := tt.Click("断开这 3 个"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("确认断开 3 个？") {
+		t.Fatalf("not armed: %q", tt.Texts())
+	}
+	tt.Advance(3500 * time.Millisecond)
+	if !tt.HasText("断开这 3 个") {
+		t.Errorf("did not disarm after 3 s: %q", tt.Texts())
+	}
+	tt.Click("断开这 3 个")
+	tt.Frame()
+	if err := tt.Click("确认断开 3 个？"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	for _, c := range u.act.conns.Peek() {
+		if c.Route == "media" && c.Status == "active" {
+			t.Errorf("%s still active", c.Host)
+		}
+	}
+	if n := before - u.act.count("active"); n != 3 {
+		t.Errorf("closed %d", n)
+	}
+	noUntracked(t, tt)
+}
+
+// ＋ 筛选 opens the fields; a field, its values; a value, a condition.
+func TestActivityAddFilterParts(t *testing.T) {
+	u := actData()
+	tt := actBarParts(u)
+	if err := tt.Click("＋ 筛选"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	if !hasTextPart(tt, "也可以直接在框里输入") {
+		t.Fatalf("＋ 筛选 opened no field list: %q", tt.Texts())
+	}
+	shot(t, tt, "activity-add-filter")
+	noUntracked(t, tt)
+}
+
+// A failed connection says why where its numbers would be only if nothing
+// went through it.
+func TestActivityFailedRow(t *testing.T) {
+	u := actUI(t)
+	conns := slices.Clone(u.act.conns.Peek())[:2]
+	for i := range conns {
+		conns[i].Status, conns[i].Error, conns[i].End = "failed", "dial tcp 1.2.3.4:443: i/o timeout", time.Now()
+		conns[i].Down, conns[i].Up, conns[i].DownRate, conns[i].UpRate = 0, 0, 0, 0
+	}
+	conns[1].Down = 7 << 20
+	u.act.apply(conns, nil)
+	u.act.status.Set(slices.Index(actStatuses, "failed"))
+	tt := ui.NewTester(u.view, 1060, 760)
+	tt.Frame()
+	tt.Advance(time.Second)
+	if want := actShortErr(conns[0].Error); !tt.HasExactText(want) {
+		t.Errorf("the one nothing went through has no %q", want)
+	}
+	if want := fmtBytes(conns[1].Down); !tt.HasExactText(want) {
+		t.Errorf("the one that failed on the way has no %q", want)
+	}
+}
+
+// When the fastest connection drops in rank, the new leader takes
+// its place at the top without scrolling the table.
+func TestActivityRateSortKeepsPosition(t *testing.T) {
+	u := actUI(t)
+	conns := make([]Conn, 102)
+	for i := range conns {
+		conns[i] = Conn{ID: fmt.Sprint(i), Host: fmt.Sprintf("host%d.example", i), Status: "active", DownRate: int64(102-i) * 1000}
+	}
+	u.act.apply(conns, nil)
+	tt := ui.NewTester(u.view, 1060, 760)
+	tt.Advance(time.Second)
+	top, ok := tt.Find(conns[0].Host)
+	if !ok {
+		t.Fatal("missing first connection")
+	}
+
+	conns = slices.Clone(conns)
+	conns[0].DownRate = 41500
+	u.act.apply(conns, nil)
+	tt.Advance(time.Second)
+	if got := u.act.rows.Peek()[60]; got.ID != conns[0].ID || got.DownRate != 41500 {
+		t.Errorf("row 60 has ID %q and rate %d", got.ID, got.DownRate)
+	}
+	if next, ok := tt.Find(conns[1].Host); !ok || next.Y < top.Y-1 || next.Y > top.Y+1 {
+		t.Errorf("new leader at %v, want the previous top at %v", next, top)
+	}
+}
+
+// TestActivityNumbersFollow: as the connections' numbers change, the rows
+// stand and only the cells with the numbers are measured again.
+func TestActivityNumbersFollow(t *testing.T) {
+	u := actUI(t)
+	tt := ui.NewTester(u.view, 1060, 760)
+	tt.Frame()
+	tt.Advance(time.Second)
+	before := tt.Stats().Made
+	conns := slices.Clone(u.act.conns.Peek())
+	for i := range conns {
+		if conns[i].Status == "active" {
+			conns[i].Down += 1 << 20
+			conns[i].DownRate = conns[i].DownRate * 3 / 2
+		}
+	}
+	top := conns[0]
+	u.act.apply(conns, nil)
+	tt.Frame()
+	for _, want := range []string{fmtBytes(top.Down), fmtRate(top.DownRate + top.UpRate)} {
+		if !tt.HasExactText(want) {
+			t.Errorf("the first row has no %q of the new reading", want)
+		}
+	}
+	if n := tt.Stats().Made - before; n > 0 {
+		t.Errorf("%d elements were made again for the numbers", n)
+	}
+	if err := tt.Click(top.Host); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	conns = slices.Clone(conns)
+	conns[0].Down += 5 << 20
+	u.act.apply(conns, nil)
+	tt.Frame()
+	if want := fmtBytes(conns[0].Down); !tt.HasExactText(want) {
+		t.Errorf("the open row has no %q", want)
 	}
 }

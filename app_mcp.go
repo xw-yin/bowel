@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -310,38 +311,114 @@ func (a *App) changeSettings(ctx context.Context, s *mcp.Session, what words, ed
 	return diff, err
 }
 
-// secretKeys are the settings an agent reads only as set or not.
-var secretKeys = []string{"extSecret", "authentication"}
+// secretKeys are the settings an agent reads only as set or not, a dot
+// before each level inside a group of them.
+var secretKeys = []string{"extSecret", "authentication", "tailnet.authKey"}
 
-// settingsMap is s as its JSON keys, with the secrets hidden.
+// hiddenSecret stands for a secret that is set.
+const hiddenSecret = "••••"
+
+// settingsMap is s as its JSON keys, with the secrets hidden: secretKeys,
+// and what signs in inside a link.
 func settingsMap(s settings.Settings) map[string]any {
+	m := settingsJSON(s)
+	for _, k := range secretKeys {
+		hideSecret(m, k)
+	}
+	return hideLinks(m).(map[string]any)
+}
+
+// settingsJSON is s as its JSON keys, with nothing hidden.
+func settingsJSON(s settings.Settings) map[string]any {
 	b, _ := json.Marshal(s)
 	m := map[string]any{}
 	_ = json.Unmarshal(b, &m)
-	for _, k := range secretKeys {
-		switch v := m[k].(type) {
-		case string:
-			if v != "" {
-				m[k] = "••••"
-			}
-		case []any:
-			for i, e := range v {
-				if str, ok := e.(string); ok {
-					user, _, _ := strings.Cut(str, ":")
-					v[i] = user + ":••••"
-				}
-			}
-		}
-	}
 	if m["mcpPolicy"] == "" {
 		m["mcpPolicy"] = "ask"
 	}
 	return m
 }
 
+// linkLogin is the login a link has before its host, and linkKey the value
+// of a parameter that is named as a key is. A key in the path looks like
+// any other path and is not told apart.
+var (
+	linkLogin = regexp.MustCompile(`://[^/?#\s"]+@`)
+	linkKey   = regexp.MustCompile(`(?i)([?&][^=&#\s"]*(?:token|key|secret|sig|passw|pwd|auth|credential)[^=&#\s"]*=)[^&#\s"]+`)
+)
+
+// hideInLinks is text with what signs in hidden in the links it has.
+func hideInLinks(text string) string {
+	return linkKey.ReplaceAllString(linkLogin.ReplaceAllString(text, "://"+hiddenSecret+"@"), "${1}"+hiddenSecret)
+}
+
+// linkSecrets are what hideInLinks hides in v, a JSON value.
+func linkSecrets(v any) string {
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false) // & is where a parameter starts
+	_ = enc.Encode(v)
+	return strings.Join(append(linkLogin.FindAllString(b.String(), -1), linkKey.FindAllString(b.String(), -1)...), "\n")
+}
+
+// hideLinks is a copy of v, a JSON value, with hideInLinks done to its text.
+func hideLinks(v any) any {
+	switch v := v.(type) {
+	case string:
+		return hideInLinks(v)
+	case []any:
+		out := make([]any, len(v))
+		for i, e := range v {
+			out[i] = hideLinks(e)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, e := range v {
+			out[k] = hideLinks(e)
+		}
+		return out
+	}
+	return v
+}
+
+// shownSites is list with what signs in hidden in its links.
+func shownSites(list []routes.Target) []routes.Target {
+	list = slices.Clone(list)
+	for i := range list {
+		list[i].URL = hideInLinks(list[i].URL)
+	}
+	return list
+}
+
+// hideSecret hides the secret k, one of secretKeys, in m.
+func hideSecret(m map[string]any, k string) {
+	if group, rest, ok := strings.Cut(k, "."); ok {
+		if in, ok := m[group].(map[string]any); ok {
+			hideSecret(in, rest)
+		}
+		return
+	}
+	switch v := m[k].(type) {
+	case string:
+		if v != "" {
+			m[k] = hiddenSecret
+		}
+	case []any:
+		for i, e := range v {
+			if str, ok := e.(string); ok {
+				user, _, _ := strings.Cut(str, ":")
+				v[i] = user + ":" + hiddenSecret
+			}
+		}
+	}
+}
+
 // settingsDiff is what changes from old to next, a line each, for people.
 func (a *App) settingsDiff(old, next settings.Settings) []string {
 	om, nm := settingsMap(old), settingsMap(next)
+	or, nr := settingsJSON(old), settingsJSON(next)
+	changed := i18n.T("已修改", "changed")
 	keys := make([]string, 0, len(nm))
 	for k := range nm {
 		keys = append(keys, k)
@@ -353,32 +430,34 @@ func (a *App) settingsDiff(old, next settings.Settings) []string {
 	// value itself: the user approving the change must see it.
 	for _, k := range secretKeys {
 		if secretRaw(old, k) != secretRaw(next, k) {
-			out = append(out, fmt.Sprintf("%s: %s", k, i18n.T("已修改", "changed")))
+			out = append(out, fmt.Sprintf("%s: %s", k, changed))
 		}
 	}
 	for _, k := range keys {
 		if slices.Contains(secretKeys, k) {
 			continue
 		}
-		if reflect.DeepEqual(om[k], nm[k]) {
+		if reflect.DeepEqual(or[k], nr[k]) {
 			continue
 		}
 		if k == "rules" {
 			out = append(out, a.rulesDiff(old.Rules, next.Rules)...)
 			continue
 		}
-		ol, ok1 := om[k].([]any)
-		nl, ok2 := nm[k].([]any)
+		// Compared as they are and shown hidden, so that a link whose login
+		// alone changed is said to go and come.
+		ol, ok1 := or[k].([]any)
+		nl, ok2 := nr[k].([]any)
 		if ok1 || ok2 {
 			before := len(out)
 			for _, e := range nl {
 				if !slices.ContainsFunc(ol, func(o any) bool { return reflect.DeepEqual(o, e) }) {
-					out = append(out, fmt.Sprintf("%s: + %v", k, e))
+					out = append(out, fmt.Sprintf("%s: + %v", k, hideLinks(e)))
 				}
 			}
 			for _, e := range ol {
 				if !slices.ContainsFunc(nl, func(n any) bool { return reflect.DeepEqual(n, e) }) {
-					out = append(out, fmt.Sprintf("%s: − %v", k, e))
+					out = append(out, fmt.Sprintf("%s: − %v", k, hideLinks(e)))
 				}
 			}
 			if len(out) == before {
@@ -386,7 +465,12 @@ func (a *App) settingsDiff(old, next settings.Settings) []string {
 			}
 			continue
 		}
-		out = append(out, fmt.Sprintf("%s: %v → %v", k, show(om[k]), show(nm[k])))
+		if !reflect.DeepEqual(om[k], nm[k]) {
+			out = append(out, fmt.Sprintf("%s: %v → %v", k, show(om[k]), show(nm[k])))
+		}
+		if linkSecrets(or[k]) != linkSecrets(nr[k]) {
+			out = append(out, fmt.Sprintf("%s: %s", k, i18n.T("链接里隐藏的部分已修改", "what is hidden in its link changed")))
+		}
 	}
 	return out
 }
@@ -395,11 +479,14 @@ func (a *App) settingsDiff(old, next settings.Settings) []string {
 // without showing either in a diff.
 func secretRaw(s settings.Settings, k string) string {
 	b, _ := json.Marshal(s)
-	var m map[string]json.RawMessage
-	if json.Unmarshal(b, &m) != nil {
-		return ""
+	for _, part := range strings.Split(k, ".") {
+		var m map[string]json.RawMessage
+		if json.Unmarshal(b, &m) != nil {
+			return ""
+		}
+		b = m[part]
 	}
-	return string(m[k])
+	return string(b)
 }
 
 // show is a setting's value in a diff: a string as it is, "" as "".
@@ -555,7 +642,7 @@ func mcpSites(snap Snapshot, r RouteView) []mcpSite {
 		return nil
 	}
 	site := func(name, url string, ms int, tested, refused bool) mcpSite {
-		s := mcpSite{Name: name, URL: url}
+		s := mcpSite{Name: name, URL: hideInLinks(url)}
 		if tested {
 			s.DelayMs, s.RefusedBySite = &ms, refused
 		}
@@ -660,13 +747,21 @@ func (a *App) whitelistView(s settings.Settings) map[string]any {
 func (a *App) devNetView(s settings.Settings) map[string]any {
 	env := a.devEnv()
 	dev := overlayOf(s, env)
+	outbounds := slices.Clone(dev.Outbounds)
+	for i, o := range outbounds {
+		if o.Tsnet != nil && o.Tsnet.AuthKey != "" {
+			node := *o.Tsnet
+			node.AuthKey = hiddenSecret
+			outbounds[i].Tsnet = &node
+		}
+	}
 	scenarios := []map[string]any{}
 	for _, sc := range devnet.Scenarios() {
 		scenarios = append(scenarios, map[string]any{"id": sc.ID, "name": sc.Name(), "on": !s.DevOff && !slices.Contains(s.DevOffScenarios, sc.ID)})
 	}
 	return map[string]any{
 		"on": !s.DevOff, "scenarios": scenarios, "extra": s.DevExtra, "found": env, "warnings": a.devReport(s, false).Warnings,
-		"bypass": dev.Bypass, "noProxy": dev.NoProxy, "rules": dev.Rules, "outbounds": dev.Outbounds, "tunExclude": dev.TunExclude, "dnsPolicy": dev.Policy,
+		"bypass": dev.Bypass, "noProxy": dev.NoProxy, "rules": dev.Rules, "outbounds": outbounds, "tunExclude": dev.TunExclude, "dnsPolicy": dev.Policy,
 	}
 }
 
@@ -791,6 +886,9 @@ func (a *App) mcpServer() *mcp.Server {
 					out := map[string]any{"host": host, "site": routes.Site(host), "sure": sure, "userRule": mine}
 					if sure {
 						out["route"], out["rule"] = id, rule
+					} else if id != "" {
+						out["route"], out["rule"] = id, rule
+						out["note"] = fmt.Sprintf("A rule of addresses before %s looks the name up (resolve): if the address it gets is in that rule, that rule takes it; else route %s.", rule, id)
 					} else {
 						out["note"] = "No user rule or built-in domain rule matches; GeoSite/GeoIP data decides, else the default route."
 					}
@@ -1340,8 +1438,6 @@ func (a *App) settingsPatch(changes map[string]json.RawMessage, local, confirmed
 			}[k])
 		case !slices.Contains(ok, k):
 			return nil, fmt.Errorf("unknown setting %q; get_settings lists them", k)
-		case slices.Contains(secretKeys, k) && strings.Contains(string(v), "••••"):
-			return nil, fmt.Errorf("%s: give the real value, not the hidden one", k)
 		}
 	}
 	b, err := json.Marshal(changes)
@@ -1349,8 +1445,15 @@ func (a *App) settingsPatch(changes map[string]json.RawMessage, local, confirmed
 		return nil, err
 	}
 	// The types must fit before anything is shown to the user.
+	old := st.Clone()
 	if err := json.Unmarshal(b, &st); err != nil {
 		return nil, fmt.Errorf("bad value: %w", err)
+	}
+	// Looked for in what was read, as JSON may write the dots escaped.
+	for k := range changes {
+		if strings.Count(secretRaw(st, k), hiddenSecret) > strings.Count(secretRaw(old, k), hiddenSecret) {
+			return nil, fmt.Errorf("%s: give the real value, not the hidden one, or leave it out to keep what is saved", k)
+		}
 	}
 	return b, nil
 }
@@ -1508,9 +1611,9 @@ var mcpStop context.CancelFunc
 // startMCP serves the tools for the app's life, on the socket and, when
 // BOWEL_MCP_HTTP asks, over HTTP; stopMCP ends that, taking both away.
 func (a *App) startMCP() {
-	if onAndroid {
-		// No other program on a phone can start or reach it: Android has
-		// no MCP, and its settings don't offer it.
+	if !desktopServices() {
+		// No other program on a phone can start or reach it: a phone has
+		// no MCP, and its settings don't offer it (phoneSections).
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())

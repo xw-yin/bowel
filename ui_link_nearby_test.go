@@ -5,8 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	"github.com/oboo/moho/internal/nearby"
 	"github.com/oboo/moho/internal/provider"
 )
@@ -44,44 +42,49 @@ func TestOpenedLinkDispatch(t *testing.T) {
 // A code's Bowel answered: the dialog names it and sends nothing until
 // 发送; 取消 sends nothing.
 func TestNearbyLinkAsksBeforeSending(t *testing.T) {
-	u := fixtureUI()
+	u := snapUI()
 	u.nearbyLinkHello(nearby.Device{Name: "客厅的电视", Kind: nearby.KindTV, Addr: "192.168.1.60:7901"}, nil)
-	tt := ui.NewTester(u.view, 1060, 760)
+	tt := dialogParts(u.nearbyLinkDialog)
 	tt.Advance(time.Second)
 	if !hasTextPart(tt, "把配置发给 客厅的电视？") || !hasTextPart(tt, "192.168.1.60:7901") {
 		t.Fatalf("the dialog doesn't name the Bowel: %q", tt.Texts())
 	}
-	if u.near.sending != nil {
+	if u.near.sending.Peek() != nil {
 		t.Fatal("sent before it was confirmed")
 	}
 	if err := tt.Click("取消"); err != nil {
 		t.Fatalf("%v: %q", err, tt.Texts())
 	}
 	tt.Advance(time.Second)
-	if u.nearLink.open || u.near.sending != nil {
-		t.Errorf("after 取消: open %v, sending %v", u.nearLink.open, u.near.sending)
+	if u.nearLink.open.Peek() || u.near.sending.Peek() != nil || hasTextPart(tt, "把配置发给") {
+		t.Errorf("after 取消: open %v, sending %v", u.nearLink.open.Peek(), u.near.sending.Peek())
 	}
 
+	// Another code, while the dialog's window is still there: it asks
+	// about the new Bowel.
 	u.nearbyLinkHello(nearby.Device{Name: "书房的 Mac", Kind: nearby.KindMac, Addr: "192.168.1.61:7901"}, nil)
-	tt = ui.NewTester(u.view, 1060, 760)
 	tt.Advance(time.Second)
+	if !hasTextPart(tt, "把配置发给 书房的 Mac？") {
+		t.Fatalf("the second code's dialog doesn't name its Bowel: %q", tt.Texts())
+	}
 	if err := tt.Click("发送"); err != nil {
 		t.Fatalf("%v: %q", err, tt.Texts())
 	}
 	tt.Advance(time.Second)
-	if u.nearLink.open {
+	if u.nearLink.open.Peek() || hasTextPart(tt, "把配置发给") {
 		t.Error("the dialog stayed open after 发送")
 	}
+	noUntracked(t, tt)
 }
 
 // A code whose Bowel doesn't answer says why, with no dialog.
 func TestNearbyLinkNoAnswer(t *testing.T) {
-	u := fixtureUI()
+	u := snapUI()
 	u.nearbyLinkHello(nearby.Device{}, errors.New("192.168.1.60:7901 没有回应"))
-	if u.nearLink.open {
+	if u.nearLink.open.Peek() {
 		t.Error("a dialog opened for a Bowel that didn't answer")
 	}
-	if len(u.set.toasts) != 1 {
-		t.Errorf("toasts %q", u.set.toasts)
+	if got := u.set.toasts.Peek(); len(got) != 1 {
+		t.Errorf("toasts %q", got)
 	}
 }

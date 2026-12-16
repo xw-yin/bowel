@@ -26,10 +26,10 @@ func TestPhoneMapStripNames(t *testing.T) {
 			for _, size := range [][2]int{{390, 844}, {360, 740}} {
 				i18n.Set(lang)
 				u, fixed := skinned(fixtureUI(), k.skin)
-				u.tick.Down = 2_540_000
-				tt := ui.NewTesterWith(u.view, size[0], size[1], ui.TesterOptions{Dark: k.dark || fixed})
+				u.tick.Update(func(k *Tick) { k.Down = 2_540_000 })
+				tt := ui.NewTesterWith(u.view, float32(size[0]), float32(size[1]), ui.TesterOptions{Dark: k.dark || fixed})
 				tt.SetInsets(32, 0, 16, 0)
-				actPhoneSettle(tt)
+				phoneSettle(tt)
 				var box, speed ui.Rect
 				var names []mapName
 				mapTrace = func(r ui.Rect, n []mapName) { box, names = r, slices.Clone(n) }
@@ -42,7 +42,7 @@ func TestPhoneMapStripNames(t *testing.T) {
 				if speed.W == 0 || !inside(speed, box) {
 					t.Errorf("%s: the speed %+v is not on the strip %+v", at, speed, box)
 				}
-				if !tt.HasText("↓ " + fmtRate(u.tick.Down)) {
+				if !tt.HasText("↓ " + fmtRate(u.tick.Peek().Down)) {
 					t.Errorf("%s: no speed on the strip: %q", at, tt.Texts())
 				}
 				edge := ui.Rect{X: box.X + 6, Y: box.Y + 4, W: box.W - 12, H: box.H - 8}
@@ -79,6 +79,7 @@ func TestPhoneMapStripNames(t *testing.T) {
 				// and at least two others are named.
 				if shown < 3 {
 					t.Errorf("%s: %d places named, want 3 or more: %+v", at, shown, names)
+					noUntracked(t, tt)
 				}
 			}
 		}

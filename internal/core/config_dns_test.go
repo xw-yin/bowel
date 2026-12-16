@@ -57,7 +57,7 @@ func TestBuildConfigKnowsItsNameservers(t *testing.T) {
 	in := devInput("rule", devnet.Overlay{})
 	in.Tun = true
 	hosts, _ := build(t, in)["hosts"].(map[string]any)
-	for _, name := range []string{"cloudflare-dns.com", "dns.google"} {
+	for _, name := range []string{"doh.pub", "dns.alidns.com"} {
 		got := strs(hosts[name])
 		if len(got) == 0 || !slices.Equal(got, NameserverHosts[name]) {
 			t.Fatalf("%s: %v in %v", name, got, hosts)
@@ -69,7 +69,7 @@ func TestBuildConfigKnowsItsNameservers(t *testing.T) {
 
 	// Without TUN the resolver is the same servers, and so are the hosts.
 	in.Tun = false
-	if hosts, _ = build(t, in)["hosts"].(map[string]any); len(strs(hosts["dns.google"])) == 0 {
+	if hosts, _ = build(t, in)["hosts"].(map[string]any); len(strs(hosts["doh.pub"])) == 0 {
 		t.Fatalf("no hosts without TUN: %v", hosts)
 	}
 

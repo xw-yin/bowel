@@ -45,16 +45,16 @@ func TestAppChoices(t *testing.T) {
 			"/usr/bin/curl",
 		}
 		want = []appChoice{
-			{"Claude.app", "/Applications/Claude.app", 3},
-			{"curl", "", 1},
-			{"Telegram.app", "/Applications/Telegram.app", 1},
-			{"Zed.app", "/Applications/Zed.app", 0},
+			{Name: "Claude.app", Bundle: "/Applications/Claude.app", Conns: 3},
+			{Name: "curl", Conns: 1},
+			{Name: "Telegram.app", Bundle: "/Applications/Telegram.app", Conns: 1},
+			{Name: "Zed.app", Bundle: "/Applications/Zed.app"},
 		}
 	case "windows":
 		ownApp = "bowel.exe"
 		running = []string{`C:\Program Files\Telegram Desktop\Telegram.exe`, `C:\Program Files\Google\Chrome\Application\chrome.exe`}
 		conns = []string{`C:\Program Files\Google\Chrome\Application\chrome.exe`, `C:\Users\me\AppData\Local\Programs\Microsoft VS Code\Code.exe`, `C:\Program Files\bowel\bowel.exe`, ""}
-		want = []appChoice{{"chrome.exe", "", 1}, {"Code.exe", "", 1}}
+		want = []appChoice{{Name: "chrome.exe", Conns: 1}, {Name: "Code.exe", Conns: 1}}
 	default:
 		ownApp = "bowel"
 		running = []string{
@@ -62,7 +62,7 @@ func TestAppChoices(t *testing.T) {
 			"/usr/lib/systemd/systemd", "/usr/libexec/xdg-desktop-portal", "/usr/bin/bowel",
 		}
 		conns = []string{"/usr/lib/firefox/firefox", "/usr/bin/curl", "/usr/bin/bowel"}
-		want = []appChoice{{"curl", "", 1}, {"firefox", "", 1}, {"telegram-desktop", "", 0}}
+		want = []appChoice{{Name: "curl", Conns: 1}, {Name: "firefox", Conns: 1}, {Name: "telegram-desktop"}}
 	}
 	if got := appChoices(running, conns); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("choices\n got %+v\nwant %+v", got, want)

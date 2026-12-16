@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net"
 	"sync"
@@ -15,6 +16,16 @@ var (
 	tvMu    sync.Mutex
 	tvKnown bool
 )
+
+func init() {
+	osDNS.dhcp = func(context.Context, string) []string {
+		d, err := droidtv.NewDevice()
+		if err != nil {
+			return nil
+		}
+		return d.DNSServers()
+	}
+}
 
 // tvMode is whether the device is a TV or a TV box, driven with a remote,
 // as the Flutter app told: its UI mode is television, or it has leanback.

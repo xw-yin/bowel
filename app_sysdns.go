@@ -218,6 +218,11 @@ func (a *App) quitSystemDNS(ctx context.Context) {
 // what the copy on disk or the network's lease says. fresh reads the lease
 // again.
 func (a *App) localDNS(s settings.Settings, env devnet.Env, fresh bool) []string {
+	if !osDNS.supported && a.tunOn(s) {
+		// Android supplies the underlying network’s servers through its native
+		// module. The other platforms without DNS takeover return none.
+		return sysdns.Usable(osDNS.dhcp(context.Background(), env.PrimaryIface))
+	}
 	if !a.dnsWanted(s) {
 		return nil
 	}

@@ -27,8 +27,7 @@
 
 `routes.Policy` 或 `settings.Settings` 里的设置会在好几处被读到。新增或修改设置时，把这些地方都改到；漏掉哪一处，要在描述里说明原因：
 
-- 桌面窗口（`ui_*.go`）
-- Android（`mobile/bridge`、`mobile/flutter`）
+- 窗口，桌面、手机、平板和电视（`ui_*.go`）
 - MCP 服务器（`app_mcp*.go`），Agent 通过它读写设置
 - CLI 和 TUI（`internal/cli`）
 - 备份和导入（`.bowel`、WebDAV）
@@ -38,7 +37,6 @@
 ## 文案和翻译
 
 - 桌面文案用 `i18n.T("中文", "English")`，并在 `internal/i18n` 里补上日文和繁体中文。
-- 桌面没有的 Android 文案放在 `internal/i18n/flutter.go`，运行 `go generate ./...` 重新生成 `mobile/flutter/lib/app/i18n_tables.dart`。这个文件不要手改。
 - 影响用户用法的改动，在同一个 PR 里更新 `docs/guide/` 的中英文两份文档。
 - 产品名在给人看的地方写作 **Bowel**：窗口标题、菜单、对话框、启动器名、文案和文档。给机器识别的地方保持 `bowel`：命令（`bowel status`）、包名和 bundle id、路径、扩展名（`.bowel`）、环境变量和协议里的值。
 
@@ -48,8 +46,6 @@
 
 ```bash
 CGO_ENABLED=0 go test ./...
-(cd mobile/bridge && go test ./...)
-(cd mobile/flutter && flutter analyze && flutter test)   # 改了 mobile/ 的话
 ```
 
 - 在描述里写上你跑了哪些命令、结果是什么。"测试通过"指上面这些全部通过，不是其中一部分。有测试失败的，写出名字，并说明它在你机器上的 `main` 是否也失败。

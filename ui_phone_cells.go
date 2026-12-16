@@ -2,11 +2,9 @@ package main
 
 // The views of the phone's board that the desktop's do not fit
 // (ui_phone_home.go): the strips a squeezed cell shows, and the open
-// 分组策略, 谁在用 and 刚刚. The board itself, its boxes, the views
-// crossing over and the pieces flying between them, is the desktop's
-// u.cell; these are what it shows at a phone's places.
+// 路由组, 谁在用 and 刚刚.
 //
-// 分组策略 open is its list; a group chosen, the list goes up into a strip
+// 路由组 open is its list; a group chosen, the list goes up into a strip
 // of the groups, the chosen one marked, and the group shows under it in
 // place, as the desktop's list narrows to a column beside the group: a
 // press on another group in the strip shows it there. 谁在用 and 刚刚 open
@@ -16,6 +14,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/oboo/moho/internal/i18n"
@@ -23,51 +22,48 @@ import (
 
 // phoneStrip is cell id squeezed into a strip of the board, v the
 // desktop's name for its shape ("strip" across the board, "mini" half of
-// it): its title and what it holds, on one line; a press opens it (u.cell).
-func (u *UI) phoneStrip(c *ui.Context, p *pal, id, v string) {
-	kickAt = ui.Point{X: phoneX, Y: 19}
-	ui.Row(c).Fill().Padding(0, phoneX).Gap(space2).AlignItems(ui.Center).Children(func() {
-		value := func(s string, col ui.Color) {
-			ui.Text(c, s).FontSize(13).TextColor(col).SingleLine().Ellipsis("…").Grow(1).Basis(0).MinWidth(0)
+// it): its title and what it holds, on one line; a press opens it (the
+// cell's box, phoneCell).
+func (u *UI) phoneStrip(p *pal, id, v string) {
+	ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(0, phoneX), style.Gap(space2), style.Align(style.Center)).Children(func() {
+		value := func(s func() string, col style.Color) {
+			ui.Text(s).Style(style.FontSize(phoneTextMeta), style.TextColor(col), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.Basis(0), style.MinWidth(0))
 		}
 		switch id {
 		case "hero":
 			// The exit, as the controls show it, and the switch: what the
 			// controls are for, at hand.
-			rid := u.phoneHeroRoute()
-			headline, ex, ok, bad := u.heroHeadline(rid)
-			col := p.ink
-			if bad {
-				col = p.signal
-			}
-			u.share(c, exitMatch{"default"}, "exit", func(c *ui.Context) ui.Element {
-				text := func() {
-					disp(ui.Text(c, headline), p).FontSize(16).FontWeight(700).TextColor(col).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
-				}
-				if ok {
-					return flagged(c, p, ex, 16, text)
-				}
-				return ui.Row(c).Children(text)
-			}).Grow(1).Shrink(1).Basis(0).MinWidth(0)
-			_, dot, _, _ := u.phoneTakeoverState(p)
-			ui.Box(c).Size(8, 8).Radius(p.r(4)).Background(dot).Shrink(0)
-			u.heroSwitch(c, p)
+			ui.Row().Style(style.Grow(1), style.Shrink(1), style.Basis(0), style.MinWidth(0)).Children(func() {
+				ui.Dynamic(func() {
+					h := u.phoneHeroNow()
+					text := func() {
+						disp(ui.Text(h.headline), p).Style(style.FontSize(phoneTextRow), style.FontWeight(600), style.TextColor(phoneHeroColor(p, h)), style.SingleLine(true), style.Ellipsis("…"), style.Shrink(1), style.MinWidth(0))
+					}
+					if h.ok {
+						flagged(p, h.ex, 16, text).Style(style.Shrink(1), style.MinWidth(0))
+					} else {
+						ui.Row().Style(style.Shrink(1), style.MinWidth(0)).Children(text)
+					}
+				})
+			})
+			ui.Box().Style(style.Width(8), style.Height(8), style.Radius(p.r(radiusTag)), style.NoShrink(true),
+				style.Background(func() style.Color { return u.phoneTakeoverState(p).dot }))
+			u.heroSwitch(p)
 		case "routes":
-			cellKicker(c, p, "", i18n.T("分组策略", "Route groups")).Shrink(0)
-			n := len(u.phoneGroupsShown())
-			if u.devNetsShown() {
-				n++
-			}
-			value(fmt.Sprintf(i18n.T("%d 组", "%d groups"), n), p.mute)
+			cellKicker(p, "", i18n.T("路由组", "Route groups")).Style(style.NoShrink(true))
+			value(func() string { return fmt.Sprintf(i18n.T("%d 组", "%d groups"), u.phoneBoardGroups()) }, p.mute)
 		case "apps":
-			cellKicker(c, p, "", i18n.T("谁在用", "Who's using it")).Shrink(0)
-			value(fmt.Sprint(u.tick.Active), p.ink)
+			cellKicker(p, "", i18n.T("谁在用", "Who's using it")).Style(style.NoShrink(true))
+			value(func() string { return fmt.Sprint(u.tick.Get().Active) }, p.ink)
 		case "events":
-			cellKicker(c, p, "", i18n.T("刚刚", "Just now")).Shrink(0)
+			cellKicker(p, "", i18n.T("刚刚", "Just now")).Style(style.NoShrink(true))
 			if v == "strip" {
-				if evs := u.events(); len(evs) > 0 {
-					value(evs[0].Text, p.ink2)
-				}
+				value(func() string {
+					if evs := u.events(); len(evs) > 0 {
+						return evs[0].Text
+					}
+					return ""
+				}, p.ink2)
 			}
 		}
 	})
@@ -75,189 +71,180 @@ func (u *UI) phoneStrip(c *ui.Context, p *pal, id, v string) {
 
 // phoneCellExpanded is cell id open, w wide: the desktop's open view, or
 // the phone's own; along its top, a handle that pulled down folds it.
-func (u *UI) phoneCellExpanded(c *ui.Context, p *pal, id string, w float32) {
-	ui.Column(c).Fill().Children(func() {
+func (u *UI) phoneCellExpanded(p *pal, id string, w float32) {
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
 		switch id {
 		case "routes":
-			u.phoneRoutesExpanded(c, p, w)
+			u.phoneRoutesExpanded(p, w)
 		case "apps":
-			u.phoneAppsExpanded(c, p)
+			u.phoneAppsExpanded(p)
 		case "events":
-			u.phoneEventsExpanded(c, p)
+			u.phoneEventsExpanded(p)
 		default:
-			u.heroExpanded(c, p, w)
+			u.heroExpanded(p, w)
 		}
 	})
-	u.phoneCellGrab(c, p, w)
+	u.phoneCellGrab(p, w)
 }
 
-// phoneCellGrab is the open cell's handle: pulled down far enough, or
-// thrown, the cell folds.
-func (u *UI) phoneCellGrab(c *ui.Context, p *pal, w float32) {
-	ph := &u.phone
-	g := ui.Box(c.Key("grab")).Absolute().Left(0).Top(0).Width(max(0, w-64)).Height(14).AccessHidden(true)
-	if _, dy, ok := g.Dragged(); ok && dy != 0 {
-		ph.dragging = true
-	}
-	if _, vy, ok := g.DragEnded(); ok {
-		ph.dragging = false
-		if vy > 300 {
-			u.phoneFold()
-		}
-	}
-	g.Children(func() {
-		ui.Box(c).Absolute().Left(w/2-18).Top(5).Size(36, 4).Radius(2).Background(p.ink.Alpha(.18))
-	})
+// phoneCellGrab is the open cell's handle: thrown down, the cell folds.
+// It gives a little as it is pulled, and springs back.
+func (u *UI) phoneCellGrab(p *pal, w float32) {
+	at := ui.NewSignal(ui.Point{})
+	ui.Box().Key("grab").Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Width(max(0, w-64)), style.Height(14)).AccessHidden(true).
+		Draggable(at, ui.DraggableOptions{Axis: style.Vertical, Bounds: &ui.Rect{}, Dragging: u.phone.dragging, OnDragEnd: func(v ui.Point) {
+			if v.Y > 300 {
+				u.phoneFold()
+			}
+		}}).
+		Children(func() {
+			ui.Box().Style(style.Position(style.Absolute), style.Left(w/2-18), style.Top(5), style.Radius(radiusMark), style.Background(p.ink.Alpha(.18)), style.Width(36), style.Height(4))
+		})
 }
 
-// phoneRoutesExpanded is 分组策略 open: the groups' list, or, a group
-// chosen (home.sub), the strip of groups over the group, in place.
-func (u *UI) phoneRoutesExpanded(c *ui.Context, p *pal, w float32) {
-	h := &u.home
-	h.listFrom = 0 // the desktop's list narrowing to its column: not here
-	sel := h.sub
+// phoneGroupSel is the group 路由组 open shows, "" for the list: the one
+// chosen, while it is still there.
+func (u *UI) phoneGroupSel() string {
+	sel := u.home.sub.Get()
 	if sel != "" && u.route(sel).ID == "" {
 		if _, ok := innerGroup(u.innerGroups(), sel); !ok {
-			sel = ""
+			return ""
 		}
 	}
-	if sel != "" && u.routes.group != sel {
-		// Chosen from without (the controls' 换节点 sets home.sub alone):
-		// open it as a press in the list does.
-		h.sub = ""
-		u.openGroup(sel)
-	}
-	box := ui.Box(c.Key("routes-x")).Fill().Clip()
-	target := float32(0)
-	if sel != "" {
-		target = 1
-	}
+	return sel
+}
+
+// leaveFade is how a leaving view fades: quickly, before the one coming
+// is far.
+var leaveFade = ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}
+
+// phoneRoutesExpanded is 路由组 open: the groups' list, or, a group
+// chosen (phoneGroupSel), the strip of groups over the group, in place.
+func (u *UI) phoneRoutesExpanded(p *pal, w float32) {
+	u.home.listFrom = 0 // the desktop's list narrowing to its column: not here
+	sel := ui.NewMemo(u.phoneGroupSel)
+	chosen := func() bool { return sel.Get() != "" }
 	// The list goes up into the strip as the group comes in under it, on
-	// the desktop's motion; as the desktop's views cross over, the one
-	// going fades out quickly (leaveFade) and the one coming opens only as
-	// it goes, so that the two never show over each other.
-	t := box.AnimateTo("group", target, motion)
-	open := motion
-	open.Delay = 50 * time.Millisecond
-	listAnim, groupAnim := open, leaveFade
-	if sel != "" {
-		listAnim, groupAnim = leaveFade, open
-	}
-	lq := box.AnimateTo("list-show", 1-target, listAnim)
-	gq := box.AnimateTo("group-show", target, groupAnim)
-	if sel != "" {
-		gq = min(gq, max(0, 1-2*lq))
-	} else {
-		lq = min(lq, max(0, 1-2*gq))
-	}
-	shown := sel
-	if shown == "" {
-		shown = u.phone.groupShown // the group going, while it goes
-	}
-	u.phone.groupShown = shown
-	box.Children(func() {
-		if shown != "" && (sel != "" || gq > .001) {
-			g := ui.Column(c.Key("group-view")).Absolute().Fill().Background(p.sheet)
-			if sel == "" {
-				g.IgnoreInput(true)
-			}
-			g.Opacity(gq*gq).Translate(0, 12*(1-t)).Children(func() {
-				u.phoneGroupStrip(c, p, shown)
-				ui.Column(c.Key("detail:" + shown)).Grow(1).Basis(0).MinHeight(0).
-					Transition(ui.ElementTransition{Animation: &motion, Enter: &ui.Motion{X: 24}, Exit: &ui.Motion{X: -24}}).
-					Children(func() { u.routesPhoneDetail(c, p, shown) })
-			})
+	// the desktop's motion; the view going fades out quickly (leaveFade)
+	// and the one coming opens a moment after, so that the two never show
+	// over each other.
+	t := ui.AnimateTo(func() float32 {
+		if chosen() {
+			return 1
 		}
-		if sel == "" || lq > .001 {
-			l := ui.Column(c.Key("list-view")).Absolute().Fill()
-			if sel != "" {
-				l.IgnoreInput(true).AccessHidden(true)
-			}
-			l.Translate(0, -40*t).Opacity((1 - t) * (1 - t)).Children(func() {
-				u.detailHead(c, p, "routes", i18n.T("分组策略", "Route groups"), func() {
-					detailTitle(c, p, i18n.T("按顺序匹配", "Matched in order"))
-				}, nil)
-				// The groups' whole management, in place: every group, those
-				// only other groups use apart, new and reorder; a group shows
-				// here (phoneGroupInPlace). The settings' list.
-				u.routesPhoneList(c, p)
+		return 0
+	}, motion)
+	coming := motion
+	coming.Delay = 50 * time.Millisecond
+	ui.Box().Key("routes-x").Style(style.Width(style.Fill), style.Height(style.Fill), style.Overflow(style.Clip)).Children(func() {
+		// Gone up and faded, the list is gone, its controls with it.
+		ui.Show(func() bool { return t.Get() < .999 }, func() {
+			ui.Column().Key("list-view").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill),
+				style.Y(func() float32 { return -40 * t.Get() })).
+				Style(ui.LiveOpacity(func() float32 { v := 1 - t.Get(); return v * v })).
+				IgnoreInput(chosen).AccessHidden(chosen).
+				Children(func() {
+					u.detailHead(p, "routes", i18n.T("路由组", "Route groups"), func() {
+						detailTitle(p, i18n.T("按顺序匹配", "Matched in order"))
+					}, nil)
+					// The groups' whole management, in place: every group, those
+					// only other groups use apart, new and reorder; a group shows
+					// here (phoneGroupInPlace). The settings' list.
+					u.routesPhoneList(p)
+				})
+		})
+		ui.Show(chosen, func() {
+			ui.Column().Key("group-view").Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill), style.Background(p.sheet),
+				style.Enter(style.Opacity(0), style.Y(12)), style.Exit(style.Opacity(0)),
+				ui.Animate(&ui.Transition{Animation: coming, Opacity: true, Pose: true})).Children(func() {
+				u.phoneGroupStrip(p, sel.Get)
+				ui.Box().Style(style.Grow(1), style.Basis(0), style.MinHeight(0)).Children(func() {
+					ui.DynamicOn(sel.Get, func(g string) {
+						if g == "" { // the group view going: it keeps what it showed
+							return
+						}
+						ui.Column().Key("detail:"+g).Style(style.Position(style.Absolute), style.Width(style.Fill), style.Height(style.Fill),
+							style.Enter(style.X(24), style.Opacity(0)), style.Exit(style.X(-24), style.Opacity(0)),
+							ui.Animate(&ui.Transition{Animation: motion, Opacity: true, Pose: true})).
+							Children(func() { u.routesPhoneDetail(p, g) })
+					})
+				})
 			})
-		}
+		})
 	})
-	if sel == "" && gq <= .001 {
-		u.phone.groupShown = ""
-	}
 }
 
 // phoneGroupStrip is the list gone up: the cell's title and, in the
 // groups' order, one chip each, sel marked; a press shows another, 全部
 // the list again.
-func (u *UI) phoneGroupStrip(c *ui.Context, p *pal, sel string) {
-	h := &u.home
+func (u *UI) phoneGroupStrip(p *pal, sel func() string) {
 	// Back, before the title: to the list, or to the controls when 换节点
 	// opened the group (as Android's back, phoneEscape). The title sits
-	// after it, where the kicker flies to. It is a finger's square, pulled
-	// out to keep the title where a smaller one put it.
+	// after it. It is a finger's square, pulled out to keep the title
+	// where a smaller one put it.
 	const backW, backPull = ctlTouch, 18
-	kickAt = ui.Point{X: phoneX + backW - backPull + 2, Y: 16}
 	// The chips take a finger's height and show ctlTouchFace of it: the
 	// gap and the foot are less by the rest, as their faces stood before.
-	chipRoom := float32(ctlTouch-ctlTouchFace) / 2
-	ui.Column(c.Key("group-strip")).Shrink(0).Gap(8-chipRoom).Padding(16, 0, 10-chipRoom, 0).BorderWidth(0, 0, 1, 0).BorderColor(p.hair).Background(p.paper).Children(func() {
-		ui.Row(c).Padding(0, phoneX).AlignItems(ui.Center).Gap(2).Children(func() {
-			label := i18n.T("返回分组列表", "Back to the groups")
-			if u.phone.groupDirect {
-				label = i18n.T("返回主控", "Back to Control")
+	const chipRoom = float32(ctlTouch-ctlTouchFace) / 2
+	ui.Column().Key("group-strip").Style(style.NoShrink(true), style.Gap(8-chipRoom), style.Padding(16, 0, 10-chipRoom, 0), style.BorderColor(p.hair), style.Background(p.paper), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+		ui.Row().Style(style.Padding(0, phoneX), style.Align(style.Center), style.Gap(2)).Children(func() {
+			label := func() string {
+				if u.phone.groupDirect.Get() { // as the group was opened
+					return i18n.T("返回主控", "Back to Control")
+				}
+				return i18n.T("返回分组列表", "Back to the groups")
 			}
-			back := ui.ButtonBase(c.Key("group-back")).Size(backW, backW).Margin(-14, 0, -14, -backPull).Radius(p.r(backW / 2)).
-				AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Label(label).OnClick(u.phoneEscape)
-			if back.Pressed() {
-				back.Background(p.hair2)
-			}
-			back.Children(func() { phoneChevron(c, p.ink, true) })
-			cellKicker(c, p, "routes", i18n.T("分组策略", "Route groups"))
-			ui.Spacer(c)
-			iconBtn(c.Key("collapse"), p, "×", 18, i18n.T("收起", "Collapse")).Size(ctlTouch, ctlTouch).Margin(-16, -14, -16, 0).OnClick(u.phoneFold)
+			ui.ButtonBase().Key("group-back").Style(style.Width(backW), style.Height(backW), style.Margin(-14, 0, -14, -backPull), style.Radius(p.r(backW/2)), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true),
+				style.Pressed(style.Background(p.hair2))).Label(label).OnClick(u.phoneEscape).
+				Children(func() { phoneChevron(p.ink, true) })
+			cellKicker(p, "routes", i18n.T("路由组", "Route groups"))
+			ui.Spacer()
+			iconBtn(p, "×", 18, i18n.T("收起", "Collapse")).Style(style.Width(ctlTouch), style.Height(ctlTouch), style.Margin(-16, -14, -16, 0)).OnClick(u.phoneFold)
 		})
-		ui.ScrollHorizontal(c.Key("group-chips")).Shrink(0).Children(func() {
-			ui.Row(c).Gap(6).Padding(0, phoneX).Children(func() {
-				chip := func(key, label string, col ui.Color, on bool, press func()) {
-					b := ui.ButtonBase(c.Key(key)).Row().Padding(0, 12).Gap(6).AlignItems(ui.Center).Shrink(0).
+		ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.NoShrink(true)).Key("group-chips").Children(func() {
+			ui.Row().Style(style.Gap(6), style.Padding(0, phoneX)).Children(func() {
+				chip := func(key, label string, col style.Color, press func()) {
+					on := func() bool { return sel() == key }
+					b := ui.ButtonBase().Key(key).Style(style.Direction(style.Horizontal), style.Padding(0, 12), style.Gap(6), style.Align(style.Center), style.NoShrink(true), style.Height(ctlTouch)).
 						Label(label).Checked(on).OnClick(press)
-					fill, edge, ew := ui.Color{}, p.hair, float32(1)
-					if on {
-						fill, edge, ew = p.card, p.ink, 1.5
-					} else if b.Pressed() {
-						fill = p.hair2
-					}
-					touchFace(b, ctlTouchFace, fill, edge, ew, ctlTouchFace/2)
+					down := ui.NewSignal(false)
+					b.OnPress(down.Set)
+					// Its face, ctlTouchFace of its height: the one chosen
+					// filled (chosenBox), the others a hairline.
 					b.Children(func() {
-						if col != (ui.Color{}) {
-							swatch(c, col, 8).Shrink(0)
+						ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(chipRoom), style.Bottom(chipRoom), style.Radius(ctlTouchFace/2),
+							style.BorderWidth(1), style.BorderColor(p.hair), style.When(on, chosenBox(p)),
+							style.When(func() bool { return !on() && down.Get() }, style.Background(p.hair2))).IgnoreInput(true)
+						if col.IsSet() {
+							swatch(col, 8).Style(style.NoShrink(true))
 						}
-						t := ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(p.ink).NoWrap()
-						if on {
-							t.FontWeight(700)
-						}
+						ui.Text(label).Style(style.FontSize(phoneTextMeta), style.FontWeight(500), style.TextColor(p.ink), style.NoWrap(true), style.When(on, style.FontWeight(600)))
 					})
 				}
-				chip("all", i18n.T("全部", "All"), ui.Color{}, false, func() { h.sub, u.phone.groupDirect = "", false })
-				rest, other, hasOther := u.matchOrder()
-				if hasOther {
-					rest = append(rest, other)
-				}
-				for _, r := range rest {
-					rid := r.ID
-					chip("g:"+rid, r.Name, p.routeColor(rid), rid == sel, func() { u.openGroup(rid) })
-				}
-				for _, g := range u.innerGroups() {
-					rid := "g:" + g.Name
-					col := p.hair
-					if g.Route != "" {
-						col = p.routeColor(g.Route)
+				chip("all", i18n.T("全部", "All"), style.Color{}, func() {
+					u.phone.groupDirect.Set(false)
+					u.phoneSetGroup("")
+				})
+				// The groups are those of the settings, made anew as they
+				// change.
+				ui.Dynamic(func() {
+					rest, other, hasOther := u.matchOrder()
+					if hasOther {
+						rest = append(rest, other)
 					}
-					chip(rid, g.Name, col, rid == sel, func() { u.openGroup(rid) })
-				}
+					for _, r := range rest {
+						rid := r.ID
+						chip(rid, r.Name, p.routeColor(rid), func() { u.phoneSetGroup(rid) })
+					}
+					for _, g := range u.innerGroups() {
+						rid := "g:" + g.Name
+						col := p.hair
+						if g.Route != "" {
+							col = p.routeColor(g.Route)
+						}
+						chip(rid, g.Name, col, func() { u.phoneSetGroup(rid) })
+					}
+				})
 			})
 		})
 	})
@@ -265,147 +252,162 @@ func (u *UI) phoneGroupStrip(c *ui.Context, p *pal, sel string) {
 
 // phoneAppsExpanded is 谁在用 open: the apps, busiest first; a press opens
 // an app's row in its place, with what it moves and where.
-func (u *UI) phoneAppsExpanded(c *ui.Context, p *pal) {
-	apps := u.tick.Apps
-	u.detailHead(c, p, "apps", i18n.T("谁在用", "Who's using it"), func() { detailTitle(c, p, i18n.T("应用", "Apps")) }, func() {
-		btn(c, p, i18n.T("活动 →", "Activity →")).OnClick(func() { u.act.showAllConns(); u.page = "activity" })
+func (u *UI) phoneAppsExpanded(p *pal) {
+	u.detailHead(p, "apps", i18n.T("谁在用", "Who's using it"), func() { detailTitle(p, i18n.T("应用", "Apps")) }, func() {
+		btn(p, i18n.T("活动 →", "Activity →")).OnClick(func() { u.act.showAllConns(); u.page.Set("activity") })
 	})
-	scrollShares(ui.Scroll(c.Key("apps-x")).Grow(1).Basis(0).MinHeight(0).Padding(6, 0, 18, 0), func() {
-		ui.Column(c).Padding(0, phoneX).Children(func() { u.lanCards(c, p) })
-		for _, a := range apps {
-			a := a
+	apps := func() []AppRate { return u.tick.Get().Apps }
+	scrollShares(ui.ScrollView().Key("apps-x").Style(style.Grow(1), style.Basis(0), style.MinHeight(0), style.Padding(6, 0, 18, 0)), func() {
+		if corePorts() {
+			ui.Column().Style(style.Padding(0, phoneX)).Children(func() { u.lanCards(p) })
+		}
+		ui.For(apps, func(a AppRate) string { return a.App }, func(a AppRate) {
 			key := "app:" + a.App
-			open := u.phone.row == key
-			row := phoneRow(c.Key(key), p).FillWidth().Label(a.App).Checked(open).OnClick(func() { u.phoneToggleRow(key) })
-			row.Children(func() {
-				u.share(c, appMatch{a.App}, key, func(c *ui.Context) ui.Element {
-					return ui.Text(c, a.App).FontSize(15).FontWeight(700).TextColor(p.ink).MaxLines(1).Ellipsis("…")
-				}).Shrink(1).MinWidth(0).MaxWidth(150)
-				ui.Text(c, a.Host).FontSize(12).TextColor(p.mute).Grow(1).Basis(0).MinWidth(0).SingleLine().Ellipsis("…")
-				ui.Text(c, fmtRate(a.Down)).FontSize(13).FontFeatures("tnum").TextColor(p.ink).NoWrap().Shrink(0)
-				phoneChevron(c, p.faint, false).Rotate(phoneChevronTurn(open))
-			})
-			u.phoneRowDetail(c, p, key, open, func() {
-				phoneFact(c, p, i18n.T("下载 / 上传", "Down / up"), func() {
-					phoneFactText(c, p, fmtRate(a.Down)+" ↓  "+fmtRate(a.Up)+" ↑").FontFeatures("tnum")
+			open := func() bool { return u.phone.row.Get() == key }
+			ui.Column().Style(style.Width(style.Fill)).Children(func() {
+				phoneRow(p).Style(style.Width(style.Fill)).Label(a.App).Checked(open).OnClick(func() { u.phoneToggleRow(key) }).Children(func() {
+					ui.Text(a.App).Style(style.FontSize(phoneTextBody), style.FontWeight(600), style.TextColor(p.ink), style.MaxLines(1), style.Ellipsis("…"), style.Shrink(1), style.MinWidth(0), style.MaxWidth(150))
+					ui.Text(a.Host).Style(style.FontSize(phoneTextLabel), style.TextColor(p.mute), style.Grow(1), style.Basis(0), style.MinWidth(0), style.SingleLine(true), style.Ellipsis("…"))
+					ui.Text(fmtRate(a.Down)).Style(style.FontSize(phoneTextMeta), style.FontFeatures("tnum"), style.TextColor(p.ink), style.NoWrap(true), style.NoShrink(true))
+					phoneChevronTurn(phoneChevron(p.faint, false), open)
 				})
-				phoneFact(c, p, i18n.T("连接", "Connections"), func() { phoneFactText(c, p, fmt.Sprint(a.Conns)) })
-				if a.Host != "" {
-					phoneFact(c, p, i18n.T("最忙的去处", "Busiest to"), func() { phoneFactText(c, p, a.Host) })
-				}
-				u.phoneGroupFact(c, p, a.Route)
-				ui.Row(c).Padding(space2, phoneX, space3, phoneX).Children(func() {
-					phoneBtn(c.Key("app-conns"), p, i18n.T("在活动中查看它的连接 →", "Its connections in Activity →"), false).OnClick(func() {
-						u.act.filterApp(a.App)
-						u.page = "activity"
+				u.phoneRowDetail(p, open, func() {
+					phoneFact(p, i18n.T("下载 / 上传", "Down / up"), func() {
+						phoneFactText(p, fmtRate(a.Down)+" ↓  "+fmtRate(a.Up)+" ↑").Style(style.FontFeatures("tnum"))
+					})
+					phoneFact(p, i18n.T("连接", "Connections"), func() { phoneFactText(p, fmt.Sprint(a.Conns)) })
+					if a.Host != "" {
+						phoneFact(p, i18n.T("最忙的去处", "Busiest to"), func() { phoneFactText(p, a.Host) })
+					}
+					u.phoneGroupFact(p, a.Route)
+					ui.Row().Style(style.Padding(space2, phoneX, space3, phoneX)).Children(func() {
+						phoneBtn(p, i18n.T("在活动中查看它的连接 →", "Its connections in Activity →"), false).OnClick(func() {
+							u.act.filterApp(a.App)
+							u.page.Set("activity")
+						})
 					})
 				})
 			})
-		}
-		if len(apps) == 0 {
-			ui.Text(c, i18n.T("现在没有经过 Bowel 的连接", "No connections through Bowel right now")).FontSize(13).TextColor(p.mute).Padding(20, phoneX)
-		}
+		})
+		ui.Show(func() bool { return len(apps()) == 0 }, func() {
+			ui.Text(i18n.T("现在没有经过 Bowel 的连接", "No connections through Bowel right now")).Style(style.FontSize(phoneTextMeta), style.TextColor(p.mute), style.Padding(20, phoneX))
+		})
 	})
+}
+
+// phoneEvent is an event of 刚刚 with its key, which says which it is
+// among those of the same moment.
+type phoneEvent struct {
+	Event
+	key string
 }
 
 // phoneEventsExpanded is 刚刚 open: the events, newest first; a press
 // opens one's row in its place, with how it went and where.
-func (u *UI) phoneEventsExpanded(c *ui.Context, p *pal) {
-	u.detailHead(c, p, "events", i18n.T("刚刚", "Just now"), func() { detailTitle(c, p, i18n.T("实时事件", "Live events")) }, func() {
-		btn(c.Key("all-conns"), p, i18n.T("全部连接 →", "All connections →")).OnClick(func() { u.act.showAllConns(); u.page = "activity" })
+func (u *UI) phoneEventsExpanded(p *pal) {
+	u.detailHead(p, "events", i18n.T("刚刚", "Just now"), func() { detailTitle(p, i18n.T("实时事件", "Live events")) }, func() {
+		btn(p, i18n.T("全部连接 →", "All connections →")).OnClick(func() { u.act.showAllConns(); u.page.Set("activity") })
 	})
-	scrollShares(ui.Scroll(c.Key("events-x")).Grow(1).Basis(0).MinHeight(0).Padding(6, 0, 8, 0), func() {
+	evs := func() []phoneEvent {
+		var out []phoneEvent
 		for i, ev := range u.events() {
-			ev := ev
-			key := fmt.Sprintf("ev:%d:%d", ev.Time.UnixNano(), i)
-			open := u.phone.row == key
-			row := phoneRow(c.Key(key), p).FillWidth().MinHeight(44).Label(ev.Text).Checked(open).OnClick(func() { u.phoneToggleRow(key) })
-			row.Children(func() {
-				ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() { u.eventLine(c, p, ev, i) })
-				phoneChevron(c, p.faint, false).Rotate(phoneChevronTurn(open))
-			})
-			u.phoneRowDetail(c, p, key, open, func() {
-				phoneFact(c, p, i18n.T("时间", "Time"), func() { phoneFactText(c, p, ev.Time.Format(time.TimeOnly)).FontFeatures("tnum") })
-				phoneFact(c, p, i18n.T("结果", "Result"), func() {
-					word, dot := i18n.T("已连上", "Connected"), p.good
-					if ev.Failed {
-						word, dot = i18n.T("失败", "Failed"), p.signal
-					}
-					ui.Box(c).Size(8, 8).Radius(p.r(4)).Background(dot).Shrink(0)
-					phoneFactText(c, p, word)
+			out = append(out, phoneEvent{ev, fmt.Sprintf("ev:%d:%d", ev.Time.UnixNano(), i)})
+		}
+		return out
+	}
+	scrollShares(ui.ScrollView().Key("events-x").Style(style.Grow(1), style.Basis(0), style.MinHeight(0), style.Padding(6, 0, 8, 0)), func() {
+		ui.For(evs, func(ev phoneEvent) string { return ev.key }, func(ev phoneEvent) {
+			key := ev.key
+			open := func() bool { return u.phone.row.Get() == key }
+			ui.Column().Style(style.Width(style.Fill)).Children(func() {
+				phoneRow(p).Style(style.Width(style.Fill), style.MinHeight(44)).Label(ev.Text).Checked(open).OnClick(func() { u.phoneToggleRow(key) }).Children(func() {
+					ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0)).Children(func() { u.eventLine(p, ev.Event, ev.key, false) })
+					phoneChevronTurn(phoneChevron(p.faint, false), open)
 				})
-				node := ev.Node
-				if node == "" {
-					node = i18n.T("直接连接", "Direct")
-				}
-				phoneFact(c, p, i18n.T("出口", "Exit"), func() { phoneFactText(c, p, node) })
-				u.phoneGroupFact(c, p, ev.Route)
-				ui.Row(c).Padding(space2, phoneX, space3, phoneX).Children(func() {
-					phoneBtn(c.Key("event-log"), p, i18n.T("完整日志 →", "Full log →"), false).OnClick(func() {
-						u.act.showLogs()
-						u.page = "activity"
+				u.phoneRowDetail(p, open, func() {
+					phoneFact(p, i18n.T("时间", "Time"), func() { phoneFactText(p, ev.Time.Format(time.TimeOnly)).Style(style.FontFeatures("tnum")) })
+					phoneFact(p, i18n.T("结果", "Result"), func() {
+						word, dot := i18n.T("已连上", "Connected"), p.good
+						if ev.Failed {
+							word, dot = i18n.T("失败", "Failed"), p.signal
+						}
+						ui.Box().Style(style.Width(8), style.Height(8), style.Radius(p.r(radiusTag)), style.Background(dot), style.NoShrink(true))
+						phoneFactText(p, word)
+					})
+					node := ev.Node
+					if node == "" {
+						node = i18n.T("直接连接", "Direct")
+					}
+					phoneFact(p, i18n.T("出口", "Exit"), func() { phoneFactText(p, node) })
+					u.phoneGroupFact(p, ev.Route)
+					ui.Row().Style(style.Padding(space2, phoneX, space3, phoneX)).Children(func() {
+						phoneBtn(p, i18n.T("完整日志 →", "Full log →"), false).OnClick(func() {
+							u.act.showLogs()
+							u.page.Set("activity")
+						})
 					})
 				})
 			})
-		}
+		})
 	})
-	ui.Column(c).Padding(0, phoneX, 14, phoneX).Children(func() { u.eventsFoot(c, p) })
+	ui.Column().Style(style.Padding(0, phoneX, 14, phoneX)).Children(func() { u.eventsFoot(p, false) })
 }
 
 // phoneToggleRow opens row key in its place, or shuts it if it is open;
 // one at a time.
 func (u *UI) phoneToggleRow(key string) {
-	if u.phone.row == key {
-		u.phone.row = ""
+	if u.phone.row.Peek() == key {
+		u.phone.row.Set("")
 		return
 	}
-	u.phone.row = key
+	u.phone.row.Set(key)
 }
 
-// phoneChevronTurn is how far a row's chevron turns: down while the row is
-// open.
-func phoneChevronTurn(open bool) float32 {
-	if open {
-		return 90
-	}
-	return 0
+// phoneChevronTurn turns e, a row's chevron, down while the row is open.
+func phoneChevronTurn(e ui.Element, open func() bool) ui.Element {
+	return e.Style(style.Rotate(func() float32 {
+		if open() {
+			return 90
+		}
+		return 0
+	}), ui.Animate(&ui.Transition{Animation: motion, Pose: true}))
 }
 
 // phoneRowDetail is a row's details, opening under it as it opens and
 // closing as it does.
-func (u *UI) phoneRowDetail(c *ui.Context, p *pal, key string, open bool, body func()) {
-	if !open {
-		return
-	}
-	ui.Column(c.Key(key+"/detail")).Background(p.paper).BorderWidth(0, 0, 1, 0).BorderColor(p.hair2).
-		Transition(ui.ElementTransition{Animation: &motion, Enter: &ui.Motion{Collapse: true}, Exit: &ui.Motion{Collapse: true}}).
-		Children(body)
-}
-
-// phoneFact is a line of a row's details: what, and its value.
-func phoneFact(c *ui.Context, p *pal, what string, value func()) {
-	ui.Row(c).MinHeight(44).Padding(space1, phoneX).Gap(space3).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, what).FontSize(13).TextColor(p.mute).Width(84).Shrink(0)
-		ui.Row(c).Grow(1).Basis(0).MinWidth(0).Gap(space2).AlignItems(ui.Center).Children(value)
+func (u *UI) phoneRowDetail(p *pal, open func() bool, body func()) {
+	ui.Show(open, func() {
+		ui.Column().Style(style.Background(p.paper), style.BorderColor(p.hair2), style.BorderWidth(0, 0, 1, 0), style.Overflow(style.Clip),
+			style.Enter(style.Collapse(true)), style.Exit(style.Collapse(true)),
+			ui.Animate(&ui.Transition{Animation: motion, Height: true})).
+			Children(body)
 	})
 }
 
-func phoneFactText(c *ui.Context, p *pal, s string) ui.Element {
-	return ui.Text(c, s).FontSize(14).TextColor(p.ink).MaxLines(2).Ellipsis("…").Shrink(1).MinWidth(0)
+// phoneFact is a line of a row's details: what, and its value.
+func phoneFact(p *pal, what string, value func()) {
+	ui.Row().Style(style.MinHeight(44), style.Padding(space1, phoneX), style.Gap(space3), style.Align(style.Center)).Children(func() {
+		ui.Text(what).Style(style.FontSize(phoneTextMeta), style.TextColor(p.mute), style.Width(84), style.NoShrink(true))
+		ui.Row().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Gap(space2), style.Align(style.Center)).Children(value)
+	})
 }
 
-// phoneGroupFact is the group a row's traffic goes through: a press opens
-// 分组策略 on it, in place.
-func (u *UI) phoneGroupFact(c *ui.Context, p *pal, rid string) {
-	rv := u.route(rid)
-	if rv.ID == "" {
-		return
-	}
-	b := phoneRow(c.Key("fact-group"), p).FillWidth().MinHeight(44).Label(i18n.T("路由组", "Route group") + " " + rv.Name).OnClick(func() { u.phoneOpenCell("routes", rid) })
-	b.Children(func() {
-		ui.Text(c, i18n.T("路由组", "Route group")).FontSize(13).TextColor(p.mute).Width(84).Shrink(0)
-		swatch(c, p.routeColor(rid), 9).Shrink(0)
-		phoneFactText(c, p, rv.Name).Grow(1).Basis(0)
-		phoneChevron(c, p.faint, false)
+func phoneFactText[S string | func() string](p *pal, s S) ui.Element {
+	return ui.Text(s).Style(style.FontSize(phoneTextNote), style.TextColor(p.ink), style.MaxLines(2), style.Ellipsis("…"), style.Shrink(1), style.MinWidth(0))
+}
+
+// phoneGroupFact is the group a row's traffic goes through, by the name it
+// has now, there while the group is: a press opens 路由组 on it, in
+// place.
+func (u *UI) phoneGroupFact(p *pal, rid string) {
+	name := func() string { return u.route(rid).Name }
+	ui.Show(func() bool { return u.route(rid).ID != "" }, func() {
+		phoneRow(p).Style(style.Width(style.Fill), style.MinHeight(44)).Label(func() string { return i18n.T("路由组", "Route group") + " " + name() }).OnClick(func() { u.phoneOpenCell("routes", rid) }).
+			Children(func() {
+				ui.Text(i18n.T("路由组", "Route group")).Style(style.FontSize(phoneTextMeta), style.TextColor(p.mute), style.Width(84), style.NoShrink(true))
+				swatch(p.routeColor(rid), 9).Style(style.NoShrink(true))
+				phoneFactText(p, name).Style(style.Grow(1), style.Basis(0))
+				phoneChevron(p.faint, false)
+			})
 	})
 }

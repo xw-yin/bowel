@@ -19,8 +19,7 @@ func TestMCPSection(t *testing.T) {
 		{At: time.Date(2026, 11, 8, 10, 3, 0, 0, time.Local), Client: "claude-code 2.1", What: words{"更改接管", "Change the takeover"}, Outcome: "denied"},
 	}
 	defer func() { agentLog.list = nil }()
-	u := fixtureUI()
-	u.snap.Settings = settings.Defaults.Clone()
+	u := snapUI()
 	tt := ui.NewTesterWith(u.settingsView, 760, 720, ui.TesterOptions{})
 	tt.Advance(time.Second)
 	if err := tt.Click("MCP"); err != nil {
@@ -41,9 +40,12 @@ func TestMCPSection(t *testing.T) {
 		t.Errorf("policy after choosing 始终允许: %s", got)
 	}
 
+	// As the app changes it: the setting, and the words with it.
 	i18n.Set("en")
-	tt.Frame()
+	u.setOpt(func(s *settings.Settings) { s.Language = "en" })
+	tt.Advance(time.Second)
 	if !tt.HasText("claude-code 2.1 · Add a rule") {
 		t.Errorf("the list should follow the language: %q", tt.Texts())
 	}
+	noUntracked(t, tt)
 }

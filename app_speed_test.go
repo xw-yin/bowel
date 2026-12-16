@@ -4,8 +4,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	"github.com/oboo/moho/internal/mihomo"
 	"github.com/oboo/moho/internal/routes"
 	"github.com/oboo/moho/internal/settings"
@@ -170,21 +168,5 @@ func TestNodeTestForgetsAnOldFailure(t *testing.T) {
 	}
 	if v := nodeTest(nil, "n", "https://a", testedOn("https://a", h), 2*time.Hour, now); !v.Tested || v.Delay != 0 {
 		t.Fatalf("a failure still in its time: %+v", v)
-	}
-}
-
-// The dialog lists a route's targets, the first as the main one.
-func TestTargetsDialog(t *testing.T) {
-	u := fixtureUI()
-	r := RouteView{ID: "media", Name: "流媒体", Main: routes.Target{Name: "YouTube", URL: "https://www.youtube.com/generate_204"},
-		Targets: routes.DefaultTargets("media"), Sites: []SiteDelay{{Name: "Netflix", URL: "https://www.netflix.com", Delay: 321, Tested: true}}}
-	u.snap.Routes = []RouteView{r}
-	u.home.targetsOpen = true
-	tt := ui.NewTesterWith(func(c *ui.Context) { u.targetsDialog(c, palette(c), r) }, 800, 600, ui.TesterOptions{})
-	tt.Advance(time.Second)
-	for _, want := range []string{"YouTube", "Netflix", "主目标", "设为主目标", "恢复默认"} {
-		if !tt.HasText(want) {
-			t.Errorf("no %q in %q", want, tt.Texts())
-		}
 	}
 }

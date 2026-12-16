@@ -109,8 +109,27 @@ func TestCompositeEntries(t *testing.T) {
 		t.Errorf("fixed entry = %v", g)
 	}
 	g = compositeGroup(buildComposite(t, compositeInput(Entry{ID: "c1", Provider: "air", Fastest: true})), "bowel-entry-c1")
-	if p, _ := g["proxies"].([]any); g["use"] != nil || len(p) != 1 || p[0] != "REJECT" {
+	if p, _ := g["proxies"].([]any); g["use"] != nil || g["empty-fallback"] != nil || len(p) != 1 || p[0] != "REJECT" {
 		t.Errorf("empty entry = %v", g)
+	}
+}
+
+// An entry with nodes to take says what it is when the core finds none of
+// them (#481): REJECT, not the core's own COMPATIBLE, which goes direct. It
+// is not one of the group's members, so a fixed entry still starts on its
+// node.
+func TestCompositeEntryFallback(t *testing.T) {
+	for name, entry := range map[string]Entry{
+		"fixed":   {ID: "c1", Provider: "air", Nodes: []string{"HK 1"}},
+		"fastest": {ID: "c1", Provider: "air", Nodes: []string{"HK 1", "JP 2"}, Fastest: true},
+	} {
+		g := compositeGroup(buildComposite(t, compositeInput(entry)), "bowel-entry-c1")
+		if g["empty-fallback"] != "REJECT" {
+			t.Errorf("%s entry falls back to %v: %v", name, g["empty-fallback"], g)
+		}
+		if g["proxies"] != nil {
+			t.Errorf("%s entry has members besides its nodes: %v", name, g["proxies"])
+		}
 	}
 }
 
@@ -127,11 +146,30 @@ func TestCompositeImported(t *testing.T) {
 	}
 }
 
-// The real core takes a composite node's traffic through its entry to its
-// landing: a SOCKS5 entry and a Shadowsocks landing, both listeners of the
-// same core, each leaving by a direct outbound of its own so that the log
-// says which one carried what.
-func TestCompositeRuns(t *testing.T) {
+// compositeRun is what a request through composite node c1 got from the real
+// core, and what the core logged.
+type compositeRun struct {
+	body                 string
+	err                  error
+	log                  string
+	landingPort, webPort string
+}
+
+// saw is whether the log has a connection to port to that left by via.
+func (r compositeRun) saw(to, via string) bool {
+	return slices.ContainsFunc(strings.Split(r.log, "\n"), func(l string) bool {
+		return strings.Contains(l, fmt.Sprintf(":%s ", to)) && strings.Contains(l, "using "+via)
+	})
+}
+
+// runComposite sends one request through composite node c1 of the real core:
+// a SOCKS5 entry and a Shadowsocks landing, both listeners of the same core,
+// each leaving by a direct outbound of its own so that the log says which one
+// carried what. air is the entry provider's file, with %d where the entry's
+// port goes; "" leaves the file missing. It asks again until it gets an answer
+// or patience is over.
+func runComposite(t *testing.T, entry Entry, air string, patience time.Duration) compositeRun {
+	t.Helper()
 	bin, geo := bundledMihomo(t)
 	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ok") }))
 	defer web.Close()
@@ -152,11 +190,14 @@ func TestCompositeRuns(t *testing.T) {
 		}
 		return p
 	}
-	air := write("air.txt", fmt.Sprintf("proxies:\n  - {name: HK 1, type: socks5, server: 127.0.0.1, port: %d, udp: true}\n", entryPort))
+	airPath := filepath.Join(dir, "air.txt")
+	if air != "" {
+		write("air.txt", fmt.Sprintf(air, entryPort))
+	}
 	// ss://aes-128-gcm:testpass@127.0.0.1:port#home, as a link file has it
 	c1 := write("c1.txt", fmt.Sprintf("ss://YWVzLTEyOC1nY206dGVzdHBhc3M@127.0.0.1:%d#home\nss://YWVzLTEyOC1nY206dGVzdHBhc3M@127.0.0.1:%d#other\n", landingPort, landingPort))
-	in := compositeInput(Entry{ID: "c1", Provider: "air", Nodes: []string{"HK 1"}})
-	in.Providers[0].Path, in.Providers[1].Path = air, c1
+	in := compositeInput(entry)
+	in.Providers[0].Path, in.Providers[1].Path = airPath, c1
 	in.MixedPort, in.ProbePort, in.FindProcess, in.LogLevel = mixed, probe, "off", "info"
 	b, err := BuildConfig(in)
 	if err != nil {
@@ -205,30 +246,92 @@ func TestCompositeRuns(t *testing.T) {
 	if !up {
 		t.Fatalf("the core did not start:\n%s", log.String())
 	}
+	// Through the entry's own listener, which leaves c1 out of it.
+	ready := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer ready.Close()
+	socks, _ := url.Parse(fmt.Sprintf("socks5://127.0.0.1:%d", entryPort))
+	awaitForwarding(t, &http.Client{Timeout: 8 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(socks), DisableKeepAlives: true}}, ready.URL)
+	_, webPort, _ := net.SplitHostPort(web.Listener.Addr().String())
+	run := compositeRun{landingPort: fmt.Sprint(landingPort), webPort: webPort}
 	proxy, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", mixed))
 	client := &http.Client{Timeout: 8 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(proxy), DisableKeepAlives: true}}
-	res, err := client.Get(web.URL)
-	if err != nil {
-		t.Fatalf("%v\n%s", err, log.String())
+	for deadline := time.Now().Add(patience); ; time.Sleep(100 * time.Millisecond) {
+		res, err := client.Get(web.URL)
+		if run.err = err; err == nil {
+			body, _ := io.ReadAll(res.Body)
+			res.Body.Close()
+			run.body = string(body)
+		}
+		if run.body == "ok" || time.Now().After(deadline) {
+			break
+		}
 	}
-	body, _ := io.ReadAll(res.Body)
-	res.Body.Close()
-	if string(body) != "ok" {
-		t.Fatalf("got %d %q\n%s", res.StatusCode, body, log.String())
+	for i := 0; i < 40; i++ { // the core writes its log a moment after it answers
+		run.log = log.String()
+		if run.body != "ok" || run.saw(run.landingPort, "entry-out") && run.saw(webPort, "landing-out") && run.saw(webPort, "via-composite[home") {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
-	_, webPort, _ := net.SplitHostPort(web.Listener.Addr().String())
-	saw := func(to, via string) bool {
-		return slices.ContainsFunc(strings.Split(log.String(), "\n"), func(l string) bool {
-			return strings.Contains(l, fmt.Sprintf(":%s ", to)) && strings.Contains(l, "using "+via)
+	return run
+}
+
+const airFile = "proxies:\n  - {name: HK 1, type: socks5, server: 127.0.0.1, port: %d, udp: true}\n"
+
+// The real core takes a composite node's traffic through its entry to its
+// landing, whether the entry is one node or the fastest of several.
+func TestCompositeRuns(t *testing.T) {
+	for name, entry := range map[string]Entry{
+		"fixed":   {ID: "c1", Provider: "air", Nodes: []string{"HK 1"}},
+		"fastest": {ID: "c1", Provider: "air", Nodes: []string{"HK 1"}, Fastest: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// The core keeps a fastest entry's pick for 10 s, and that of one
+			// asked for before its nodes were loaded is to refuse.
+			r := runComposite(t, entry, airFile, 15*time.Second)
+			if r.err != nil || r.body != "ok" {
+				t.Fatalf("got %q, %v\n%s", r.body, r.err, r.log)
+			}
+			if !r.saw(r.landingPort, "entry-out") {
+				t.Errorf("the entry did not carry the way to the landing:\n%s", r.log)
+			}
+			if !r.saw(r.webPort, "landing-out") {
+				t.Errorf("the landing did not carry the request:\n%s", r.log)
+			}
+			if !strings.Contains(r.log, "using via-composite[home") {
+				t.Errorf("the composite node did not take the request:\n%s", r.log)
+			}
 		})
 	}
-	if !saw(fmt.Sprint(landingPort), "entry-out") {
-		t.Errorf("the entry did not carry the way to the landing:\n%s", log.String())
-	}
-	if !saw(webPort, "landing-out") {
-		t.Errorf("the landing did not carry the request:\n%s", log.String())
-	}
-	if !strings.Contains(log.String(), "using via-composite[home") {
-		t.Errorf("the composite node did not take the request:\n%s", log.String())
+}
+
+// An entry the core finds no node in (#481) refuses the connection: the
+// landing is never dialed from this machine itself. The provider's file is
+// missing, as a subscription that hasn't come down, or the entry's node is
+// gone from it.
+func TestCompositeEntryWithoutNodeRefuses(t *testing.T) {
+	for name, c := range map[string]struct {
+		entry Entry
+		air   string
+	}{
+		"fixed, file missing":   {Entry{ID: "c1", Provider: "air", Nodes: []string{"HK 1"}}, ""},
+		"fastest, file missing": {Entry{ID: "c1", Provider: "air", Nodes: []string{"HK 1"}, Fastest: true}, ""},
+		"fixed, node gone":      {Entry{ID: "c1", Provider: "air", Nodes: []string{"JP 2"}}, airFile},
+		"fastest, node gone":    {Entry{ID: "c1", Provider: "air", Nodes: []string{"JP 2"}, Fastest: true}, airFile},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := runComposite(t, c.entry, c.air, 0)
+			if r.err == nil && r.body == "ok" {
+				t.Errorf("the request went through with no entry:\n%s", r.log)
+			}
+			if r.saw(r.webPort, "landing-out") {
+				t.Errorf("the landing was reached with no entry:\n%s", r.log)
+			}
+			// The core logs a dial that failed, not one that was refused
+			// before the composite node was asked.
+			if !strings.Contains(r.log, "dial via-composite") {
+				t.Errorf("the composite node did not take the request:\n%s", r.log)
+			}
+		})
 	}
 }

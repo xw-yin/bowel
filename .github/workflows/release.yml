@@ -61,9 +61,10 @@
 # docker.yml run by hand with a release's tag publishes that release's image
 # again.
 #
-# iOS is not released yet and builds, unsigned, only when run by hand: it links
-# mihomo (GPL-3.0) into the app, which the PolyForm license and the README's
-# "does not link it" do not cover.
+# iOS is not released yet and builds, unsigned, only when run by hand. The app
+# itself links no mihomo; its VPN tunnel, an extension in the app's bundle
+# (PlugIns/PacketTunnel.appex), links mihomo (GPL-3.0), which the PolyForm
+# license and the README's "does not link it" do not cover.
 name: Release
 
 on:
@@ -76,7 +77,6 @@ permissions:
 
 env:
   PUBLISH: ${{ github.event_name == 'push' }}
-  FLUTTER_VERSION: 3.47.9
 
 jobs:
   check:
@@ -152,8 +152,13 @@ jobs:
 
   macos:
     needs: check
+    name: macos ${{ matrix.arch }}
     # Compiling the Icon Composer app icon needs Xcode 26 or later.
     runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, amd64]
     steps:
       - uses: actions/checkout@v7
 
@@ -164,11 +169,11 @@ jobs:
       - name: Fetch the mihomo core and geo data
         env:
           GH_TOKEN: ${{ github.token }}
-          MIHOMO_SOURCE_DIR: dist
-        # Apple silicon and Intel: each app bundles the core of its own.
-        run: |
-          GOARCH=arm64 ./scripts/fetch-core.sh
-          GOARCH=amd64 ./scripts/fetch-core.sh
+          GOARCH: ${{ matrix.arch }}
+          # Only arm64 attaches the mihomo source archive so prepare-release.sh
+          # receives a single copy.
+          MIHOMO_SOURCE_DIR: ${{ matrix.arch == 'arm64' && 'dist' || '' }}
+        run: ./scripts/fetch-core.sh
 
       - name: Import the Developer ID certificate
         if: env.PUBLISH == 'true'
@@ -190,29 +195,33 @@ jobs:
       - name: Build, sign and notarize
         if: env.PUBLISH == 'true'
         env:
+          GH_TOKEN: ${{ github.token }}
           NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
         run: |
           export NOTARY_KEY="$RUNNER_TEMP/AuthKey_$NOTARY_KEY_ID.p8"
+          trap 'rm -f "$NOTARY_KEY"' EXIT
           printf '%s' "$NOTARY_KEY_P8" > "$NOTARY_KEY"
-          ./scripts/release.sh
-          rm "$NOTARY_KEY"
+          ./scripts/release.sh "${{ matrix.arch }}"
 
       - name: Build without publishing
         if: env.PUBLISH != 'true'
-        run: go tool mygo build -platform darwin/arm64,darwin/amd64 -skip-notarize -sign - .
+        run: |
+          t0="$(date +%s)"
+          go tool mygo build -platform "darwin/${{ matrix.arch }}" -skip-notarize -sign - .
+          echo "timing: macos build (darwin/${{ matrix.arch }}, ad-hoc) $(( $(date +%s) - t0 ))s"
 
       - uses: actions/upload-artifact@v7
         with:
-          name: macos
+          name: macos-${{ matrix.arch }}
           if-no-files-found: error
           path: |
-            build/darwin-*/bowel-*.dmg
-            build/darwin-*/bowel-*-darwin-*.tar.gz
-            build/darwin-*/bowel-*.delta
-            build/darwin-*/update-darwin-*.json
+            build/darwin-${{ matrix.arch }}/bowel-*.dmg
+            build/darwin-${{ matrix.arch }}/bowel-*-darwin-*.tar.gz
+            build/darwin-${{ matrix.arch }}/bowel-*.delta
+            build/darwin-${{ matrix.arch }}/update-darwin-*.json
             dist/mihomo-*-source.tar.gz
 
   desktop:
@@ -245,6 +254,7 @@ jobs:
 
       - name: Build
         env:
+          GH_TOKEN: ${{ github.token }}
           # Only a release signs updates: a run by hand publishes nothing.
           MYGO_UPDATER_PRIVATE_KEY: ${{ env.PUBLISH == 'true' && secrets.MYGO_UPDATER_PRIVATE_KEY || '' }}
         run: go tool mygo build -platform "${{ matrix.goos }}/${{ matrix.goarch }}" .
@@ -379,44 +389,63 @@ jobs:
 
       - uses: actions/setup-go@v7
         with:
-          go-version-file: mobile/bridge/go.mod
-          cache-dependency-path: mobile/bridge/go.sum
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            mobile/bridge/go.sum
 
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          cache: true
-
-      - name: Fetch the geo data
+      # The core's notices and GeoSite.dat and GeoIP.dat, in the app's
+      # resources: the app puts the geo data beside the core's config on its
+      # first start, where the tunnel reads it, so its first start needs no
+      # download and the tunnel's little memory is not spent on one.
+      - name: Fetch the core's notices and the geo data
         env:
+          GOOS: ios
           GH_TOKEN: ${{ github.token }}
-        run: |
-          ./scripts/fetch-core.sh
-          cp -R resources/geo mobile/flutter/ios/Runner/geo
+        run: ./scripts/fetch-core.sh
 
-      - name: Install gomobile
-        working-directory: mobile/bridge
-        run: |
-          version="$(go list -m -f '{{.Version}}' golang.org/x/mobile)"
-          go install "golang.org/x/mobile/cmd/gomobile@$version" "golang.org/x/mobile/cmd/gobind@$version"
-          gomobile init
+      # The Network Extension the core runs in: an iOS app may start no
+      # program of its own.
+      - name: Build the VPN tunnel
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: ./mobile/ios/build-tunnel.sh device
 
-      - name: Build the bridge and the tunnel
-        run: ./mobile/bridge/build.sh
+      # Unsigned, as the Flutter app's .ipa was, for users to sign or
+      # sideload: CI has no certificate of Oboo's. The tunnel is named here
+      # and not in mygo.json, so that development and simulator builds need
+      # no gomobile build of it; its build number is the app's, which iOS
+      # checks.
+      - name: Make the build the release's iOS app
+        run: |
+          jq --arg build "$GITHUB_RUN_NUMBER" \
+            '.ios += {distribution: "unsigned", buildNumber: $build, extensions: [{path: "build/tunnel/device/PacketTunnel.appex"}]}' \
+            mygo.json >"$RUNNER_TEMP/mygo.json"
+          mv "$RUNNER_TEMP/mygo.json" mygo.json
 
       - name: Build the app, unsigned
-        working-directory: mobile/flutter
         run: |
-          flutter build ios --release --no-codesign --build-name="$VERSION" --build-number="$GITHUB_RUN_NUMBER"
-          mkdir Payload
-          cp -R build/ios/iphoneos/Runner.app Payload/
-          zip -qry "bowel-$VERSION-ios-unsigned.ipa" Payload
+          go tool mygo build -platform ios .
+          mkdir -p dist
+          mv "build/ios-arm64/bowel-$VERSION.ipa" "dist/bowel-$VERSION-ios-unsigned.ipa"
+
+      - name: Check that it updates the Flutter app
+        run: |
+          ipa="dist/bowel-$VERSION-ios-unsigned.ipa"
+          x="$RUNNER_TEMP/ipa"
+          unzip -q "$ipa" -d "$x"
+          app="$(ls -d "$x"/Payload/*.app)"
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = com.oboo.bowel
+          test "$(plutil -extract CFBundleIdentifier raw "$app/PlugIns/PacketTunnel.appex/Info.plist")" = com.oboo.bowel.tunnel
+          for f in licenses/mihomo/LICENSE geo/GeoSite.dat geo/GeoIP.dat; do
+            test -e "$app/$f" || { echo "$ipa has no $f" >&2; exit 1; }
+          done
 
       - uses: actions/upload-artifact@v7
         with:
           name: ios
           if-no-files-found: error
-          path: mobile/flutter/bowel-*-ios-unsigned.ipa
+          path: dist/bowel-*-ios-unsigned.ipa
 
   publish:
     if: github.event_name == 'push'
@@ -668,3 +697,18 @@ jobs:
           git add bucket/bowel.json
           # To the branch the bucket was made with: BucketTemplate's is master.
           git diff --cached --quiet || { git commit -m "bowel $VERSION" && git push origin HEAD; }
+
+  timing:
+    if: ${{ !cancelled() }}
+    needs: [check, macos, desktop, android, ios, publish, docker, linux-repos, homebrew, mcp-registry, aur, winget, scoop]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Summarize job and step timings
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/release-timing.sh

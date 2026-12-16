@@ -2,10 +2,10 @@ package main
 
 import (
 	"context"
-	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -41,11 +41,16 @@ func TestPickingKeepsTheNodesTests(t *testing.T) {
 	}
 	a.refresh()
 
-	tested := func() map[string]int {
-		out := map[string]int{}
-		for _, n := range a.snapshot().Nodes {
-			if on := n.On(routes.Default); on.Tested {
-				out[n.Name] = on.Delay
+	tested := func() map[string][]mihomo.History {
+		rows := a.snapshot().Nodes
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		out := map[string][]mihomo.History{}
+		for _, n := range rows {
+			if n.On(routes.Default).Tested {
+				if h := a.nodeProxies[n.Name].HistoryOf(url); len(h) > 0 {
+					out[n.Name] = slices.Clone(h)
+				}
 			}
 		}
 		return out
@@ -98,8 +103,13 @@ func TestPickingKeepsTheNodesTests(t *testing.T) {
 		if n := coreTests(at); n != 0 {
 			t.Fatalf("the core still has %d tests: the pick did not reload it, and the test proves nothing", n)
 		}
-		if got := tested(); !maps.Equal(got, before) {
-			t.Errorf("after ticking %d: %v, want %v", len(picked), got, before)
+		// The core can measure a node itself after a reload. Its new delay
+		// may show, but the row must still include the original measurement.
+		got := tested()
+		for name, h := range before {
+			if original := h[len(h)-1]; !slices.Contains(got[name], original) {
+				t.Errorf("after ticking %d: %s has %v, lost %v", len(picked), name, got[name], original)
+			}
 		}
 		a.keepMeasured()
 		time.Sleep(300 * time.Millisecond)

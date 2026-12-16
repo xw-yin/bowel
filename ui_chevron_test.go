@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/oboo/moho/internal/routes"
 )
@@ -31,11 +32,11 @@ func inkBox(img *image.RGBA, r image.Rectangle) image.Rectangle {
 // font's up triangle was smaller than its down one).
 func TestChevronMirrors(t *testing.T) {
 	fontsOnce.Do(registerFonts)
-	white, black := ui.RGBA(255, 255, 255, 1), ui.RGBA(0, 0, 0, 1)
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Row(c).Fill().Background(white).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Width(40).Justify(ui.Center).Children(func() { chevron(c, black, false) })
-			ui.Row(c).Width(40).Justify(ui.Center).Children(func() { chevron(c, black, true) })
+	white, black := style.RGBA(255, 255, 255, 1), style.RGBA(0, 0, 0, 1)
+	tt := ui.NewTester(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(white), style.Align(style.Center)).Children(func() {
+			ui.Row().Style(style.Width(40), style.Justify(style.Center)).Children(func() { chevron(black, false) })
+			ui.Row().Style(style.Width(40), style.Justify(style.Center)).Children(func() { chevron(black, true) })
 		})
 	}, 80, 40)
 	tt.Frame()
@@ -64,6 +65,7 @@ func TestChevronMirrors(t *testing.T) {
 	if same {
 		t.Error("up and down point the same way")
 	}
+	noUntracked(t, tt)
 }
 
 // TestNoTriangleGlyphs: nothing the interface shows is a font's triangle;
@@ -93,9 +95,9 @@ func TestNoTriangleGlyphs(t *testing.T) {
 // TestChevronTurns: a group's strategy, with its dropdowns, shows no
 // glyph for a chevron.
 func TestChevronTurns(t *testing.T) {
-	u := routesFixture()
+	u := routesFixture(t)
 	u.selectGroup("ai")
-	u.home.dtab = ""
+	u.home.dtab.Set("")
 	tt := ui.NewTester(u.view, 1060, 760)
 	tt.Advance(time.Second)
 	shot(t, tt, "routes-chevron")
@@ -107,31 +109,30 @@ func TestChevronTurns(t *testing.T) {
 			t.Errorf("a triangle glyph shows: %q", s)
 		}
 	}
+	noUntracked(t, tt)
 }
 
 // TestOrderRowsAlign: in 顺序备用 the nodes in the order and the ones
 // that can be added are laid out alike: names, delays and the action at
 // the end sit in the same columns, under the columns' names (issue 68).
 func TestOrderRowsAlign(t *testing.T) {
-	u := routesFixture()
+	u := routesFixture(t)
 	u.selectGroup("ai")
-	u.home.dtab = "" // the group's strategy
+	u.home.dtab.Set("") // the group's strategy
 	tt := ui.NewTester(u.view, 1060, 760)
 	tt.Advance(time.Second)
-	if err := tt.Click("顺序选择"); err != nil {
-		t.Fatal(err)
-	}
+	pickPolicy(t, tt, "顺序选择")
 	tt.Advance(200 * time.Millisecond)
 	// Two nodes no group uses, so each name shows once, in its row.
-	u.snap.Nodes[1].Ping, u.snap.Nodes[2].Ping = 777, 999
-	in, out := u.snap.Nodes[1], u.snap.Nodes[2]
+	u.editSnap(func(s *Snapshot) { s.Nodes[1].Ping, s.Nodes[2].Ping = 777, 999 })
+	in, out := u.snap.Peek().Nodes[1], u.snap.Peek().Nodes[2]
 	u.draftPolicy("ai", func(q *routes.Policy) { q.Order = []string{in.Name} })
 	tt.Frame()
 	tt.Advance(200 * time.Millisecond)
 	// With macOS's taller PingFang lines the second pickable row falls
 	// under 760px; a short scroll keeps the column header and both rows
 	// in view together.
-	tt.Wheel(600, 500, 0, 100)
+	tt.Wheel(ui.Point{X: 600, Y: 500}, 0, 100, true, 0)
 	tt.Advance(200 * time.Millisecond)
 	shot(t, tt, "routes-order-columns")
 	find := func(s string) ui.Rect {
@@ -165,4 +166,5 @@ func TestOrderRowsAlign(t *testing.T) {
 	if a, b := rm.X+rm.W/2, plus.X+plus.W/2; a != b {
 		t.Errorf("× is centered at %v, ＋ at %v", a, b)
 	}
+	noUntracked(t, tt)
 }

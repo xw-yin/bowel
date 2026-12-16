@@ -24,6 +24,10 @@ void mygo_start(mygo_host *host);
 // on_main tells that the caller is the main thread, which runs Go's calls
 // while it waits.
 void mygo_event(uint8_t *msg, size_t len, int on_main, uint8_t **reply, size_t *reply_len);
+// mygo_tick tells of the display's refresh for the surface of the window
+// id, and returns 1 when Go draws a frame at it, which it asked for, 0 when
+// it wanted none. Main thread.
+int mygo_tick(int64_t id);
 // mygo_drain runs the calls Go made. Main thread.
 void mygo_drain(void);
 void mygo_free(uint8_t *p);

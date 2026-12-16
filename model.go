@@ -148,6 +148,7 @@ type Issue struct {
 type Core struct {
 	State   string `json:"state"` // stopped, starting, running, error
 	Version string `json:"version"`
+	Memory  int64  `json:"memory,omitempty"`
 	Error   string `json:"error,omitempty"`
 }
 
@@ -543,8 +544,9 @@ type MemberView struct {
 // ---- Tick ----
 
 type Tick struct {
-	Down int64 `json:"down"` // bytes per second
-	Up   int64 `json:"up"`
+	Down   int64 `json:"down"` // bytes per second
+	Up     int64 `json:"up"`
+	Memory int64 `json:"memory,omitempty"`
 	// ByRoute is the download rate of each route id.
 	ByRoute   map[string]int64 `json:"byRoute"`
 	Apps      []AppRate        `json:"apps"`
@@ -555,6 +557,13 @@ type Tick struct {
 	MonthDown int64            `json:"monthDown"`
 	// Failed is how many dials failed in the last 10 minutes.
 	Failed int `json:"failed"`
+	// Blocked is how many dials a rule refused today, since the app started.
+	Blocked int `json:"blocked,omitempty"`
+	// Routes is what each route group carries now, by route id; a group
+	// with nothing to say is not there.
+	Routes map[string]RouteTick `json:"routes,omitempty"`
+	// Notes are 最近事件, newest first (app_notes.go).
+	Notes []Note `json:"notes,omitempty"`
 	// AppsUnknown: the core can't tell which program on this computer
 	// opened a connection (monitor.Snapshot.Unnamed), so no rule for an
 	// application matches. On macOS it takes how the core is signed: one
@@ -562,6 +571,15 @@ type Tick struct {
 	// until MyGo 0.9.1, saw none in any combination tried on 27.2 (#131);
 	// the linker's signature mygo dev now leaves on it does see them.
 	AppsUnknown bool `json:"appsUnknown,omitempty"`
+}
+
+// RouteTick is what a route group carries now, beyond its download rate
+// (Tick.ByRoute).
+type RouteTick struct {
+	Conns  int       `json:"conns"`
+	Up     int64     `json:"up"`
+	Failed int       `json:"failed,omitempty"` // dials in the last 10 minutes
+	Apps   []AppRate `json:"apps,omitempty"`
 }
 
 type AppRate struct {

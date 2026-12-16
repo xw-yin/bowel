@@ -29,7 +29,8 @@ class BootReceiver : BroadcastReceiver() {
 
 /**
  * The Quick Settings tile: the VPN on or off, as the app's switch. The
- * manifest declares it as com.oboo.bowel.BowelTileService, its subclass.
+ * manifest declares it as com.oboo.bowel.BowelTileService, its subclass,
+ * in the VPN's process, so that it needs neither the main one nor Go.
  */
 open class VpnTile : TileService() {
     override fun onStartListening() {

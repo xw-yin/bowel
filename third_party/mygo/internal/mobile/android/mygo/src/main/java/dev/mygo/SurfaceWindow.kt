@@ -286,6 +286,31 @@ class SurfaceWindow(context: Context, id: Long) : HostWindow(context, id) {
         return true
     }
 
+    /** Forwards a touch event from a ScrollToContainer child view into surface coordinates. */
+    fun forwardTouch(e: MotionEvent, from: View) {
+        val a = IntArray(2)
+        val b = IntArray(2)
+        from.getLocationInWindow(a)
+        surface.getLocationInWindow(b)
+        val copy = MotionEvent.obtain(e)
+        copy.offsetLocation((a[0] - b[0]).toFloat(), (a[1] - b[1]).toFloat())
+        surface.onTouchEvent(copy)
+        copy.recycle()
+    }
+
+    /** Forwards a pointer wheel scroll event from a ScrollToContainer child view. */
+    fun forwardScroll(e: MotionEvent, from: View): Boolean {
+        val a = IntArray(2)
+        val b = IntArray(2)
+        from.getLocationInWindow(a)
+        surface.getLocationInWindow(b)
+        val copy = MotionEvent.obtain(e)
+        copy.offsetLocation((a[0] - b[0]).toFloat(), (a[1] - b[1]).toFloat())
+        val handled = surface.onGenericMotionEvent(copy)
+        copy.recycle()
+        return handled
+    }
+
     fun requestFrame() {
         if (framePending) return
         framePending = true
@@ -456,10 +481,10 @@ class SurfaceWindow(context: Context, id: Long) : HostWindow(context, id) {
         }
 
         override fun surfaceCreated(h: SurfaceHolder) {
-            // The view takes the keys from the start: else a remote's
-            // first arrow only gives it the focus, and is lost to the app
-            // (Bowel patch, Android TV).
-            if (!hasFocus()) requestFocus()
+            // The view takes keys from the start: without the focus, a TV
+            // remote's first arrow only moves the focus to it. A web view
+            // in focus as the surface comes back keeps it.
+            if (rootView.findFocus() == null) requestFocus()
             native = MyGoNative.nativeWindow(h.surface)
             drawnOnSurface = false
             tellSurface(true)
@@ -503,8 +528,12 @@ class SurfaceWindow(context: Context, id: Long) : HostWindow(context, id) {
          */
         private fun preferFastest(h: SurfaceHolder) {
             if (android.os.Build.VERSION.SDK_INT < 30) return
-            val modes = display?.supportedModes ?: return
-            val hz = modes.maxOfOrNull { it.refreshRate } ?: return
+            val d = display ?: return
+            // Of the size it shows now: a mode of another would change its resolution.
+            val now = d.mode
+            val best = d.supportedModes.filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }
+                .maxByOrNull { it.refreshRate } ?: return
+            val hz = best.refreshRate
             val s = h.surface
             runCatching {
                 if (android.os.Build.VERSION.SDK_INT >= 31) {
@@ -512,6 +541,18 @@ class SurfaceWindow(context: Context, id: Long) : HostWindow(context, id) {
                 } else {
                     s.setFrameRate(hz, android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
                 }
+            }
+            // ColorOS and OxygenOS hold an app they do not know at 60 Hz
+            // whatever its surface asks for, unless its window names a mode.
+            // Not on a TV, whose screen can go black as its mode changes.
+            val tv = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK ==
+                android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+            val w = HostImpl.activity?.window
+            if (tv || w == null) return
+            val at = w.attributes
+            if (at.preferredDisplayModeId != best.modeId) {
+                at.preferredDisplayModeId = best.modeId
+                w.attributes = at
             }
         }
 
@@ -568,7 +609,8 @@ class SurfaceWindow(context: Context, id: Long) : HostWindow(context, id) {
         }
 
         private fun key(code: Int, e: KeyEvent, down: Boolean): Boolean {
-            val name = keyNames[code] ?: e.unicodeChar.takeIf { it > 0 }?.let { String(Character.toChars(it)) } ?: return false
+            val keyChar = e.getUnicodeChar(e.metaState and (KeyEvent.META_CTRL_MASK or KeyEvent.META_META_MASK).inv())
+            val name = keyNames[code] ?: keyChar.takeIf { it > 0 }?.let { String(Character.toChars(it)) } ?: return false
             var mods = 0L
             if (e.isShiftPressed) mods = mods or 1
             if (e.isCtrlPressed) mods = mods or 2
@@ -613,6 +655,7 @@ class SurfaceWindow(context: Context, id: Long) : HostWindow(context, id) {
                 "done" -> EditorInfo.IME_ACTION_DONE
                 else -> if (c.multiline) EditorInfo.IME_ACTION_NONE else EditorInfo.IME_ACTION_DONE
             }
+            if (c.keyboard == "ascii") info.imeOptions = info.imeOptions or EditorInfo.IME_FLAG_FORCE_ASCII
             if (c.multiline && c.returnKey.isEmpty()) info.imeOptions = info.imeOptions or EditorInfo.IME_FLAG_NO_ENTER_ACTION
             info.initialSelStart = c.selStart.toInt()
             info.initialSelEnd = c.selEnd.toInt()
@@ -990,8 +1033,8 @@ class SurfaceWindow(context: Context, id: Long) : HostWindow(context, id) {
             KeyEvent.KEYCODE_MOVE_HOME to "Home", KeyEvent.KEYCODE_MOVE_END to "End", KeyEvent.KEYCODE_PAGE_UP to "PageUp",
             KeyEvent.KEYCODE_PAGE_DOWN to "PageDown", KeyEvent.KEYCODE_DPAD_LEFT to "ArrowLeft",
             KeyEvent.KEYCODE_DPAD_RIGHT to "ArrowRight", KeyEvent.KEYCODE_DPAD_UP to "ArrowUp", KeyEvent.KEYCODE_DPAD_DOWN to "ArrowDown",
-            // A TV remote's OK and a gamepad's A press what has focus.
-            KeyEvent.KEYCODE_DPAD_CENTER to "Enter", KeyEvent.KEYCODE_BUTTON_A to "Enter", KeyEvent.KEYCODE_NUMPAD_ENTER to "Enter",
+            // A TV remote's OK, which a gamepad's A falls back to.
+            KeyEvent.KEYCODE_DPAD_CENTER to "Enter",
         )
     }
 }

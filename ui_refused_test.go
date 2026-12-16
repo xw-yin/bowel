@@ -11,24 +11,26 @@ import (
 // answered says 超时: in the route's node list, and among its other sites
 // for the node it uses.
 func TestRefusedNodeSaysSo(t *testing.T) {
-	u := lockFixture()
-	if len(u.snap.Nodes) < 3 {
-		t.Fatalf("the fixture has %d nodes", len(u.snap.Nodes))
+	u := lockFixture(t)
+	if len(u.snap.Peek().Nodes) < 3 {
+		t.Fatalf("the fixture has %d nodes", len(u.snap.Peek().Nodes))
 	}
 	on := func(i int, test NodeTest) {
 		test.History = []int{}
-		u.snap.Nodes[i].Routes = map[string]NodeTest{"ai": test}
+		u.snap.Update(func(s *Snapshot) { s.Nodes[i].Routes = map[string]NodeTest{"ai": test} })
 	}
 	on(0, NodeTest{Tested: true, Refused: true}) // answered, and turned away
 	on(1, NodeTest{Tested: true})                // no answer
 	on(2, NodeTest{Tested: true, Delay: 86})
-	for i, r := range u.snap.Routes {
+	for i, r := range u.snap.Peek().Routes {
 		if r.ID == "ai" {
-			u.snap.Routes[i].Node = u.snap.Nodes[2].Name
-			u.snap.Routes[i].Sites = []SiteDelay{
-				{Name: "Claude", URL: "https://api.anthropic.com/v1/models", Tested: true, Refused: true},
-				{Name: "Gemini", URL: "https://gemini.google.com", Tested: true, Delay: 210},
-			}
+			u.snap.Update(func(s *Snapshot) { s.Routes[i].Node = s.Nodes[2].Name })
+			u.snap.Update(func(s *Snapshot) {
+				s.Routes[i].Sites = []SiteDelay{
+					{Name: "Claude", URL: "https://api.anthropic.com/v1/models", Tested: true, Refused: true},
+					{Name: "Gemini", URL: "https://gemini.google.com", Tested: true, Delay: 210},
+				}
+			})
 		}
 	}
 	tt := ui.NewTester(u.view, 1060, 1300) // tall enough for the failed nodes, which sort last

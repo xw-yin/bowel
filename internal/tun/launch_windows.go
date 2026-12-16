@@ -4,12 +4,28 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"runtime"
+	"runtime/debug"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 
+	"github.com/oboo/moho/internal/mihomo"
 	"github.com/oboo/moho/internal/nowindow"
 )
+
+var procSetProcessWorkingSetSize = windows.NewLazySystemDLL("kernel32.dll").NewProc("SetProcessWorkingSetSize")
+
+// trimLauncherMemory releases unused Go heap and Win32 working-set pages
+// before the elevated launcher blocks indefinitely waiting on the core.
+func trimLauncherMemory() {
+	debug.SetMemoryLimit(8 << 20)
+	debug.SetGCPercent(20)
+	runtime.GC()
+	debug.FreeOSMemory()
+	const trim = ^uintptr(0)
+	_, _, _ = procSetProcessWorkingSetSize.Call(uintptr(windows.CurrentProcess()), trim, trim)
+}
 
 // Launch is what the app does when it is run as the launcher, elevated
 // through the prompt a start of TUN's core shows (see Spawn): args are
@@ -77,6 +93,11 @@ func Launch(args []string) int {
 		return launchNoJob
 	}
 	core := nowindow.Command(l.core, l.args...)
+	acl, err := mihomo.PipeEnv(app)
+	if err != nil {
+		return launchNoApp
+	}
+	core.Env = append(mihomo.Env(), acl)
 	if err := core.Start(); err != nil {
 		return launchNoCore
 	}
@@ -92,6 +113,7 @@ func Launch(args []string) int {
 		f := startForwarder(fwd, l.core, l.args)
 		defer f.stop()
 	}
+	trimLauncherMemory()
 	ev, err := windows.WaitForMultipleObjects([]windows.Handle{h, app, stop}, false, windows.INFINITE)
 	if err == nil && ev == windows.WAIT_OBJECT_0 { // the core ended by itself
 		var exit *exec.ExitError

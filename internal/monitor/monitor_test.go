@@ -823,6 +823,95 @@ func TestNote(t *testing.T) {
 	none.Note("x") // an app without a monitor yet
 }
 
+// Issue 594: the log keeps what the user's log level asks for, debug
+// included, and a change takes while the core runs. A refusal is still
+// read from an info line the log no longer keeps.
+func TestLogLevel(t *testing.T) {
+	refused := "[TCP] 127.0.0.1:50567(curl) --> x.example:80 match DomainSuffix(example.com) using REJECT"
+	failed := "[TCP] dial DIRECT 127.0.0.1:50000(curl) --> 127.0.0.1:1 error: connect: connection refused"
+	entries := []mihomo.Log{{Type: "debug", Payload: "[DNS] resolve x.example"}, {Type: "info", Payload: refused}, {Type: "error", Payload: "e"}, {Type: "warning", Payload: failed}}
+	rank := map[string]int{"debug": 0, "info": 1, "warning": 2, "error": 3}
+	m := New("")
+	m.Every = func() time.Duration { return time.Hour }
+	streams := make(chan string, 10)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/connections" {
+			io.WriteString(w, `{"downloadTotal":0,"uploadTotal":0,"connections":[]}`)
+			return
+		}
+		// As mihomo's GET /logs: every entry at the level asked for or worse.
+		lv := r.URL.Query().Get("level")
+		streams <- lv
+		for _, e := range entries {
+			if rank[e.Type] >= rank[lv] {
+				b, _ := json.Marshal(e)
+				w.Write(append(b, '\n'))
+			}
+		}
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	stream := func(want string) {
+		t.Helper()
+		select {
+		case lv := <-streams:
+			if lv != want {
+				t.Fatalf("log stream at %q, want %q", lv, want)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("no log stream at %q", want)
+		}
+	}
+	waitFor := func(what string, ok func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(3 * time.Second); !ok(); time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("no %s; logs %+v", what, m.Logs(0))
+			}
+		}
+	}
+	levels := func(l []Log) (out []string) {
+		for _, x := range l {
+			out = append(out, x.Level)
+		}
+		return out
+	}
+
+	m.SetLogLevel("silent")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { m.Run(ctx, mihomo.NewTCP(strings.TrimPrefix(srv.URL, "http://"), "")); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	stream("info") // the least that has the refusals
+	waitFor("failed dial", func() bool {
+		return slices.ContainsFunc(m.Conns(), func(c Conn) bool { return c.Status == "failed" })
+	})
+	if !slices.ContainsFunc(m.Conns(), func(c Conn) bool { return c.Status == "blocked" }) {
+		t.Errorf("no refusal at silent: %+v", m.Conns())
+	}
+	m.Note("bowel: config applied")
+	if l := m.Logs(0); len(l) != 0 {
+		t.Errorf("silent kept %v", levels(l))
+	}
+
+	m.SetLogLevel("debug")
+	stream("debug")
+	waitFor("debug line", func() bool { return len(m.Logs(0)) == 4 })
+	if got := levels(m.Logs(0)); !slices.Equal(got, []string{"debug", "info", "error", "warning"}) {
+		t.Errorf("debug kept %v", got)
+	}
+
+	seq := m.Logs(0)[3].Seq
+	m.SetLogLevel("warning")
+	stream("info")
+	waitFor("warning line", func() bool { return len(m.Logs(seq)) == 2 })
+	if got := levels(m.Logs(seq)); !slices.Equal(got, []string{"error", "warning"}) {
+		t.Errorf("warning kept %v", got)
+	}
+}
+
 func TestSplit(t *testing.T) {
 	m := New("")
 	y, mo, d := time.Now().Date()

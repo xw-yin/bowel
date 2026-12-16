@@ -33,13 +33,12 @@ func TestNearbyPage(t *testing.T) {
 	}()
 	for _, lang := range i18n.Languages {
 		i18n.Set(lang)
-		u := fixtureUI()
-		u.snap.Settings = settings.Defaults.Clone()
+		u := snapUI()
 		u.near.searched = true
-		u.near.found = []nearby.Device{
+		u.near.found.Set([]nearby.Device{
 			{ID: "tv", Name: "客厅电视", Kind: nearby.KindTV, Addr: "192.168.1.23:7901"},
 			{ID: "ph", Name: "Pixel 9", Kind: nearby.KindAndroid, Addr: "192.168.1.31:7901"},
-		}
+		})
 		tt := ui.NewTesterWith(u.settingsView, 760, 900, ui.TesterOptions{})
 		tt.Advance(time.Second)
 		if err := tt.Click(i18n.T("附近的 Bowel", "Nearby")); err != nil {
@@ -63,6 +62,7 @@ func TestNearbyPage(t *testing.T) {
 		if lang == "zh" || lang == "en" {
 			shot(t, tt, "settings-nearby-"+lang)
 		}
+		noUntracked(t, tt)
 	}
 }
 
@@ -77,14 +77,14 @@ func TestNearbyDialog(t *testing.T) {
 			pick string
 			want nearby.Answer
 		}{{"", nearby.Merge}, {i18n.T("覆盖", "Overwrite"), nearby.Overwrite}, {"close", nearby.Reject}} {
-			u := fixtureUI()
+			u := snapUI()
 			reply := make(chan nearby.Answer, 1)
-			u.near.ask = nearbyAsk{
-				open: true, via: nearby.ViaQR, mode: configmerge.Compatible, reply: reply,
+			u.near.ask.Set(&nearbyAsk{
+				via: nearby.ViaQR, mode: configmerge.Compatible, reply: reply,
 				from: nearby.Device{Name: "oboo 的 iPhone", Kind: nearby.KindIOS, Addr: "192.168.1.31"},
 				sum:  nearby.Summary{Providers: []string{"A", "B", "C"}, New: 2, Rules: 14, RuleSets: 3},
-			}
-			tt := ui.NewTesterWith(u.view, 1060, 760, ui.TesterOptions{})
+			})
+			tt := dialogParts(u.nearbyDialog)
 			tt.Advance(time.Second)
 			for _, w := range []string{"oboo 的 iPhone", "192.168.1.31", i18n.T("合并", "Merge"), i18n.T("覆盖", "Overwrite"), i18n.T("接收", "Accept"), i18n.T("拒绝", "Decline")} {
 				if !tt.HasText(w) {
@@ -95,8 +95,8 @@ func TestNearbyDialog(t *testing.T) {
 				shot(t, tt, "nearby-offer-"+lang)
 			}
 			switch c.pick {
-			case "close":
-				u.near.ask.open = false
+			case "close": // Escape, as a click outside
+				tt.Key(0, ui.KeyEscape)
 			case "":
 			default:
 				if err := tt.Click(c.pick); err != nil {
@@ -109,7 +109,7 @@ func TestNearbyDialog(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			tt.Frame()
+			tt.Advance(time.Second)
 			select {
 			case got := <-reply:
 				if got != c.want {
@@ -118,9 +118,10 @@ func TestNearbyDialog(t *testing.T) {
 			default:
 				t.Errorf("%s %q: no answer", lang, c.pick)
 			}
-			if u.near.ask.reply != nil {
+			if u.near.ask.Peek() != nil || hasTextPart(tt, "oboo 的 iPhone") {
 				t.Errorf("%s %q: the dialog stays", lang, c.pick)
 			}
+			noUntracked(t, tt)
 		}
 	}
 }

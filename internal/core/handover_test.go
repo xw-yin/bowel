@@ -79,13 +79,29 @@ func streamThrough(t *testing.T, port int) (next func() error) {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 3*time.Second)
-	if err != nil {
-		t.Fatal(err)
+	// The core counts as running a moment before it forwards: until then
+	// the proxy answers 502 and closes, so only a 200 is a stream to follow.
+	var conn net.Conn
+	var r *bufio.Reader
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 3*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = c.SetReadDeadline(time.Now().Add(3 * time.Second))
+		fmt.Fprintf(c, "GET %s/ HTTP/1.1\r\nHost: %s\r\n\r\n", srv.URL, srv.Listener.Addr())
+		r = bufio.NewReader(c)
+		status, err := r.ReadString('\n')
+		if strings.Contains(status, " 200 ") {
+			conn = c
+			break
+		}
+		c.Close()
+		if time.Now().After(deadline) {
+			t.Fatalf("the proxy forwards nothing: %q, %v", status, err)
+		}
 	}
 	t.Cleanup(func() { conn.Close() })
-	fmt.Fprintf(conn, "GET %s/ HTTP/1.1\r\nHost: %s\r\n\r\n", srv.URL, srv.Listener.Addr())
-	r := bufio.NewReader(conn)
 	next = func() error {
 		_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
 		_, err := r.Peek(1)
@@ -388,14 +404,14 @@ func TestLogFileEmptiedWhenLarge(t *testing.T) {
 // was left running; with the port taken and no core, it chooses anew.
 func TestControllerKept(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), strings.Repeat("long", 30)) // past a unix socket's limit
-	a, err := New("/nonexistent/mihomo", dir)
+	a, err := newManager("/nonexistent/mihomo", dir, "linux")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if a.TCPAddr() == "" {
 		t.Fatal("not on TCP")
 	}
-	b, _ := New("/nonexistent/mihomo", dir)
+	b, _ := newManager("/nonexistent/mihomo", dir, "linux")
 	if b.tcpAddr != a.tcpAddr || b.secret != a.secret || a.secret == "" {
 		t.Fatalf("second manager: %s %s, first: %s %s", b.tcpAddr, b.secret, a.tcpAddr, a.secret)
 	}
@@ -404,11 +420,11 @@ func TestControllerKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer l.Close()
-	c, _ := New("/nonexistent/mihomo", dir)
+	c, _ := newManager("/nonexistent/mihomo", dir, "linux")
 	if c.tcpAddr == a.tcpAddr || c.secret == a.secret {
 		t.Fatalf("kept an address another program has: %s", c.tcpAddr)
 	}
-	d, _ := New("/nonexistent/mihomo", dir)
+	d, _ := newManager("/nonexistent/mihomo", dir, "linux")
 	if d.tcpAddr != c.tcpAddr {
 		t.Errorf("the new address was not kept: %s, then %s", c.tcpAddr, d.tcpAddr)
 	}

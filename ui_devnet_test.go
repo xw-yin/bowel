@@ -14,18 +14,21 @@ import (
 
 func TestDevnetSection(t *testing.T) {
 	u := fixtureUI()
-	u.snap.Settings = settings.Defaults.Clone()
-	u.snap.Dev = DevNet{
-		Env: devnet.Env{
-			Tailscale: devnet.Tailscale{Installed: true, State: "Running", Iface: "utun4", Suffix: "tail17b34.ts.net",
-				Peers: []devnet.Peer{{Name: "mybox", IPs: []netip.Addr{netip.MustParseAddr("100.100.1.2")}}}},
-			VPNs:      []devnet.Tunnel{{Iface: "utun5", Kind: "vpn", Prefixes: []netip.Prefix{netip.MustParsePrefix("10.8.0.0/16")}}},
-			Resolvers: []devnet.Resolver{{Domain: "corp.example", Servers: []string{"10.8.0.53"}}},
-		},
-		Warnings: []string{"utun13 上有别的代理接管了默认路由，流量会先经过它，这里的设置管不到"},
-		Exports:  exportsFor(u.snap.Settings, devnet.Compile(devnet.Options{}, devnet.Env{})),
-	}
-	tt := ui.NewTesterWith(u.settingsView, 760, 1100, ui.TesterOptions{})
+	u.editSnap(func(s *Snapshot) {
+		s.Settings = settings.Defaults.Clone()
+		s.Dev = DevNet{
+			Env: devnet.Env{
+				Tailscale: devnet.Tailscale{Installed: true, State: "Running", Iface: "utun4", Suffix: "tail17b34.ts.net",
+					Peers: []devnet.Peer{{Name: "mybox", IPs: []netip.Addr{netip.MustParseAddr("100.100.1.2")}}}},
+				VPNs:      []devnet.Tunnel{{Iface: "utun5", Kind: "vpn", Prefixes: []netip.Prefix{netip.MustParsePrefix("10.8.0.0/16")}}},
+				Resolvers: []devnet.Resolver{{Domain: "corp.example", Servers: []string{"10.8.0.53"}}},
+			},
+			Warnings: []string{"utun13 上有别的代理接管了默认路由，流量会先经过它，这里的设置管不到"},
+			Exports:  exportsFor(s.Settings, devnet.Compile(devnet.Options{}, devnet.Env{})),
+		}
+	})
+	dev := func() DevNet { return u.snap.Peek().Dev }
+	tt := ui.NewTesterWith(u.settingsView, 760, 1240, ui.TesterOptions{})
 	tt.Advance(time.Second)
 	if err := tt.Click("开发者网络"); err != nil {
 		t.Fatal(err)
@@ -36,8 +39,8 @@ func TestDevnetSection(t *testing.T) {
 			t.Errorf("no %q in %q", want, tt.Texts())
 		}
 	}
-	if !strings.Contains(u.snap.Dev.Exports, "no_proxy=") || !strings.Contains(u.snap.Dev.Exports, ".ts.net") {
-		t.Errorf("exports %s", u.snap.Dev.Exports)
+	if !strings.Contains(dev().Exports, "no_proxy=") || !strings.Contains(dev().Exports, ".ts.net") {
+		t.Errorf("exports %s", dev().Exports)
 	}
 	shot(t, tt, "settings-devnet-full")
 
@@ -50,14 +53,15 @@ func TestDevnetSection(t *testing.T) {
 	if in.Bounds.H > 40 {
 		t.Errorf("the command takes %.0f high: not one line", in.Bounds.H)
 	}
-	tt.ClickAt(in.Bounds.X+20, in.Bounds.Y+in.Bounds.H/2)
+	tt.ClickAt(ui.Point{X: in.Bounds.X + 20, Y: in.Bounds.Y + in.Bounds.H/2})
 	tt.Frame()
 	tt.Frame()
 	tt.Key(ui.Cmd, ui.KeyC)
 	tt.Frame()
-	if got := tt.Clipboard(); got != u.snap.Dev.Exports {
-		t.Errorf("a click and ⌘C copied %q, not the command %q", got, u.snap.Dev.Exports)
+	if got := tt.Clipboard(); got != dev().Exports {
+		t.Errorf("a click and ⌘C copied %q, not the command %q", got, dev().Exports)
 	}
+	noUntracked(t, tt)
 }
 
 func TestTailscaleWord(t *testing.T) {
@@ -77,8 +81,11 @@ func TestTailscaleWord(t *testing.T) {
 // for them; the route list no longer has them, and 直连 no longer
 // speaks of them.
 func TestMeshRow(t *testing.T) {
-	u := routesFixture()
-	u.home.x = "" // the board
+	onTablet(t)
+	u := routesFixture(t)
+	u.page.Set("home")
+	u.home.x.Set("")         // the board
+	u.home.devOpen.Set(true) // 开发者配置 unfolded: its rows are what this is about
 	open := func() *ui.Tester {
 		tt := ui.NewTesterWith(u.view, 1060, 760, ui.TesterOptions{})
 		tt.Advance(time.Second)
@@ -87,8 +94,10 @@ func TestMeshRow(t *testing.T) {
 	if tt := open(); hasTextPart(tt, "已连接") {
 		t.Errorf("Tailscale's state without it: %q", tt.Texts())
 	}
-	u.snap.Dev.Env.Tailscale = devnet.Tailscale{Installed: true, State: "Running", Iface: "utun4",
-		Peers: []devnet.Peer{{Name: "mybox"}, {Name: "nas"}}}
+	u.editSnap(func(s *Snapshot) {
+		s.Dev.Env.Tailscale = devnet.Tailscale{Installed: true, State: "Running", Iface: "utun4",
+			Peers: []devnet.Peer{{Name: "mybox"}, {Name: "nas"}}}
+	})
 	tt := open()
 	if !hasTextPart(tt, "已连接 · 2 台设备") {
 		t.Fatalf("no state: %q", tt.Texts())
@@ -98,10 +107,10 @@ func TestMeshRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Advance(2 * time.Second)
-	if u.home.x != "takeover" || !tt.HasText("自动放行开发者网络") {
-		t.Errorf("the cell opened %q: %q", u.home.x, tt.Texts())
+	if u.home.x.Peek() != "takeover" || !tt.HasText("自动放行开发者网络") {
+		t.Errorf("the cell opened %q: %q", u.home.x.Peek(), tt.Texts())
 	}
-	u.home.x = "routes"
+	u.home.x.Set("routes")
 	tt = open()
 	if tt.HasText("开发者网络") && hasTextPart(tt, "总在最前") {
 		t.Errorf("the route list still has the developer networks: %q", tt.Texts())
@@ -113,7 +122,8 @@ func TestMeshRow(t *testing.T) {
 	if hasTextPart(tt, "MagicDNS") {
 		t.Errorf("直连 still speaks of Tailscale: %q", tt.Texts())
 	}
-	u.home.x = ""
+	noUntracked(t, tt)
+	u.home.x.Set("")
 
 	for want, c := range map[string]struct {
 		s  func(*settings.Settings)
@@ -129,4 +139,37 @@ func TestMeshRow(t *testing.T) {
 			t.Errorf("%+v: %s, want %s", c.ts, got, want)
 		}
 	}
+}
+
+// TestAppSwitchFollowsTheApp: a switch over the app's state shows it as it
+// changes, and a turn the app does not take goes back at its next report,
+// though that says the same as the last.
+func TestAppSwitchFollowsTheApp(t *testing.T) {
+	state := ui.NewSignalFunc(false, nil) // every report wakes, as the snapshot's
+	var asked []bool
+	tt := ui.NewTester(func() {
+		appSwitch(palette(), state.Get, func(on bool) { asked = append(asked, on) }).Label("开关")
+	}, 200, 100)
+	tt.Advance(time.Second)
+	if tt.Checked("开关") {
+		t.Fatal("on before the app is")
+	}
+	state.Set(true)
+	tt.Advance(time.Second)
+	if !tt.Checked("开关") {
+		t.Fatal("the switch didn't follow the app on")
+	}
+	if err := tt.Click("开关"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	if len(asked) != 1 || asked[0] {
+		t.Fatalf("asked the app %v, want [false]", asked)
+	}
+	state.Set(true) // the app didn't take it: still on
+	tt.Advance(time.Second)
+	if !tt.Checked("开关") {
+		t.Error("a turn the app refused stayed off")
+	}
+	noUntracked(t, tt)
 }

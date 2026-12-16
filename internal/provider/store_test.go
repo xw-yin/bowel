@@ -96,6 +96,45 @@ func TestSubscriptionLifecycle(t *testing.T) {
 	}
 }
 
+// TestUpdateReplacesTheFile: an update writes the new content beside the
+// old file and swaps it in, so the old file is never truncated or written
+// over in place. A reader that has the old file, or a crash halfway
+// through the write, still finds all of the old content.
+func TestUpdateReplacesTheFile(t *testing.T) {
+	old, body := "proxies:\n  - {name: a, type: direct}\n", "proxies:\n  - {name: a, type: direct}\n"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.Add(context.Background(), srv.Client(), srv.URL+"/sub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A second name for the old file stands for a reader that has it.
+	held := filepath.Join(t.TempDir(), "held")
+	if err := os.Link(s.Path(p.ID), held); err != nil {
+		t.Fatal(err)
+	}
+	body = "proxies:\n  - {name: b, type: direct}\n"
+	if _, err := s.Update(context.Background(), srv.Client(), p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := s.Content(p.ID); string(b) != body {
+		t.Fatalf("content %q", b)
+	}
+	if b, _ := os.ReadFile(held); string(b) != old {
+		t.Fatalf("the old file was written over in place: %q", b)
+	}
+	if _, err := os.Stat(s.Path(p.ID) + ".tmp"); !os.IsNotExist(err) {
+		t.Fatalf("the temporary file stayed: %v", err)
+	}
+}
+
 func TestLinkName(t *testing.T) {
 	if got := linkName("trojan://pw@h:443#%E6%B4%9B%E6%9D%89%E7%9F%B6"); got != "洛杉矶" {
 		t.Errorf("got %q", got)
@@ -336,7 +375,7 @@ func TestDownloadErrorLeavesTheLinkOut(t *testing.T) {
 
 	// A link that cannot be read at all is quoted by the error too.
 	bad := "https://sub.example/api/v1/sub?access_token=FAKETOKEN123\x7f"
-	if _, err := fetch(context.Background(), client, bad); err == nil {
+	if _, err := fetch(context.Background(), client, bad, DefaultUserAgent); err == nil {
 		t.Fatal("unreadable link: no error")
 	} else if strings.Contains(err.Error(), "FAKETOKEN123") {
 		t.Errorf("unreadable link shows the link: %s", err)

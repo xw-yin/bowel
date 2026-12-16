@@ -205,6 +205,13 @@ func (c *Client) Proxies(ctx context.Context) (map[string]Proxy, error) {
 	return v.Proxies, err
 }
 
+// Proxy is GET /proxies/<name>: that group or proxy alone.
+func (c *Client) Proxy(ctx context.Context, name string) (Proxy, error) {
+	var v Proxy
+	err := c.do(ctx, http.MethodGet, "/proxies/"+url.PathEscape(name), nil, &v)
+	return v, err
+}
+
 // Select makes the selector group use the proxy name.
 func (c *Client) Select(ctx context.Context, group, name string) error {
 	return c.do(ctx, http.MethodPut, "/proxies/"+url.PathEscape(group), map[string]string{"name": name}, nil)
@@ -366,6 +373,13 @@ func (c *Client) ProxyProviders(ctx context.Context) (map[string]ProxyProvider, 
 	}
 	err := c.do(ctx, http.MethodGet, "/providers/proxies", nil, &v)
 	return v.Providers, err
+}
+
+// ProxyProvider is GET /providers/proxies/<name>: that provider alone.
+func (c *Client) ProxyProvider(ctx context.Context, name string) (ProxyProvider, error) {
+	var v ProxyProvider
+	err := c.do(ctx, http.MethodGet, "/providers/proxies/"+url.PathEscape(name), nil, &v)
+	return v, err
 }
 
 // RuleProvider is one entry of GET /providers/rules. One the core has not

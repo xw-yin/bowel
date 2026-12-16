@@ -13,8 +13,10 @@ import (
 // moving content under a stationary clip costs no CPU pixel work.
 //
 // A row works out coverage only near the clips' edges: it is 0 outside a
-// clip's bounds and 1 within the span every clip without a transform
-// covers entirely, filled a run at a time. Large masks take several cores.
+// clip's bounds and 1 within the span every clip without a transform, or
+// with one that only scales it along its axes and moves it, covers entirely,
+// filled a run at a time: Android's stretch past a list's end scales every
+// rounded card in it, on each frame of it. Large masks take several cores.
 func ClipMask(dst *scene.Image, clips []scene.ClipShape, area image.Rectangle) *scene.Image {
 	w, h := area.Dx(), area.Dy()
 	if dst == nil {
@@ -42,7 +44,9 @@ func ClipMask(dst *scene.Image, clips []scene.ClipShape, area image.Rectangle) *
 			// What is behind the viewer has no useful bounds.
 			mc.x0, mc.x1, mc.y0, mc.y1 = math.MinInt, math.MaxInt, math.MinInt, math.MaxInt
 		}
-		m.transformed = m.transformed || c.Transform.Set || mc.masked
+		t := c.Transform
+		mc.scaled = t.Set && !mc.masked && !generalTransforms && t.B == 0 && t.C == 0 && t.G == 0 && t.H == 0 && t.A > 0 && t.D > 0
+		m.transformed = m.transformed || t.Set && !mc.scaled || mc.masked
 	}
 	workers := max(min(runtime.GOMAXPROCS(0), w*h/workArea, maxWorkers), 1)
 	if workers == 1 {
@@ -73,6 +77,9 @@ type maskClip struct {
 	valid              bool
 	mask               clipMasking
 	masked             bool
+	// scaled tells that the transform only scales the clip along its axes
+	// and moves it: a row has a solid span still.
+	scaled bool
 	// x0, x1, y0 and y1 bound the frame pixels the clip covers at all.
 	x0, x1, y0, y1 int
 }
@@ -83,7 +90,7 @@ func (m *clipMasker) row(_, y int) {
 	pix := m.dst.Pix[4*y*w:][:4*w]
 	fy := y + m.area.Min.Y
 	// [lo, hi) are the frame pixels any clip covers, [slo, shi) those
-	// every clip without a transform covers entirely.
+	// every clip without a transform, or only scaled, covers entirely.
 	lo, hi := m.area.Min.X, m.area.Max.X
 	slo, shi := lo, hi
 	for i := range m.clips {
@@ -93,10 +100,15 @@ func (m *clipMasker) row(_, y int) {
 			break
 		}
 		lo, hi = max(lo, c.x0), min(hi, c.x1)
-		if c.transform.Set || c.masked {
+		if c.transform.Set && !c.scaled || c.masked {
 			continue
 		}
-		a, b := solidSpan(&c.shape, float32(fy), float32(fy+1))
+		a, b := 0, 0
+		if c.scaled {
+			a, b = c.scaledSpan(float32(fy))
+		} else {
+			a, b = solidSpan(&c.shape, float32(fy), float32(fy+1))
+		}
 		slo, shi = max(slo, a), min(shi, b)
 	}
 	if lo >= hi {
@@ -119,7 +131,7 @@ func (m *clipMasker) row(_, y int) {
 		cov := float32(1)
 		for i := range m.clips {
 			c := &m.clips[i]
-			if !c.transform.Set && !c.masked && x >= slo && x < shi {
+			if (!c.transform.Set || c.scaled) && !c.masked && x >= slo && x < shi {
 				continue
 			}
 			cov *= transformedCoverage(&c.shape, c.transform, c.inverse, wx, wy)
@@ -132,6 +144,22 @@ func (m *clipMasker) row(_, y int) {
 		}
 		pix[at], pix[at+1], pix[at+2], pix[at+3] = 0, 0, 0, to8(cov)
 	}
+}
+
+// scaledSpan is solidSpan, in the frame, of a clip that is only scaled, in
+// the row of pixels at fy. Its rows are a little taller and the span a
+// little shorter than they are, for what rounding puts off.
+func (c *maskClip) scaledSpan(fy float32) (lo, hi int) {
+	const slack = 1.0 / 64
+	_, y0 := c.inverse.Point(0, fy-slack)
+	_, y1 := c.inverse.Point(0, fy+1+slack)
+	left, right := solidEdges(&c.shape, y0, y1)
+	if right <= left {
+		return 0, 0
+	}
+	a, _ := c.transform.Point(left, y0)
+	b, _ := c.transform.Point(right, y0)
+	return int(math.Ceil(float64(a + slack))), int(math.Floor(float64(b - slack)))
 }
 
 // fillAlpha sets RGBA pixels to transparent black with alpha a.

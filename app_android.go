@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -21,11 +20,17 @@ import (
 	"github.com/oboo/moho/internal/settings"
 )
 
-// On Android the core is the mihomo the app ships as libmihomo.so, run as a
-// child from nativeLibraryDir, the one place an app may run its files. Taking
-// the device over is TUN alone, which VpnService makes: the core is handed
-// its descriptor as fd 3 and reads it (core.TunFD), and makes no device of its
-// own. There is no system proxy to set, and no installation to ask for.
+// On Android the core is the mihomo the app ships as libmihomo.so, run from
+// nativeLibraryDir, the one place an app may run its files. Taking the device
+// over is TUN alone, which VpnService makes: the core is handed its descriptor
+// as fd 3 and reads it (core.TunFD), and makes no device of its own. There is
+// no system proxy to set, and no installation to ask for.
+//
+// The core on the VPN is the VPN service's child, not the app's: the two are
+// in a small process of their own (droidvpn, ":vpn"), which goes on when
+// Android ends the app's. The app's next run takes that core over
+// (platformTakeOver). A core without the VPN is the app's child, and ends
+// with it.
 
 const onAndroid = true
 
@@ -59,6 +64,11 @@ func platformCore() string {
 // platformSetup makes the app's TUN Android's.
 func platformSetup(a *App) {
 	core.TunFD = 3
+	if v, err := androidVPN(); err == nil && v.StoppedAway() {
+		// The tile or the notification turned the VPN off while the app was
+		// gone: off here too, or this start would bring it back.
+		_, _ = a.settings.Update(func(s *settings.Settings) { s.Paused = true })
+	}
 	lockCore(a) // every listener asks for a login (app_android_listen.go)
 	osTun.installed = func(string) bool { return true }
 	osTun.needsRule = func(string) bool { return false }
@@ -98,7 +108,14 @@ func platformSetup(a *App) {
 		coreTun.Store(&key)
 		return p, nil
 	}
-	a.core.Attach = nil
+	a.core.Attach = func(pid int) core.Process {
+		// A core left running with a TUN in its config is the VPN's.
+		v, err := androidVPN()
+		if cfg, _ := os.ReadFile(a.core.ConfigPath()); err != nil || core.TunKey(cfg) == "" {
+			return nil
+		}
+		return &vpnCore{pid: pid, vpn: v}
+	}
 	// The background is Power's suspend on a phone, and coming back its
 	// resume. With the VPN on, a foreground service keeps the process
 	// running there: what only the window needs slows down (setAway).
@@ -144,7 +161,7 @@ func spawnWithVPN(a *App, bin string) (core.Process, error) {
 	}
 	args, dir, env := a.core.Args()
 	// The core asks which app opened a connection here (its owner module,
-	// in mobile/android/build.sh's core), for app rules and the app a
+	// in the mihomo mobile/android/build.sh builds), for app rules and the app a
 	// connection shows; the VPN service answers.
 	owners := filepath.Join(dir, "owner.sock")
 	env = append(env, "BOWEL_OWNER_SOCKET="+owners)
@@ -154,60 +171,78 @@ func spawnWithVPN(a *App, bin string) (core.Process, error) {
 	// shows (core.TunKey). The address is the config's alone then; the
 	// VPN routes no IPv6 to the device either way.
 	env = append(env, "SKIP_SYSTEM_IPV6_CHECK=true")
-	fd, err := v.Open(droidvpn.Options{Session: "Bowel", MTU: 1500, OwnerSocket: owners, Excluded: a.settings.Get().VPNExcluded})
+	pid, err := v.Start(
+		droidvpn.Options{Session: "Bowel", MTU: 1500, OwnerSocket: owners, Excluded: a.settings.Get().VPNExcluded},
+		droidvpn.Core{Bin: bin, Args: args, Dir: dir, Env: env, Log: filepath.Join(dir, "core.android.log")},
+	)
 	if err != nil {
 		return nil, fmt.Errorf("VPN: %w", err)
 	}
-	tunFile := os.NewFile(uintptr(fd), "tun")
-	logf, _ := os.OpenFile(filepath.Join(dir, "core.android.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-	if logf != nil {
-		defer logf.Close() // a started core has its own
-	}
-	cmd := exec.Command(bin, args...)
-	cmd.Dir, cmd.Env = dir, env
-	cmd.ExtraFiles = []*os.File{tunFile} // fd 3, core.TunFD
-	if logf != nil {
-		cmd.Stdout, cmd.Stderr = logf, logf
-	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
-	if err := cmd.Start(); err != nil {
-		tunFile.Close()
-		_ = v.Shut()
-		return nil, err
-	}
-	tunFile.Close() // the core has its own; the service keeps the device up
 	vpnCoreUp.Store(true)
-	return &vpnCore{cmd: cmd, vpn: v}, nil
+	return &vpnCore{pid: int(pid), vpn: v}, nil
 }
 
-// vpnCore is a core running on the VPN's descriptor: ending it takes the VPN
-// down.
+// platformTakeOver takes over the VPN's core that outlived the app's last
+// run, before the first config is applied, which then reloads it where it
+// would have started another and cut every connection. A core it does not
+// take is replaced by that start.
+func platformTakeOver(a *App) {
+	defer close(tookOver)
+	pid := core.Left(a.core.Dir)
+	if pid == 0 || !a.tunWanted(a.settings.Get()) {
+		return
+	}
+	cfg, err := os.ReadFile(a.core.ConfigPath())
+	key := core.TunKey(cfg)
+	if err != nil || key == "" {
+		return
+	}
+	// What it was started with, so that only a change of it starts another
+	// (renewVPNCore).
+	coreTun.Store(&key)
+	vpnCoreUp.Store(true)
+	// Any version: an update of the app ends all its processes.
+	took := a.core.TakeOver(pid, "")
+	if !took {
+		coreTun.Store(nil)
+		vpnCoreUp.Store(false)
+	}
+	log.Printf("android: core %d outlived the app, taken over: %v", pid, took)
+}
+
+// tookOver is closed once platformTakeOver is done: what the system's side
+// asks waits for it, as an apply before it would start another core.
+var tookOver = make(chan struct{})
+
+// vpnCore is a core running on the VPN's descriptor, in the VPN's process:
+// the VPN goes down as it ends.
 type vpnCore struct {
-	cmd   *exec.Cmd
+	pid   int
 	vpn   droidvpn.VPN
 	once  sync.Once
 	err   error
 	asked atomic.Bool
 }
 
-func (c *vpnCore) Pid() int { return c.cmd.Process.Pid }
+func (c *vpnCore) Pid() int { return c.pid }
 
 func (c *vpnCore) Wait() error {
 	c.once.Do(func() {
-		c.err = c.cmd.Wait()
+		if how := c.vpn.Await(int64(c.pid)); how != "" {
+			c.err = errors.New(how)
+		}
 		vpnCoreUp.Store(false)
-		_ = c.vpn.Shut()
 	})
 	return c.err
 }
 
 // Stop asks it to end, and kills it when asked again (the manager insists
 // after stopGrace): a core that ignores SIGTERM would keep the VPN up with
-// nothing it is to read.
+// nothing it is to read. By its pid, as it has the app's user.
 func (c *vpnCore) Stop() {
+	sig := syscall.SIGTERM
 	if c.asked.Swap(true) {
-		_ = c.cmd.Process.Kill()
-		return
+		sig = syscall.SIGKILL
 	}
-	_ = c.cmd.Process.Signal(syscall.SIGTERM)
+	_ = syscall.Kill(c.pid, sig)
 }

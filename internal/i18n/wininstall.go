@@ -34,7 +34,6 @@ var jaWinInstall = map[string]string{
 
 	"每次启动 TUN 的内核，Windows 都会弹出用户账户控制请求授权：Bowel 还没有代码签名，而 Windows Defender 会把注册计划任务、以管理员权限自动运行的未签名程序当成恶意软件拦截，所以 Bowel 不再注册这样的任务": "TUN 用のコアを起動するたびに、Windows がユーザーアカウント制御で許可を求めます。Bowel にはまだコード署名がなく、Windows Defender は、管理者権限で自動的に実行するスケジュールされたタスクを登録する署名のないプログラムをマルウェアとしてブロックするため、Bowel はそのようなタスクを登録しなくなりました",
 	"请在用户账户控制窗口中确认；约 2 分钟内没有回应，Windows 会自动取消": "ユーザーアカウント制御のウィンドウで許可してください。約 2 分以内に応答がないと、Windows が自動的にキャンセルします",
-	"所有应用 · Windows 每次启动内核时都会请求授权":            "すべてのアプリ · コアを起動するたびに Windows が許可を求めます",
 }
 
 var hantWinInstall = map[string]string{
@@ -57,5 +56,4 @@ var hantWinInstall = map[string]string{
 
 	"每次启动 TUN 的内核，Windows 都会弹出用户账户控制请求授权：Bowel 还没有代码签名，而 Windows Defender 会把注册计划任务、以管理员权限自动运行的未签名程序当成恶意软件拦截，所以 Bowel 不再注册这样的任务": "每次啟動 TUN 的核心，Windows 都會跳出使用者帳戶控制請求授權：Bowel 還沒有程式碼簽章，而 Windows Defender 會把登錄排程工作、以系統管理員權限自動執行的未簽章程式當成惡意軟體攔截，所以 Bowel 不再登錄這樣的工作",
 	"请在用户账户控制窗口中确认；约 2 分钟内没有回应，Windows 会自动取消": "請在使用者帳戶控制視窗中確認；約 2 分鐘內沒有回應，Windows 會自動取消",
-	"所有应用 · Windows 每次启动内核时都会请求授权":            "所有 App · Windows 每次啟動核心時都會請求授權",
 }

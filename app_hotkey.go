@@ -103,7 +103,7 @@ func (a *App) resumeHotkey() {
 
 // startHotkey takes the saved keys, as the app starts.
 func (a *App) startHotkey() {
-	if !a.hasGUI() {
+	if !a.hasGUI() || !desktopServices() {
 		return
 	}
 	if err := a.setHotkey(a.settings.Get().ToggleShortcut); err != nil {

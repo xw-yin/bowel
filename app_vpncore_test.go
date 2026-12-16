@@ -6,6 +6,7 @@ import (
 	"github.com/oboo/moho/internal/core"
 	"github.com/oboo/moho/internal/routes"
 	"github.com/oboo/moho/internal/settings"
+	"gopkg.in/yaml.v3"
 )
 
 // vpnConfig is the config Android's app builds, with or without the VPN.
@@ -115,5 +116,40 @@ func TestVPNRefused(t *testing.T) {
 	}
 	if a.takeoverOn(s) || !s.Tun || a.takeoverOn(a.settings.Get()) {
 		t.Errorf("after a refusal: paused %v, tun %v", s.Paused, s.Tun)
+	}
+}
+
+// iOS's tunnel starts the core on a descriptor of its own: the same TUN on
+// another number is the same key, so a reload once the number is known is
+// no new core; another TUN, or none, is still another key.
+func TestTunKeyAnyFD(t *testing.T) {
+	onFD := func(fd int, change func(*core.Input)) []byte {
+		defer func(old int) { core.TunFD = old }(core.TunFD)
+		core.TunFD = fd
+		cfg := vpnConfig(t, true, change)
+		var c map[string]any
+		if err := yaml.Unmarshal(cfg, &c); err != nil {
+			t.Fatal(err)
+		}
+		c["tun"].(map[string]any)["file-descriptor"] = fd
+		b, err := yaml.Marshal(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	a, b := onFD(3, nil), onFD(7, nil)
+	if core.TunKey(a) == core.TunKey(b) {
+		t.Fatal("the descriptor is not in TunKey: this test proves nothing")
+	}
+	if tunKeyAnyFD(a) != tunKeyAnyFD(b) {
+		t.Error("the same TUN on another descriptor is another key")
+	}
+	nat := onFD(7, func(in *core.Input) { in.Options.EndpointIndependentNAT = !in.Options.EndpointIndependentNAT })
+	if tunKeyAnyFD(nat) == tunKeyAnyFD(b) {
+		t.Error("another TUN has the same key")
+	}
+	if tunKeyAnyFD(vpnConfig(t, false, nil)) != "" {
+		t.Error("a config without TUN has a key")
 	}
 }

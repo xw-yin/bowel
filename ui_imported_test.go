@@ -8,25 +8,29 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func importedFixture() *UI {
-	u := fixtureUI()
-	node := u.snap.Nodes[0].Name
-	u.snap.Imported = &ImportedView{Provider: u.snap.Providers[0].ID, Name: "Full config", Rules: 12, PausedRules: 3, PausedSets: 1, Groups: []GroupView{
-		{Name: "Streaming", Kind: "select", Route: "g1", Rules: 9, Now: "Japan", Exit: node, Selectable: true, Members: []MemberView{{Name: "Japan", Group: true, Tested: true, Delay: 88}, {Name: "DIRECT"}}},
-		{Name: "Japan", Kind: "url-test", Route: "default", Rules: 3, Now: "JP-01", Exit: node, Members: []MemberView{{Name: "JP-01", Node: node, Tested: true, Delay: 88}, {Name: "JP-02"}}},
-		{Name: "Hidden", Kind: "fallback", Now: "JP-02", Exit: "JP-02", Members: []MemberView{{Name: "JP-02"}}},
-	}}
+func importedFixture(t *testing.T) *UI {
+	u := windowFixture(t)
+	node := u.snap.Peek().Nodes[0].Name
+	u.snap.Update(func(s *Snapshot) {
+		s.Imported = &ImportedView{Provider: s.Providers[0].ID, Name: "Full config", Rules: 12, PausedRules: 3, PausedSets: 1, Groups: []GroupView{
+			{Name: "Streaming", Kind: "select", Route: "g1", Rules: 9, Now: "Japan", Exit: node, Selectable: true, Members: []MemberView{{Name: "Japan", Group: true, Tested: true, Delay: 88}, {Name: "DIRECT"}}},
+			{Name: "Japan", Kind: "url-test", Route: "default", Rules: 3, Now: "JP-01", Exit: node, Members: []MemberView{{Name: "JP-01", Node: node, Tested: true, Delay: 88}, {Name: "JP-02"}}},
+			{Name: "Hidden", Kind: "fallback", Now: "JP-02", Exit: "JP-02", Members: []MemberView{{Name: "JP-02"}}},
+		}}
+	})
 	// Under a config's routing the routes are its groups, as the app
 	// makes them.
-	u.snap.Routes = []RouteView{
-		{ID: "g1", Name: "Streaming", Group: "Streaming", Rules: 9, Node: node},
-		{ID: "default", Name: "其他流量", Group: "Japan", Rules: 3, Node: node},
-	}
+	u.snap.Update(func(s *Snapshot) {
+		s.Routes = []RouteView{
+			{ID: "g1", Name: "Streaming", Group: "Streaming", Rules: 9, Node: node},
+			{ID: "default", Name: "其他流量", Group: "Japan", Rules: 3, Node: node},
+		}
+	})
 	return u
 }
 
 func TestImportedPageShowsTheGroups(t *testing.T) {
-	u := importedFixture()
+	u := importedFixture(t)
 	u.openRoutes("", "")
 	tt := ui.NewTesterWith(u.view, 1060, 760, ui.TesterOptions{})
 	tt.Advance(2 * time.Second)
@@ -43,14 +47,14 @@ func TestImportedPageShowsTheGroups(t *testing.T) {
 		t.Errorf("a config that has nothing unused says something is: %q", tt.Texts())
 	}
 	// What of the config's own settings is not used is named.
-	u.snap.Imported.Unused = []string{"dns", "tun", "listeners"}
+	u.snap.Update(func(s *Snapshot) { s.Imported.Unused = []string{"dns", "tun", "listeners"} })
 	tt = ui.NewTesterWith(u.view, 1060, 760, ui.TesterOptions{})
 	tt.Advance(time.Second)
 	shot(t, tt, "imported-routes-unused")
 	if !tt.HasText("这份配置里的 dns、tun、listeners 不会生效：DNS、TUN 和本机端口用的是 Bowel 自己的设置。") || !hasTextPart(tt, "新建路由组、改规则和测试一个地址现在不可用") {
 		t.Errorf("unused settings: %q", tt.Texts())
 	}
-	u.snap.Imported.Unused = nil
+	u.snap.Update(func(s *Snapshot) { s.Imported.Unused = nil })
 	// A group the core chooses in says so.
 	u.openGroup("default")
 	tt.Frame()
@@ -70,9 +74,9 @@ func TestImportedPageShowsTheGroups(t *testing.T) {
 }
 
 func TestProviderOffersItsRouting(t *testing.T) {
-	u := fixtureUI()
-	u.snap.Providers[0].Routing = ProviderRouting{Groups: 2, Rules: 5}
-	u.page = "providers"
+	u := windowFixture(t)
+	u.snap.Update(func(s *Snapshot) { s.Providers[0].Routing = ProviderRouting{Groups: 2, Rules: 5} })
+	u.page.Set("providers")
 	tt := ui.NewTesterWith(u.view, 1060, 760, ui.TesterOptions{})
 	tt.Advance(2 * time.Second)
 	// Not on the page: in 更多, its nodes only or its config, the one in
@@ -89,24 +93,24 @@ func TestProviderOffersItsRouting(t *testing.T) {
 			t.Errorf("更多 lacks %q: %q", s, tt.Menu())
 		}
 	}
-	u.snap.RuleSets = map[string]RuleSetView{"x": {}} // something of the user's to pause
+	u.snap.Update(func(s *Snapshot) { s.RuleSets = map[string]RuleSetView{"x": {}} }) // something of the user's to pause
 	if err := tt.ChooseMenuItem("使用其提供配置"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
 	tt.Advance(time.Second)
-	if !u.prov.useOpen || !tt.HasText("确认使用") || !hasTextPart(tt, "会暂停") {
-		t.Errorf("no question before the rules pause: %v %q", u.prov.useOpen, tt.Texts())
+	if !u.prov.useOpen.Peek() || !tt.HasText("确认使用") || !hasTextPart(tt, "会暂停") {
+		t.Errorf("no question before the rules pause: %v %q", u.prov.useOpen.Peek(), tt.Texts())
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Advance(time.Second)
-	u.snap.Providers[0].Routing = ProviderRouting{Groups: 2, Rules: 5, InUse: true}
+	u.snap.Update(func(s *Snapshot) { s.Providers[0].Routing = ProviderRouting{Groups: 2, Rules: 5, InUse: true} })
 	tt = ui.NewTesterWith(u.view, 1060, 760, ui.TesterOptions{})
 	tt.Advance(time.Second)
 	if tt.HasText("正在使用它的 2 个路由组") {
 		t.Errorf("the page says the routing is used, besides 更多: %q", tt.Texts())
 	}
-	u.snap.Providers[0].Routing = ProviderRouting{Problem: "「r」指向本地文件"}
+	u.snap.Update(func(s *Snapshot) { s.Providers[0].Routing = ProviderRouting{Problem: "「r」指向本地文件"} })
 	tt = ui.NewTesterWith(u.view, 1060, 760, ui.TesterOptions{})
 	tt.Advance(time.Second)
 	if !tt.HasText("带路由组，但不能使用：「r」指向本地文件") {
@@ -123,15 +127,17 @@ func TestProviderOffersItsRouting(t *testing.T) {
 		return n
 	}
 	before := files()
-	u.snap.Providers[0].Routing = ProviderRouting{Problem: "「nodes」指向本地文件", NeedsFile: "nodes"}
-	u.snap.Providers[2].Kind = "file"
+	u.snap.Update(func(s *Snapshot) {
+		s.Providers[0].Routing = ProviderRouting{Problem: "「nodes」指向本地文件", NeedsFile: "nodes"}
+	})
+	u.snap.Update(func(s *Snapshot) { s.Providers[2].Kind = "file" })
 	tt = ui.NewTesterWith(u.view, 1060, 760, ui.TesterOptions{})
 	tt.Advance(time.Second)
 	shot(t, tt, "imported-needs-file")
 	if files() != before+1 {
 		t.Errorf("no file to choose: %q", tt.Texts())
 	}
-	u.prov.open = u.snap.Providers[2].ID
+	u.prov.open.Set(u.snap.Peek().Providers[2].ID)
 	tt.Frame()
 	tt.Advance(time.Second)
 	if !tt.HasText("重新读取") {
@@ -142,10 +148,10 @@ func TestProviderOffersItsRouting(t *testing.T) {
 // A config that brings a routing is asked about once, when it is added; the
 // answer "only the nodes" leaves the line and its button, and changes nothing.
 func TestProviderAsksAboutItsRoutingWhenAdded(t *testing.T) {
-	u := fixtureUI()
-	u.snap.Providers[0].Routing = ProviderRouting{Groups: 2, Rules: 5}
-	u.page = "providers"
-	u.provAdded(u.snap.Providers[0])
+	u := windowFixture(t)
+	u.snap.Update(func(s *Snapshot) { s.Providers[0].Routing = ProviderRouting{Groups: 2, Rules: 5} })
+	u.page.Set("providers")
+	u.provAdded(u.snap.Peek().Providers[0])
 	tt := ui.NewTesterWith(u.view, 1060, 760, ui.TesterOptions{})
 	tt.Advance(2 * time.Second)
 	shot(t, tt, "imported-ask")
@@ -161,15 +167,15 @@ func TestProviderAsksAboutItsRoutingWhenAdded(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
-	if u.prov.offer != "" || tt.HasText("只用节点") || tt.HasText("使用它们") {
-		t.Errorf("after 只用节点: offer %q, %q", u.prov.offer, tt.Texts())
+	if u.prov.offer.Peek() != "" || tt.HasText("只用节点") || tt.HasText("使用它们") {
+		t.Errorf("after 只用节点: offer %q, %q", u.prov.offer.Peek(), tt.Texts())
 	}
 	// Nodes alone, a config that can't be used, one already in use: no question.
 	for _, r := range []ProviderRouting{{}, {Problem: "x"}, {Groups: 2, Rules: 5, InUse: true}} {
-		u.prov.offer = ""
-		pv := u.snap.Providers[0]
+		u.prov.offer.Set("")
+		pv := u.snap.Peek().Providers[0]
 		pv.Routing = r
-		if u.provAdded(pv); u.prov.offer != "" {
+		if u.provAdded(pv); u.prov.offer.Peek() != "" {
 			t.Errorf("%+v is asked about", r)
 		}
 	}
@@ -178,16 +184,16 @@ func TestProviderAsksAboutItsRoutingWhenAdded(t *testing.T) {
 // The page of a config in use offers to copy its DNS into the settings, and
 // says what that replaces before it does.
 func TestImportedPageOffersItsDNS(t *testing.T) {
-	u := importedFixture()
+	u := importedFixture(t)
 	u.openRoutes("", "")
-	u.snap.Imported.Unused = []string{"dns", "hosts"}
+	u.snap.Update(func(s *Snapshot) { s.Imported.Unused = []string{"dns", "hosts"} })
 	tt := ui.NewTesterWith(u.view, 1060, 760, ui.TesterOptions{})
 	tt.Advance(2 * time.Second)
 	if tt.HasText("把其中的 DNS 填入设置…") {
 		t.Errorf("offered with nothing to copy: %q", tt.Texts())
 	}
-	u.snap.Imported.DNSFill = []string{"nameserver", "nameserver-policy", "hosts"}
-	u.snap.Imported.DNSSkipped = []string{"nameserver-policy: rule-set:mine"}
+	u.snap.Update(func(s *Snapshot) { s.Imported.DNSFill = []string{"nameserver", "nameserver-policy", "hosts"} })
+	u.snap.Update(func(s *Snapshot) { s.Imported.DNSSkipped = []string{"nameserver-policy: rule-set:mine"} })
 	tt = ui.NewTesterWith(u.view, 1060, 760, ui.TesterOptions{})
 	tt.Advance(time.Second)
 	shot(t, tt, "imported-dns-offer")
@@ -217,18 +223,18 @@ func TestImportedPageOffersItsDNS(t *testing.T) {
 // the row says how many and through what, and what to do when its config's
 // routing would bring the name; the node is marked in the row's list.
 func TestProviderSaysWhatItsNodesDialThrough(t *testing.T) {
-	u := fixtureUI()
-	id := u.snap.Providers[0].ID
+	u := windowFixture(t)
+	id := u.snap.Peek().Providers[0].ID
 	marked := 0
-	for i := range u.snap.Nodes {
-		if u.snap.Nodes[i].Provider == id && marked < 2 {
-			u.snap.Nodes[i].MissingDialer = "入口"
+	for i := range u.snap.Peek().Nodes {
+		if u.snap.Peek().Nodes[i].Provider == id && marked < 2 {
+			u.snap.Update(func(s *Snapshot) { s.Nodes[i].MissingDialer = "入口" })
 			marked++
 		}
 	}
-	u.page = "providers"
-	u.prov.open = id
-	u.snap.Providers[0].Routing = ProviderRouting{Groups: 2, Rules: 5}
+	u.page.Set("providers")
+	u.prov.open.Set(id)
+	u.snap.Update(func(s *Snapshot) { s.Providers[0].Routing = ProviderRouting{Groups: 2, Rules: 5} })
 	tt := ui.NewTesterWith(u.view, 1060, 760, ui.TesterOptions{})
 	tt.Advance(2 * time.Second)
 	shot(t, tt, "imported-dialer-offer")
@@ -238,7 +244,7 @@ func TestProviderSaysWhatItsNodesDialThrough(t *testing.T) {
 	// A list of nodes has no routing to offer, and one in use that lacks
 	// the name is not helped by using it.
 	for _, r := range []ProviderRouting{{}, {Groups: 2, Rules: 5, InUse: true}} {
-		u.snap.Providers[0].Routing = r
+		u.snap.Update(func(s *Snapshot) { s.Providers[0].Routing = r })
 		tt = ui.NewTesterWith(u.view, 1060, 760, ui.TesterOptions{})
 		tt.Advance(time.Second)
 		if !tt.HasText("2 个节点要经「入口」连接，现在的路由里没有这个名字，所以连不上") {
@@ -246,8 +252,8 @@ func TestProviderSaysWhatItsNodesDialThrough(t *testing.T) {
 		}
 	}
 	shot(t, tt, "imported-dialer")
-	for i := range u.snap.Nodes {
-		u.snap.Nodes[i].MissingDialer = ""
+	for i := range u.snap.Peek().Nodes {
+		u.snap.Update(func(s *Snapshot) { s.Nodes[i].MissingDialer = "" })
 	}
 	tt = ui.NewTesterWith(u.view, 1060, 760, ui.TesterOptions{})
 	tt.Advance(time.Second)
@@ -259,8 +265,8 @@ func TestProviderSaysWhatItsNodesDialThrough(t *testing.T) {
 // A config can list one node twice in a group: each row is its own, so a
 // click on the first goes to the first, not the last.
 func TestImportedGroupListsANodeTwice(t *testing.T) {
-	u := importedFixture()
-	g := &u.snap.Imported.Groups[0]
+	u := importedFixture(t)
+	g := &u.snap.Peek().Imported.Groups[0]
 	g.Members = append(g.Members, MemberView{Name: "JP-01"}, MemberView{Name: "JP-02"}, MemberView{Name: "JP-01"})
 	u.openRoutes("", "")
 	tt := ui.NewTesterWith(u.view, 1060, 760, ui.TesterOptions{})

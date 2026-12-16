@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"maps"
@@ -119,12 +120,12 @@ func (a *App) adoptSelections() {
 	}
 	s := a.settings.Get()
 	all := routes.Build(s.Routing, s.Rules)
-	if !slices.ContainsFunc(all, func(r routes.Route) bool { return !r.Direct && s.Routing.Policy(r.ID).Mode == "" }) {
+	if !slices.ContainsFunc(all, func(r routes.Route) bool { return !r.Direct && !r.Follows() && s.Routing.Policy(r.ID).Mode == "" }) {
 		return
 	}
 	var px map[string]mihomo.Proxy
 	err := a.coreCall(3*time.Second, func(ctx context.Context, c *mihomo.Client) (err error) {
-		px, err = c.Proxies(ctx)
+		px, err = a.core.Groups(ctx)
 		return err
 	})
 	if err != nil {
@@ -132,7 +133,7 @@ func (a *App) adoptSelections() {
 	}
 	_, _ = a.settings.Update(func(st *settings.Settings) {
 		for _, r := range all {
-			if r.Direct || st.Routing.Policy(r.ID).Mode != "" {
+			if r.Direct || r.Follows() || st.Routing.Policy(r.ID).Mode != "" {
 				continue
 			}
 			if now := px[routes.Group(r)].Now; now != "" && !routes.Internal(r, now) {
@@ -152,7 +153,10 @@ func (a *App) followPolicies() error {
 	}
 	all := a.routes()
 	return a.coreCall(5*time.Second, func(ctx context.Context, c *mihomo.Client) error {
-		px, err := c.Proxies(ctx)
+		px, err := a.core.Groups(ctx)
+		if errors.Is(err, core.ErrLoading) {
+			return nil // OnLoaded follows them
+		}
 		if err != nil {
 			return err
 		}

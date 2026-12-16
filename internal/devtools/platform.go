@@ -25,8 +25,13 @@ import (
 )
 
 // Supported says whether bowel can connect developer tools on this
-// system.
-func Supported() bool { return runtime.GOOS != "windows" }
+// system (macOS and Linux desktops; Windows, Android and iOS have no
+// zsh/bash + netcat setup).
+func Supported() bool { return runtime.GOOS == "darwin" || runtime.GOOS == "linux" }
+
+// SourcesSupported says whether desktop package-manager download sources
+// (npm, pip, Go, Cargo) apply on this system.
+func SourcesSupported() bool { return runtime.GOOS != "android" && runtime.GOOS != "ios" }
 
 var errUnsupported error = unsupported{}
 

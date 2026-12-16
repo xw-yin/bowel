@@ -3,6 +3,7 @@
 package core
 
 import (
+	"io"
 	"os"
 	"os/exec"
 	"strconv"
@@ -12,8 +13,17 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"github.com/oboo/moho/internal/mihomo"
 	"github.com/oboo/moho/internal/nowindow"
 )
+
+func startCore(bin string, args []string, dir string, env []string, out io.Writer) (Process, error) {
+	acl, err := mihomo.PipeEnv(windows.CurrentProcess())
+	if err != nil {
+		return nil, err
+	}
+	return startChild(bin, args, dir, append(env, acl), out)
+}
 
 func setProcAttr(cmd *exec.Cmd) { nowindow.Hide(cmd) }
 

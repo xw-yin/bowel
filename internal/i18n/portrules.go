@@ -10,12 +10,6 @@ func init() {
 	for k, v := range hantPortRules {
 		hantTable[k] = v
 	}
-	for k, v := range jaPortPhone {
-		jaFlutter[k] = v
-	}
-	for k, v := range hantPortPhone {
-		hantFlutter[k] = v
-	}
 }
 
 var jaPortRules = map[string]string{
@@ -48,13 +42,4 @@ var hantPortRules = map[string]string{
 	"写端口、范围，或用逗号隔开的几个；前面加 tcp 或 udp 只管一种，不加两种都管。去这些端口的连接，不管连哪个网站，都走这个路由组（上面路由组认得的网站除外）。53、80、443 所有网站都用，不能写。": "寫連接埠、範圍，或用逗號隔開的幾個；前面加 tcp 或 udp 只管一種，不加兩種都管。連到這些連接埠的連線，不管連哪個網站，都走這個路由組（上面路由組認得的網站除外）。53、80、443 所有網站都用，不能寫。",
 	"api.anthropic.com 或 github.com:22": "api.anthropic.com 或 github.com:22",
 	"输入域名或 IP，可加端口，看它会走哪里":              "輸入網域或 IP，可加連接埠，看它會走哪裡",
-}
-
-// The phone's own words for them (mobile/flutter).
-var jaPortPhone = map[string]string{
-	"写端口、范围，或用逗号隔开的几个；前面加 tcp 或 udp 只管一种。去这些端口的连接都走这个路由组。53、80、443 所有网站都用，不能写。": "ポート、範囲、またはカンマ区切りの複数を入力します。前に tcp か udp を付けるとその一方だけが対象です。これらのポートへの接続はこのルートグループを通ります。53、80、443 はすべてのサイトが使うため指定できません。",
-}
-
-var hantPortPhone = map[string]string{
-	"写端口、范围，或用逗号隔开的几个；前面加 tcp 或 udp 只管一种。去这些端口的连接都走这个路由组。53、80、443 所有网站都用，不能写。": "寫連接埠、範圍，或用逗號隔開的幾個；前面加 tcp 或 udp 只管一種。連到這些連接埠的連線都走這個路由組。53、80、443 所有網站都用，不能寫。",
 }

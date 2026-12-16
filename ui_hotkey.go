@@ -9,22 +9,22 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/oboo/moho/internal/i18n"
 	"github.com/oboo/moho/internal/settings"
 )
 
-// hotkeyRec is a recording under way in the settings window.
+// hotkeyRec is a recording under way in the settings window: whether
+// one is, and why the last keys were not taken. The modifiers held so far
+// are the window's (Context.Modifiers), shown while nothing else is.
 type hotkeyRec struct {
-	on bool
-	// focus gives the field the keyboard once, as the recording starts:
-	// a click elsewhere then takes it away, and ends the recording.
-	focus bool
-	// mods are the modifiers held so far, shown while nothing else is.
-	mods ui.Modifiers
-	// hint says why the last keys were not taken.
-	hint string
+	on   *ui.Signal[bool]
+	hint *ui.Signal[string]
+	// field is the field recording, while it shows: the recording gives it
+	// the keyboard, and a click elsewhere, taking it away, ends it.
+	field ui.Element
 }
 
 // hotkeyKeys names the keys an accelerator can end with.
@@ -155,19 +155,22 @@ func modsLabel(goos string, mods ui.Modifiers) string {
 	return strings.TrimSuffix(l, "A")
 }
 
-// hotkeyInput is the recording's keys. On the main thread, between frames.
-func (u *UI) hotkeyInput(ev ui.InputEvent, saved string) bool {
+// hotkeyKey is a key pressed while recording, which it takes: none goes
+// on to type or to the window's shortcuts. On the main thread.
+func (u *UI) hotkeyKey(ev ui.KeyEvent) bool {
 	r := &u.set.rec
-	if !r.on || (ev.Kind != ui.InputKeyDown && ev.Kind != ui.InputKeyUp) {
-		return r.on && ev.Kind == ui.InputText // what the keys type goes nowhere
+	if !r.on.Peek() {
+		return false
 	}
-	r.mods = ev.Mods
-	if ev.Kind == ui.InputKeyUp || ev.Repeat || hotkeyKeys[ev.Key] == "" {
+	if ev.Key == ui.KeyEscape && ev.Mods == 0 { // a key it can't name
+		u.endHotkeyRec()
+		return true
+	}
+	if ev.Repeat || hotkeyKeys[ev.Key] == "" {
 		return true // a modifier on its own
 	}
+	saved := u.shownSettings().ToggleShortcut
 	switch {
-	case ev.Key == ui.KeyEscape && ev.Mods == 0:
-		u.endHotkeyRec()
 	case (ev.Key == ui.KeyBackspace || ev.Key == ui.KeyDelete) && ev.Mods == 0:
 		u.endHotkeyRec()
 		if saved != "" {
@@ -176,7 +179,7 @@ func (u *UI) hotkeyInput(ev ui.InputEvent, saved string) bool {
 	default:
 		acc, ok := hotkeyOf(ev.Mods, ev.Key)
 		if !ok {
-			r.hint = hotkeyHint()
+			r.hint.Set(hotkeyHint())
 			return true
 		}
 		u.endHotkeyRec()
@@ -195,9 +198,14 @@ func hotkeyHint() string {
 }
 
 // startHotkeyRec starts recording, letting go of the keys there are so
-// that they can be recorded again.
+// that they can be recorded again, and gives the field the keyboard.
 func (u *UI) startHotkeyRec() {
-	u.set.rec = hotkeyRec{on: true, focus: true}
+	r := &u.set.rec
+	r.hint.Set("")
+	r.on.Set(true)
+	if r.field.Valid() {
+		r.field.Focus()
+	}
 	if u.app != nil {
 		u.app.pauseHotkey()
 	}
@@ -205,10 +213,12 @@ func (u *UI) startHotkeyRec() {
 
 // endHotkeyRec ends a recording, and takes the saved keys back.
 func (u *UI) endHotkeyRec() {
-	if !u.set.rec.on {
+	r := &u.set.rec
+	if !r.on.Peek() {
 		return
 	}
-	u.set.rec = hotkeyRec{}
+	r.on.Set(false)
+	r.hint.Set("")
 	if u.app != nil {
 		u.app.resumeHotkey()
 	}
@@ -216,52 +226,57 @@ func (u *UI) endHotkeyRec() {
 
 // hotkeyOption is the option's row in 通用; not on Android, which has no
 // global shortcut (generalSection).
-func (u *UI) hotkeyOption(c *ui.Context, p *pal, s settings.Settings) {
+func (u *UI) hotkeyOption(p *pal) {
 	title := i18n.T("全局快捷键", "Global shortcut")
 	desc := i18n.T("在任何地方按下它，显示或隐藏 Bowel 的窗口", "Press it anywhere to show or hide Bowel's window")
-	optRow(c, p, title, desc, func() {
+	optRow(p, title, desc, func() {
+		c := ui.Current()
 		r := &u.set.rec
-		saved := s.ToggleShortcut
-		b := ui.ButtonBase(c.Key("hotkey")).Label(title)
+		saved := func() string { return u.shownSettings().ToggleShortcut }
+		b := ui.ButtonBase().Key("hotkey").Label(title).Ref(&r.field)
 		ctlFrame(b, p, ctlPlain, ctlM)
-		b.MinWidth(132)
-		if r.on {
-			// Recording: the accent, as a field taking keys.
-			b.BorderColor(p.accentLine).Shadow(0, 0, 0, 3, p.accentLine.Alpha(.16))
-			if r.focus {
-				b.Focus()
-				r.focus = false
-			} else if b.FocusLeft() {
-				u.endHotkeyRec()
-			}
-		}
-		b.HandleInput(func(ev ui.InputEvent) bool { return u.hotkeyInput(ev, saved) })
+		// Recording: the accent, as a field taking keys.
+		b.Style(style.MinWidth(132), style.When(r.on.Get, style.BorderColor(p.accentLine)))
+		b.OnKey(u.hotkeyKey).OnFocusLeave(u.endHotkeyRec)
 		b.OnClick(func() {
-			if !r.on {
+			if !r.on.Peek() {
 				u.startHotkeyRec()
 			}
 		})
-		word, col := hotkeyLabel(saved), p.ink
-		switch {
-		case r.on && r.mods != 0:
-			word = modsLabel(runtime.GOOS, r.mods) + "…"
-		case r.on:
-			word, col = i18n.T("按下快捷键…", "Press the keys…"), p.mute
-		case saved == "":
-			word, col = i18n.T("点击录制", "Click to record"), p.mute
+		mods := func() ui.Modifiers { return c.Modifiers() & (ui.Ctrl | ui.Alt | ui.Shift | ui.Super) }
+		word := func() string {
+			switch {
+			case r.on.Get() && mods() != 0:
+				return modsLabel(runtime.GOOS, mods()) + "…"
+			case r.on.Get():
+				return i18n.T("按下快捷键…", "Press the keys…")
+			case saved() == "":
+				return i18n.T("点击录制", "Click to record")
+			}
+			return hotkeyLabel(saved())
+		}
+		col := func() style.Color {
+			if (r.on.Get() && mods() == 0) || (!r.on.Get() && saved() == "") {
+				return p.mute
+			}
+			return p.ink
 		}
 		b.Children(func() {
-			p.word(c, word).FontSize(12.5).FontWeight(500).TextColor(col).NoWrap()
+			p.wordOf(word).Style(style.FontSize(textBody), style.FontWeight(500), style.TextColor(col), style.NoWrap(true))
 		})
-		switch {
-		case r.on && r.hint != "":
-			ui.Text(c, r.hint).FontSize(11.5).TextColor(p.mute)
-		case r.on:
-			ui.Text(c, i18n.T("Esc 取消", "Esc to cancel")).FontSize(11.5).TextColor(p.mute)
-		case saved != "":
-			iconBtn(c.Key("hotkey-clear"), p, "×", 15, i18n.T("清除快捷键", "Clear the shortcut")).
-				Tooltip(i18n.T("清除快捷键", "Clear the shortcut")).
-				OnClick(func() { u.setOpt(func(s *settings.Settings) { s.ToggleShortcut = "" }) })
-		}
+		ui.Show(r.on.Get, func() {
+			ui.Text(func() string {
+				if h := r.hint.Get(); h != "" {
+					return h
+				}
+				return i18n.T("Esc 取消", "Esc to cancel")
+			}).Style(style.FontSize(textMeta), style.TextColor(p.mute))
+		}, func() {
+			ui.Show(func() bool { return saved() != "" }, func() {
+				iconBtn(p, "×", 15, i18n.T("清除快捷键", "Clear the shortcut")).Key("hotkey-clear").
+					Tooltip(i18n.T("清除快捷键", "Clear the shortcut")).
+					OnClick(func() { u.setOpt(func(s *settings.Settings) { s.ToggleShortcut = "" }) })
+			})
+		})
 	})
 }

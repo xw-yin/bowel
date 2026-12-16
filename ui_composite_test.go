@@ -17,26 +17,49 @@ import (
 
 // compositeFixture is the providers page with a composite node: a home
 // line reached through the fastest of 服务商 A.
-func compositeFixture() *UI {
-	u := providersUIFixture()
-	u.snap.Providers = append(u.snap.Providers, ProviderView{ID: "c1", Name: "家宽", Kind: "composite", Enabled: true, Nodes: 1,
-		Chain: &ChainView{Landing: "家宽", LandingKind: "ss", EntryFrom: "a", EntryName: "服务商 A"}})
-	for i := range u.snap.Nodes {
-		if u.snap.Nodes[i].Provider == "a" {
-			u.snap.Nodes[i].UDP = false // the first of 服务商 A carries no UDP
-			break
-		}
-	}
-	u.snap.Nodes = append(u.snap.Nodes, NodeView{Name: "家宽" + "​‹c1", Display: "家宽", Provider: "c1", Type: "Shadowsocks", UDP: true,
-		Delay: 182, Tested: true, Composite: true, Entry: "香港 03 IPLC", History: []int{}})
+func compositeFixture(t *testing.T) *UI {
+	u := providersUIFixture(t)
+	compositeSnap(u)
 	return u
+}
+
+// compositeSnap adds the composite node to u's snapshot.
+func compositeSnap(u *UI) {
+	u.editSnap(func(s *Snapshot) {
+		s.Providers = append(s.Providers, ProviderView{ID: "c1", Name: "家宽", Kind: "composite", Enabled: true, Nodes: 1,
+			Chain: &ChainView{Landing: "家宽", LandingKind: "ss", EntryFrom: "a", EntryName: "服务商 A"}})
+		for i := range s.Nodes {
+			if s.Nodes[i].Provider == "a" {
+				s.Nodes[i].UDP = false // the first of 服务商 A carries no UDP
+				break
+			}
+		}
+		s.Nodes = append(s.Nodes, NodeView{Name: "家宽" + "‹c1", Display: "家宽", Provider: "c1", Type: "Shadowsocks", UDP: true,
+			Delay: 182, Tested: true, Composite: true, Entry: "香港 03 IPLC", History: []int{}})
+	})
+}
+
+// compositeParts is the button that makes a composite node and its dialog,
+// over the snapshot with one.
+func compositeParts(t *testing.T, w, h float32, more func(u *UI)) (*UI, *ui.Tester) {
+	t.Helper()
+	u := snapUI()
+	provFixture(u)
+	compositeSnap(u)
+	if more != nil {
+		more(u)
+	}
+	return u, provPartsOf(u, w, h, func(u *UI, p *pal) {
+		u.provChainBtn(p, barCtl(palette()))
+		u.provChainDialog(p)
+	})
 }
 
 // A composite node's row says what it is made of and the entry it goes
 // out through now; open, it has no ping and no 移除, and changes its
 // segments in the dialog.
 func TestCompositeRow(t *testing.T) {
-	u := compositeFixture()
+	u := compositeFixture(t)
 	tt := ui.NewTesterWith(u.view, 1060, 900, ui.TesterOptions{})
 	tt.Advance(time.Second)
 	if !tt.HasText("创建复合节点…") || !tt.HasText("家宽") {
@@ -59,9 +82,9 @@ func TestCompositeRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
-	f := u.prov.chain
-	if !f.open || f.id != "c1" || f.entryFrom != "a" || f.entry != "" || !f.hadLink {
-		t.Fatalf("form = %+v", f)
+	f := &u.prov.chain
+	if !f.open.Peek() || f.id != "c1" || f.entryFrom.Peek() != "a" || f.entry.Peek() != "" || !f.hadLink {
+		t.Fatalf("form: open=%v id=%q entryFrom=%q entry=%q hadLink=%v", f.open.Peek(), f.id, f.entryFrom.Peek(), f.entry.Peek(), f.hadLink)
 	}
 	for _, s := range []string{"修改复合节点", "粘贴一条节点链接", "服务商 A", "自动选最快的节点（推荐）", "保存"} {
 		if !tt.HasText(s) {
@@ -74,51 +97,51 @@ func TestCompositeRow(t *testing.T) {
 // Changing a composite node whose landing is a link it keeps (the field
 // left empty) still says how a hysteria2 landing's entry is picked.
 func TestCompositeEditKeepsLinkKind(t *testing.T) {
-	u := compositeFixture()
-	pv := u.snap.Providers[len(u.snap.Providers)-1]
-	pv.Chain.LandingKind = "hysteria2"
-	tt := ui.NewTesterWith(u.view, 1060, 900, ui.TesterOptions{})
-	tt.Advance(time.Second)
+	u, tt := compositeParts(t, 1060, 900, nil)
+	ps := u.snap.Peek().Providers
+	pv := ps[len(ps)-1]
+	ch := *pv.Chain
+	ch.LandingKind = "hysteria2"
+	pv.Chain = &ch
 	u.provChainOpen(&pv)
 	tt.Frame()
 	tt.Advance(time.Second)
-	if u.prov.chain.link != "" || !tt.HasText("hysteria2 落地只走 UDP：只在支持 UDP 的节点里选最快的") {
+	if u.prov.chain.link.Peek() != "" || !tt.HasText("hysteria2 落地只走 UDP：只在支持 UDP 的节点里选最快的") {
 		t.Errorf("no UDP note for the link it keeps: %q", tt.Texts())
 	}
+	noUntracked(t, tt)
 }
 
 // A new composite node starts from a link pasted in and the fastest of
 // the first subscription; a landing that goes by UDP alone says how its
 // entry is picked, and a fixed entry without UDP warns.
 func TestCompositeDialog(t *testing.T) {
-	u := compositeFixture()
-	tt := ui.NewTesterWith(u.view, 1060, 760, ui.TesterOptions{})
-	tt.Advance(time.Second)
+	u, tt := compositeParts(t, 1060, 760, nil)
 	if err := tt.Click("创建复合节点…"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
 	f := &u.prov.chain
-	if !f.open || f.id != "" || f.from != "" || f.entryFrom != "a" || f.entry != "" {
-		t.Fatalf("form = %+v", *f)
+	if !f.open.Peek() || f.id != "" || f.from.Peek() != "" || f.entryFrom.Peek() != "a" || f.entry.Peek() != "" {
+		t.Fatalf("form: open=%v id=%q from=%q entryFrom=%q entry=%q", f.open.Peek(), f.id, f.from.Peek(), f.entryFrom.Peek(), f.entry.Peek())
 	}
 	if !tt.HasText("新建复合节点") || !tt.HasText("创建") {
 		t.Errorf("dialog: %q", tt.Texts())
 	}
-	f.link = "hysteria2://pw@5.6.7.8:443#vps"
+	f.link.Set("hysteria2://pw@5.6.7.8:443#vps")
 	tt.Frame()
 	tt.Advance(time.Second)
 	if !tt.HasText("hysteria2 落地只走 UDP：只在支持 UDP 的节点里选最快的") {
 		t.Errorf("no UDP note: %q", tt.Texts())
 	}
 	shot(t, tt, "providers-composite-new")
-	for _, n := range u.snap.Nodes {
+	for _, n := range u.snap.Peek().Nodes {
 		if n.Provider == "a" && !n.UDP {
-			f.entry = display(n.Name)
+			f.entry.Set(display(n.Name))
 			break
 		}
 	}
-	if f.entry == "" {
+	if f.entry.Peek() == "" {
 		t.Skip("the fixture has no entry without UDP")
 	}
 	tt.Frame()
@@ -126,6 +149,7 @@ func TestCompositeDialog(t *testing.T) {
 	if !tt.HasText("这个入口不支持 UDP，而 hysteria2 落地只走 UDP：这样什么都连不上") {
 		t.Errorf("no warning: %q", tt.Texts())
 	}
+	noUntracked(t, tt)
 }
 
 // The app gives the core a composite node made in Provider, entry group and
@@ -194,14 +218,14 @@ func providerNode(t *testing.T, a *App, id, node string) mihomo.Proxy {
 // An entry select with more nodes than fit offers every one of them (the
 // system's menu scrolls them), and the last can be chosen.
 func TestCompositeEntryManyNodes(t *testing.T) {
-	u := compositeFixture()
-	for i := 1; i <= 40; i++ {
-		name := fmt.Sprintf("东京 · 家宽 · %02d · AnyTLS", i)
-		u.snap.Nodes = append(u.snap.Nodes, NodeView{Name: name, Display: name, Provider: "a", Type: "AnyTLS", UDP: true, History: []int{}})
-	}
-	u.prov.open = "b" // 服务商 A's nodes, not in the table behind the dialog
-	tt := ui.NewTesterWith(u.view, 1060, 760, ui.TesterOptions{})
-	tt.Advance(time.Second)
+	u, tt := compositeParts(t, 1060, 760, func(u *UI) {
+		u.editSnap(func(s *Snapshot) {
+			for i := 1; i <= 40; i++ {
+				name := fmt.Sprintf("东京 · 家宽 · %02d · AnyTLS", i)
+				s.Nodes = append(s.Nodes, NodeView{Name: name, Display: name, Provider: "a", Type: "AnyTLS", UDP: true, History: []int{}})
+			}
+		})
+	})
 	if err := tt.Click("创建复合节点…"); err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +245,8 @@ func TestCompositeEntryManyNodes(t *testing.T) {
 	}
 	tt.Frame()
 	tt.Advance(time.Second)
-	if u.prov.chain.entry != last {
-		t.Errorf("entry = %q, want %q", u.prov.chain.entry, last)
+	if got := u.prov.chain.entry.Peek(); got != last {
+		t.Errorf("entry = %q, want %q", got, last)
 	}
+	noUntracked(t, tt)
 }

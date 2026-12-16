@@ -53,6 +53,11 @@ type Policy struct {
 	// this is turned off, and the default route's for global mode too.
 	// 直连 and 拦截 never use a node and have no such choice (ChoosesExit).
 	Direct bool `json:"direct,omitempty"`
+	// Follow sends the group's traffic out by whatever the default route
+	// uses now, a node or going direct (Route.Follows). The strategy stays,
+	// for when this is turned off; Direct wins over it, and so does the
+	// exit lock, which needs a node of the group's own.
+	Follow bool `json:"follow,omitempty"`
 }
 
 // DownloadEveries are the hours between the download tests of a group that
@@ -60,7 +65,7 @@ type Policy struct {
 var DownloadEveries = []int{6, 12, 24}
 
 // ByDownload says whether the group chooses its node by download speed.
-func (p Policy) ByDownload() bool { return p.Mode == ModeAuto && p.DownloadEvery > 0 }
+func (p Policy) ByDownload() bool { return p.Mode == ModeAuto && p.DownloadEvery > 0 && !p.Follow }
 
 // FromProvider says whether the automatic group may use the nodes of
 // provider id.
@@ -216,6 +221,10 @@ func newAt(confs []GroupConf) int {
 // direct: all but the two that never use one.
 func ChoosesExit(id string) bool { return id != "direct" && id != Reject }
 
+// CanFollow says whether group id can follow the default route: the groups
+// that choose an exit, but for the default route itself.
+func CanFollow(id string) bool { return ChoosesExit(id) && id != Default }
+
 // withFixed is confs with the fixed groups it lacks, even if the file says
 // otherwise or was saved before there was one, at the end.
 func withFixed(confs []GroupConf) []GroupConf {
@@ -296,6 +305,13 @@ func Build(p Plan, users []UserRule) []Route {
 		}
 		r.Locked = g.Locked && Lockable(g.ID)
 		out = append(out, r)
+	}
+	if d := slices.IndexFunc(out, func(r Route) bool { return r.ID == Default }); d >= 0 {
+		for i := range out {
+			if out[i].Follows() {
+				out[i].Direct = out[d].Direct
+			}
+		}
 	}
 	at := func(id string) int { return slices.IndexFunc(out, func(r Route) bool { return r.ID == id }) }
 	moved := map[string]bool{}
@@ -659,7 +675,7 @@ func (p *Plan) SetLocked(id string, on bool) bool {
 	}
 	g.Locked = on
 	if on {
-		g.Policy.Direct = false
+		g.Policy.Direct, g.Policy.Follow = false, false
 	}
 	return true
 }
@@ -680,9 +696,11 @@ func (p Plan) Locked(id string) bool {
 	return false
 }
 
-// PickNode pins group id to node; "" goes back to the fastest.
+// PickNode pins group id to node; "" goes back to the fastest. Either is
+// the group's own choice, so it stops following the default route.
 func (p *Plan) PickNode(id, node string) {
 	p.ChangePolicy(id, func(q *Policy) {
+		q.Follow = false
 		if node == "" {
 			q.Mode = ModeAuto
 			return
@@ -863,6 +881,56 @@ func (p *Plan) DropGroup(users []UserRule, id, to string) ([]UserRule, []string,
 	users = slices.DeleteFunc(users, func(u UserRule) bool { return u.Route == id })
 	p.DeleteGroup(users, id, to)
 	return users, gone, true
+}
+
+// Restorable are the template's groups that were deleted, which
+// RestoreGroup can bring back, in the template's order.
+func (p Plan) Restorable() []string {
+	confs := p.groups()
+	var ids []string
+	for _, t := range Template() {
+		if !fixedGroup(t.ID) && !hasGroup(confs, t.ID) {
+			ids = append(ids, t.ID)
+		}
+	}
+	return ids
+}
+
+// RestoreGroup brings back template group id, deleted: its id, name and
+// colour, just after the template group before it that is still there, and
+// its built-in services, with the user's rules in them, wherever they went.
+// The rules that were in its 我添加的 stay where they were handed, and the
+// other groups don't change: one that took its name meanwhile keeps it, and
+// this one comes back numbered, as a new group would. It reports whether it
+// did.
+func (p *Plan) RestoreGroup(users []UserRule, id string) bool {
+	if !slices.Contains(p.Restorable(), id) {
+		return false
+	}
+	p.ensure()
+	at := newAt(p.Groups)
+	for _, t := range Template() {
+		if t.ID == id {
+			break
+		}
+		if i := slices.IndexFunc(p.Groups, func(g GroupConf) bool { return g.ID == t.ID }); i >= 0 && t.ID != Default {
+			at = i + 1
+		}
+	}
+	conf := GroupConf{ID: id}
+	all := Build(*p, users)
+	for _, t := range Template() {
+		if name := Title(t); t.ID == id && groupTaken(all, id, name) { // another took its name meanwhile
+			conf.Name = uniqueName(name, func(n string) bool { return groupTaken(all, id, n) })
+		}
+	}
+	p.Groups = slices.Insert(p.Groups, at, conf)
+	for _, b := range builtins {
+		if b.group == id {
+			p.MoveService(users, b.id, id)
+		}
+	}
+	return true
 }
 
 // Own counts what the user put in group r, which DropGroup takes out with

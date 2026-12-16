@@ -14,6 +14,7 @@ func init() {
 }
 
 var jaMCP = map[string]string{
+	"链接里隐藏的部分已修改":     "リンク内の非表示部分を変更しました",
 	"%s 想修改 Bowel：%s": "%s が Bowel を変更しようとしています：%s",
 	"拒绝":              "拒否",
 	"这次连接里不再询问":       "この接続では今後確認しない",
@@ -56,6 +57,7 @@ var jaMCP = map[string]string{
 }
 
 var hantMCP = map[string]string{
+	"链接里隐藏的部分已修改":     "連結裡隱藏的部分已修改",
 	"%s 想修改 Bowel：%s": "%s 想修改 Bowel：%s",
 	"拒绝":              "拒絕",
 	"这次连接里不再询问":       "這次連線中不再詢問",

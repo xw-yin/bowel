@@ -19,6 +19,8 @@ Bowel's own preferences; the core doesn't see them.
 | Language | The interface's language: 简体中文, 繁體中文, English, 日本語 | 简体中文 |
 | Skin | The whole interface's colors, type, corners and texture. Picking a skin also changes the theme color to the skin's own | Paper |
 | Skin motion | The decorations in a skin that move, such as Christmas's falling snow and twinkling lights, and Mr. Robot's blinking cursor. Off, they hold still and use no CPU. They also hold still while another app is in front, and when the system asks for reduced motion. This machine's own setting | On |
+| Text size (desktop) | 100% or 125%. Changes text immediately, not icons or the whole window. The choice stays on this computer after restart. Select 100% to reset. | 100% |
+| Text size (Android TV) | Standard or Large. Standard fits more on a screen, Large is the size TVs had before. The choice stays on this TV after restart. | Standard |
 | Appearance | System, Light or Dark. Some skins are dark only or light only, and then this row just says so | System |
 | Borders | The lines between the home board's blocks: Straight, or Twisted like the logo's | Straight |
 | Theme color | The color of buttons, switches and what is selected. Pick Lime, Indigo, Coral, Teal, Pink or Ink, or type `#RRGGBB` in the box beside them; an empty box is Ink | Lime |
@@ -103,6 +105,7 @@ When a rule matches by app (such as the app rules under Settings › Rules), the
 | --- | --- | --- | --- |
 | Test URL | Used for provider health checks, and as the main target of Other and of groups you made unless you changed their test sites. Other groups set theirs in their node list; see [test sites](routes.md#test-sites) | the provider's `health-check.url` | `http://cp.cloudflare.com/generate_204` |
 | Download test file | The file Downloads fetches through each node. It should be big enough to take a few seconds; your usual download source works too. Empty uses the default. See [download test](routes.md#download-test) | — | `https://speed.cloudflare.com/__down?bytes=50000000` |
+| Subscription User-Agent | The client identity sent when downloading subscriptions. Some services use it to allow access | — | `clash.meta/v1.19.34` |
 | Test interval | How often Auto tests every node, 10 to 86400 seconds | the url-test groups' `interval` | 300 s |
 | Tolerance | How much faster another node must be before Auto switches, 0 to 5000 ms | the url-test groups' `tolerance` | 30 ms |
 | Health check interval | How often providers check that their nodes work, 10 to 86400 seconds | the provider's `health-check.interval` | 600 s |
@@ -279,7 +282,7 @@ Back up the settings, Providers, rules and rule sets to a local file or your own
 
 ### What a backup holds
 
-A backup is one `.bowel` file with the settings, the Providers (with subscription links and nodes), the rules and the rule sets they use. **This machine's own settings are left out**, and an import never replaces them: the takeover and the gateway, the mixed port and the HTTP and SOCKS ports, LAN connections (allowed addresses, authentication), the outbound interface, the TUN device's name, developer networks, the controller, the MCP change policy, the Tailscale node, the global shortcut and skin motion. The WebDAV server and its password stay on this machine too.
+A backup is one `.bowel` file with the settings, the Providers (with subscription links and nodes), the rules and the rule sets they use. **This machine's own settings are left out**, and an import never replaces them: the takeover and the gateway, the mixed port and the HTTP and SOCKS ports, LAN connections (allowed addresses, authentication), the outbound interface, the TUN device's name, developer networks, the controller, the MCP change policy, the Tailscale node, the global shortcut and skin motion. The WebDAV server, its password and the number of backups to keep stay on this machine too.
 
 ### Local file
 
@@ -305,11 +308,12 @@ A backup is one `.bowel` file with the settings, the Providers (with subscriptio
 | Backup file password | Optional. With one, the uploaded backup is encrypted; empty keeps the saved one |
 | Clear backup file password | Remove the saved backup password; later uploads are not encrypted |
 | Auto-backup interval | 0 to 720 hours; 0 or empty means only when you click |
+| Backups to keep | How many timestamped copies stay on the server; older ones are deleted after each upload. Empty keeps 20, 0 keeps them all |
 | Save WebDAV settings | The fields above take effect only once saved |
 | Back up to WebDAV | Upload the configuration as `latest.bowel`, plus a timestamped copy |
 | Restore from WebDAV (merge), Restore from WebDAV (overwrite) | Download `latest.bowel` and import it as the two local imports do; an overwrite can be undone as well |
 
-Each backup uploads the timestamped copy (`bowel-<date>-<time>….bowel`) first and updates `latest.bowel` only after it; the remote folder keeps the 20 latest timestamped copies. When the server's `latest.bowel` already holds the configuration as it is, nothing is uploaded and Bowel says "Nothing changed: the server already holds this configuration".
+Each backup uploads the timestamped copy (`bowel-<date>-<time>….bowel`) first and updates `latest.bowel` only after it; then the oldest timestamped copies beyond "Backups to keep" are deleted. `latest.bowel` and other files in the folder are never deleted, and a copy that can't be deleted doesn't fail the backup. When the server's `latest.bowel` already holds the configuration as it is, nothing is uploaded and Bowel says "Nothing changed: the server already holds this configuration".
 
 **Auto-backup**: with an interval set and saved, Bowel backs up that often while it runs. The first run is one interval after Bowel starts; a failed run waits the interval again. An unchanged configuration isn't uploaded here either.
 

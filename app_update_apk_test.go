@@ -4,7 +4,11 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
+
+	"github.com/oboo/moho/internal/i18n"
 )
 
 func TestAPKUpdateArch(t *testing.T) {
@@ -45,19 +49,31 @@ func TestAPKUpdateNewerVersion(t *testing.T) {
 }
 
 // releases answers as GitHub does: /latest redirects to the newest tag, and
-// a file that is there redirects to where it is stored.
+// a file that is there redirects to where it is stored, which tells its
+// size when it is not -1.
 func apkReleases(t *testing.T, tag string, files ...string) *httptest.Server {
-	have := map[string]bool{}
+	sized := map[string]int64{}
 	for _, f := range files {
-		have[f] = true
+		sized[f] = -1
 	}
+	return apkReleasesSized(t, tag, sized)
+}
+
+func apkReleasesSized(t *testing.T, tag string, files map[string]int64) *httptest.Server {
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		stored, isStored := strings.CutPrefix(r.URL.Path, "/objects")
+		_, have := files[r.URL.Path]
 		switch {
 		case r.URL.Path == "/releases/latest":
 			http.Redirect(w, r, srv.URL+"/releases/tag/"+tag, http.StatusFound)
-		case have[r.URL.Path] && r.Method == http.MethodHead:
-			http.Redirect(w, r, "https://objects.example/apk", http.StatusFound)
+		case have && r.Method == http.MethodHead:
+			http.Redirect(w, r, srv.URL+"/objects"+r.URL.Path, http.StatusFound)
+		case isStored && r.Method == http.MethodHead:
+			if n := files[stored]; n >= 0 {
+				w.Header().Set("Content-Length", strconv.FormatInt(n, 10))
+			}
+			w.WriteHeader(http.StatusOK)
 		default:
 			http.NotFound(w, r)
 		}
@@ -90,6 +106,54 @@ func TestAPKUpdateLatest(t *testing.T) {
 	odd := apkReleases(t, "nightly")
 	if _, err := latestAPK(ctx, odd.Client(), odd.URL+"/releases", "0.4.13", "arm64"); err == nil {
 		t.Fatal("a tag that is no version: no error")
+	}
+}
+
+// The found APK says which build it is and how big, as the release's
+// storage answers; what cannot be found out is left unknown.
+func TestAPKUpdatePackage(t *testing.T) {
+	ctx := context.Background()
+	srv := apkReleasesSized(t, "v0.5.1", map[string]int64{
+		"/releases/download/v0.5.1/bowel-0.5.1-android-armv7.apk": 40504347,
+		"/releases/download/v0.5.1/bowel-0.5.1-android-arm64.apk": -1,
+	})
+	rel := srv.URL + "/releases"
+	up, err := latestAPK(ctx, srv.Client(), rel, "0.5.0", "arm")
+	if err != nil || up == nil || up.Arch != "armv7" || up.Size != 40504347 {
+		t.Fatalf("armv7: %+v, %v", up, err)
+	}
+	// The storage does not say the size.
+	up, err = latestAPK(ctx, srv.Client(), rel, "0.5.0", "arm64")
+	if err != nil || up == nil || up.Arch != "arm64" || up.Size != 0 {
+		t.Fatalf("arm64 without a size: %+v, %v", up, err)
+	}
+	// No APK: the release's page, which is neither.
+	none := apkReleases(t, "v0.5.1")
+	up, err = latestAPK(ctx, none.Client(), none.URL+"/releases", "0.5.0", "arm64")
+	if err != nil || up == nil || up.Arch != "" || up.Size != 0 {
+		t.Fatalf("release page: %+v, %v", up, err)
+	}
+}
+
+func TestAPKPackageText(t *testing.T) {
+	i18n.Set("zh")
+	t.Cleanup(func() { i18n.Set("zh") })
+	for _, c := range []struct {
+		arch string
+		size int64
+		want string
+	}{
+		{"arm64", 39653945, "安装包 arm64 · 37.8 MB"},
+		{"armv7", 0, "安装包 armv7 · 大小未知"},
+		{"", 0, "安装包 架构未知 · 大小未知"},
+	} {
+		if got := apkPackageText(c.arch, c.size); got != c.want {
+			t.Errorf("apkPackageText(%q, %d) = %q, want %q", c.arch, c.size, got, c.want)
+		}
+	}
+	i18n.Set("en")
+	if got, want := apkPackageText("", 0), "Package: unknown architecture · unknown size"; got != want {
+		t.Errorf("en = %q, want %q", got, want)
 	}
 }
 

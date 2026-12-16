@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/oboo/moho/internal/core"
 	"github.com/oboo/moho/internal/routes"
 )
 
@@ -19,8 +20,9 @@ var machineKeys = []string{
 	"interface", "tunDevice",
 	"devNetOff", "devNetOffScenarios", "devNetExtra",
 	"extController", "extSecret",
-	"mcpPolicy", "tailnet", "toggleShortcut", "skinStill", "nearby",
-	"vpnExcluded", "hideFromRecents", "noBootStart", "noNotifySpeed",
+	"mcpPolicy", "tailnet", "toggleShortcut", "skinStill", "largeText", "nearby",
+	"webdavKeepBackups",
+	"vpnExcluded", "hideFromRecents", "noBootStart", "noNotifySpeed", "vpnOnDemand",
 }
 
 // portableKeys are the settings that travel. A new setting belongs in one
@@ -28,7 +30,7 @@ var machineKeys = []string{
 // fails until it does.
 var portableKeys = []string{
 	"language", "accent", "appearance", "borders", "skin", "heroRoute",
-	"mode", "bypass", "logLevel", "testUrl", "downloadUrl",
+	"mode", "bypass", "logLevel", "testUrl", "downloadUrl", "subscriptionUserAgent",
 	"routeTargets", "rules", "routing", "importedRouting", "commonRegions",
 	"startHidden", "traySpeed", "traySpeedTwoLines",
 	"ipv6", "unifiedDelay", "tcpConcurrent", "findProcess",
@@ -72,6 +74,10 @@ func change(t *testing.T, key string, v reflect.Value) {
 		m := reflect.MakeMap(v.Type())
 		m.SetMapIndex(reflect.Zero(v.Type().Key()), reflect.Zero(v.Type().Elem()))
 		v.Set(m)
+	case reflect.Ptr:
+		n := reflect.New(v.Type().Elem())
+		n.Elem().Set(reflect.Zero(v.Type().Elem()))
+		v.Set(n)
 	case reflect.Struct:
 		change(t, key, v.Field(0))
 	default:
@@ -158,6 +164,16 @@ func TestPortableLeavesSecretsOut(t *testing.T) {
 	}
 	if len(s.Authentication) != 1 || s.ExtSecret != "s3cret" {
 		t.Error("Portable changed what it was given")
+	}
+}
+
+func TestDecodeMigratesFormerPublicDNSDefaults(t *testing.T) {
+	s, err := Decode([]byte(`{"nameservers":["https://cloudflare-dns.com/dns-query","https://dns.google/dns-query"],"defaultNameservers":["1.1.1.1","8.8.8.8"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(s.Nameservers, core.DefaultNameservers) || !slices.Equal(s.DefaultNameservers, core.DefaultOptions.DefaultNameservers) {
+		t.Fatalf("DNS defaults = %v / %v", s.Nameservers, s.DefaultNameservers)
 	}
 }
 

@@ -35,7 +35,7 @@ pkgdesc='$DESC'
 arch=('x86_64' 'aarch64')
 url='$URL'
 license=('$LICENSE')
-depends=('gtk3' 'webkit2gtk-4.1')
+depends=('gtk4>=1:4.14')
 provides=('bowel')
 conflicts=('bowel')
 options=('!strip' '!debug')
@@ -59,8 +59,7 @@ pkgbase = bowel-bin
 	arch = x86_64
 	arch = aarch64
 	license = $LICENSE
-	depends = gtk3
-	depends = webkit2gtk-4.1
+	depends = gtk4>=1:4.14
 	provides = bowel
 	conflicts = bowel
 	options = !strip

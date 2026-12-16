@@ -17,9 +17,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/metacubex/mihomo/component/iface"
+	"github.com/metacubex/mihomo/component/resolver"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/hub"
 	"github.com/metacubex/mihomo/hub/executor"
+	"github.com/metacubex/mihomo/tunnel/statistic"
 	"gopkg.in/yaml.v3"
 )
 
@@ -70,11 +73,19 @@ func Start(dir string, fd int32, memLimitMB int32) error {
 
 	C.SetHomeDir(dir)
 	sock := filepath.Join(dir, SocketName)
+	// The MyGo app's config names the socket its core manager reaches the
+	// core by (core.Manager.ControllerFields); the Flutter app's names none.
+	if s, _ := cfg["external-controller-unix"].(string); s != "" {
+		sock = s
+	}
 	_ = os.Remove(sock)
+	prepareSites(patched)
 	if err := hub.Parse(patched, hub.WithExternalControllerUnix(sock)); err != nil {
 		return err
 	}
 	running = true
+	// What reading the config took, before the first connections come.
+	FreeMemory()
 	return nil
 }
 
@@ -89,9 +100,43 @@ func Stop() {
 	running = false
 }
 
+// NetworkChanged drops what belongs to the network the device left: the
+// connections, whose sockets are bound to its address and would only time
+// out, and the resolvers' own. Apps see theirs closed and connect again. The
+// core does the same itself where it watches the interfaces, which it does
+// only for a TUN it routes to (auto-detect-interface), not for this one.
+func NetworkChanged() {
+	mu.Lock()
+	defer mu.Unlock()
+	if !running {
+		return
+	}
+	iface.FlushCache()
+	resolver.ResetConnection()
+	statistic.DefaultManager.Range(func(c statistic.Tracker) bool {
+		_ = c.Close()
+		return true
+	})
+}
+
+// Woke drops the resolvers' connections, which a server or a NAT gives up
+// during a long sleep without the device hearing of it. The apps' are left:
+// one that lived through it is worth keeping.
+func Woke() {
+	mu.Lock()
+	defer mu.Unlock()
+	if running {
+		resolver.ResetConnection()
+	}
+}
+
 // FreeMemory returns what the Go runtime can give back to the system. The
-// extension calls it when the system warns about memory.
-func FreeMemory() { debug.FreeOSMemory() }
+// extension calls it when the system warns about memory, when it nears its
+// own limit, and before the device sleeps.
+func FreeMemory() {
+	forgetSiteDomains()
+	debug.FreeOSMemory()
+}
 
 // GoStats describes the Go runtime's memory, as "heapInuse sys goroutines"
 // in KiB, KiB and a count.

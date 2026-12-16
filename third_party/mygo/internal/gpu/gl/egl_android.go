@@ -3,8 +3,13 @@ package gl
 import (
 	"errors"
 	"fmt"
+	"runtime"
+	"strings"
+	"syscall"
 
 	"github.com/ebitengine/purego"
+
+	"github.com/egoist/mygo/internal/gpu"
 )
 
 // EGL's functions, which make the contexts of OpenGL ES and the surfaces
@@ -21,7 +26,13 @@ var (
 	eglDestroyContext      func(display, context uintptr) uint32
 	eglGetCurrentContext   func() uintptr
 	eglGetError            func() int32
-	eglSurfaceAttrib       func(display, surface uintptr, attribute, value int32) uint32
+	eglQuerySurface        func(display, surface uintptr, attribute int32, value *int32) uint32
+	eglQueryString         func(display uintptr, name int32) string
+
+	// Of extensions, which loadEGL leaves nil where the driver has none.
+	eglSetDamageRegion       func(display, surface uintptr, rects *int32, n int32) uint32
+	eglSwapBuffersWithDamage func(display, surface uintptr, rects *int32, n int32) uint32
+	eglGetProcAddress        func(name string) uintptr
 )
 
 const (
@@ -36,9 +47,8 @@ const (
 	eglAlphaSize      = 0x3021
 	eglContextVersion = 0x3098
 
-	eglSwapBehavior             = 0x3093
-	eglBufferPreserved          = 0x3094
-	eglSwapBehaviorPreservedBit = 0x0400
+	eglExtensions = 0x3055
+	eglBufferAge  = 0x313D
 )
 
 func loadEGL() error {
@@ -51,7 +61,7 @@ func loadEGL() error {
 		"eglCreateContext": &eglCreateContext, "eglCreateWindowSurface": &eglCreateWindowSurface,
 		"eglMakeCurrent": &eglMakeCurrent, "eglSwapBuffers": &eglSwapBuffers, "eglDestroySurface": &eglDestroySurface,
 		"eglDestroyContext": &eglDestroyContext, "eglGetCurrentContext": &eglGetCurrentContext, "eglGetError": &eglGetError,
-		"eglSurfaceAttrib": &eglSurfaceAttrib,
+		"eglGetProcAddress": &eglGetProcAddress, "eglQuerySurface": &eglQuerySurface, "eglQueryString": &eglQueryString,
 	} {
 		sym, err := purego.Dlsym(lib, name)
 		if err != nil || sym == 0 {
@@ -62,6 +72,16 @@ func loadEGL() error {
 	return nil
 }
 
+// proc loads the extension function name into f, if EGL has it.
+func proc(name string, f any) bool {
+	p := eglGetProcAddress(name)
+	if p == 0 {
+		return false
+	}
+	purego.RegisterFunc(f, p)
+	return true
+}
+
 // Window is a window's surface (an ANativeWindow) and the context of
 // OpenGL ES 3 that draws into it. The context, with the programs and
 // textures made in it, outlives the surface: Detach lets go of the
@@ -70,15 +90,22 @@ func loadEGL() error {
 // same configuration, rather than a new context whose programs compile
 // again (#2055).
 //
-// Where EGL keeps a window's buffer across a swap (EGL_BUFFER_PRESERVED),
-// Preserved tells so: a frame then need draw only what changed since the
-// last (gl.Renderer.Partial), as a focus moving on a TV's remote, where a
-// GPU of a TV box takes tens of milliseconds to draw a whole screen.
+// Android shows a surface's buffers in turn, two or three of them, and
+// tells how many frames ago the one to draw into was drawn (BufferAge):
+// with Ages, a frame need draw only what changed since (gl.Renderer.
+// BufferAge), as the system's own views do. Redraws then has a tile-based
+// GPU load only the tiles the frame draws in, and Swap has the system
+// compose only what changed, where the driver can.
 type Window struct {
 	display, config, context, surface uintptr
-	preservable                       bool
-	// Preserved is whether the surface keeps its buffer across a swap.
-	Preserved bool
+	// Ages is whether BufferAge tells.
+	Ages bool
+	// partial and damage are whether the driver has EGL_KHR_partial_update
+	// and EGL_KHR_swap_buffers_with_damage.
+	partial, damage bool
+	// surfaceless is whether EGL has contexts with no surface.
+	surfaceless bool
+	rects       []int32
 }
 
 // NewWindow makes a context and a surface for an ANativeWindow, the
@@ -94,18 +121,18 @@ func NewWindow(native uintptr) (*Window, error) {
 	if w.display == 0 || eglInitialize(w.display, nil, nil) == 0 {
 		return nil, fmt.Errorf("gl: EGL has no display (%#x)", eglGetError())
 	}
-	// A configuration whose window surfaces can keep their buffer across
-	// a swap, else any.
-	attribs := []int32{eglRenderableType, eglOpenGLES3Bit, eglSurfaceType, eglWindowBit | eglSwapBehaviorPreservedBit,
+	extensions := " " + eglQueryString(w.display, eglExtensions) + " "
+	has := func(name string) bool { return strings.Contains(extensions, " "+name+" ") }
+	w.partial = has("EGL_KHR_partial_update") && proc("eglSetDamageRegionKHR", &eglSetDamageRegion)
+	w.damage = has("EGL_KHR_swap_buffers_with_damage") && proc("eglSwapBuffersWithDamageKHR", &eglSwapBuffersWithDamage) ||
+		has("EGL_EXT_swap_buffers_with_damage") && proc("eglSwapBuffersWithDamageEXT", &eglSwapBuffersWithDamage)
+	w.surfaceless = has("EGL_KHR_surfaceless_context")
+	w.Ages = has("EGL_EXT_buffer_age") || has("EGL_KHR_partial_update")
+	attribs := []int32{eglRenderableType, eglOpenGLES3Bit, eglSurfaceType, eglWindowBit,
 		eglRedSize, 8, eglGreenSize, 8, eglBlueSize, 8, eglAlphaSize, 8, eglNone}
 	var n int32
-	w.preservable = true
 	if eglChooseConfig(w.display, &attribs[0], &w.config, 1, &n) == 0 || n == 0 {
-		w.preservable = false
-		attribs[3] = eglWindowBit
-		if eglChooseConfig(w.display, &attribs[0], &w.config, 1, &n) == 0 || n == 0 {
-			return nil, fmt.Errorf("gl: EGL has no configuration of OpenGL ES 3 (%#x)", eglGetError())
-		}
+		return nil, fmt.Errorf("gl: EGL has no configuration of OpenGL ES 3 (%#x)", eglGetError())
 	}
 	ctxAttribs := []int32{eglContextVersion, 3, eglNone}
 	if w.context = eglCreateContext(w.display, w.config, 0, &ctxAttribs[0]); w.context == 0 {
@@ -138,7 +165,6 @@ func (w *Window) Attach(native uintptr) error {
 		w.Detach()
 		return err
 	}
-	w.Preserved = w.preservable && !noPartial && eglSurfaceAttrib(w.display, w.surface, eglSwapBehavior, eglBufferPreserved) != 0
 	return nil
 }
 
@@ -153,7 +179,6 @@ func (w *Window) Detach() {
 		eglDestroySurface(w.display, w.surface)
 		w.surface = 0
 	}
-	w.Preserved = false
 }
 
 // MakeCurrent makes the window's context current on this thread, drawing
@@ -163,9 +188,71 @@ func (w *Window) MakeCurrent() bool {
 	return eglMakeCurrent(w.display, w.surface, w.surface, w.context) != 0
 }
 
-// Swap shows the frame drawn into the surface.
-func (w *Window) Swap() error {
-	if eglSwapBuffers(w.display, w.surface) == 0 {
+// Background calls run on a thread of its own, at a low priority, in a
+// context that shares the objects of the window's, or returns false where
+// EGL makes none without a surface.
+func (w *Window) Background(run func()) bool {
+	if !w.surfaceless {
+		return false
+	}
+	attribs := []int32{eglContextVersion, 3, eglNone}
+	display, context := w.display, eglCreateContext(w.display, w.config, w.context, &attribs[0])
+	if context == 0 {
+		return false
+	}
+	started := make(chan bool)
+	go func() {
+		runtime.LockOSThread() // for good: the thread ends with this goroutine
+		syscall.Setpriority(syscall.PRIO_PROCESS, syscall.Gettid(), 10)
+		defer eglDestroyContext(display, context)
+		ok := eglMakeCurrent(display, 0, 0, context) != 0
+		if started <- ok; !ok {
+			return
+		}
+		defer eglMakeCurrent(display, 0, 0, 0)
+		run()
+	}()
+	return <-started
+}
+
+// BufferAge is how many frames ago the buffer the next frame draws into was
+// drawn, or 0 when that is unknown.
+func (w *Window) BufferAge() int {
+	var age int32
+	if w.Ages && eglQuerySurface(w.display, w.surface, eglBufferAge, &age) != 0 {
+		return int(age)
+	}
+	return 0
+}
+
+// Redraws tells the driver that the frame, height pixels high, draws in
+// part alone: after BufferAge, before the frame draws anything.
+func (w *Window) Redraws(part []gpu.Scissor, height int) {
+	if w.partial && w.rectsOf(part, height) {
+		eglSetDamageRegion(w.display, w.surface, &w.rects[0], int32(len(part)))
+	}
+}
+
+// rectsOf puts part in w.rects as EGL has rectangles, from the bottom
+// left; false for none.
+func (w *Window) rectsOf(part []gpu.Scissor, height int) bool {
+	w.rects = w.rects[:0]
+	for _, r := range part {
+		w.rects = append(w.rects, r.Left, int32(height)-r.Bottom, r.Right-r.Left, r.Bottom-r.Top)
+	}
+	return len(w.rects) > 0
+}
+
+// Swap shows the frame drawn into the surface, height pixels high, which
+// changed the rectangles changed of the last, or any of it for none.
+func (w *Window) Swap(changed []gpu.Scissor, height int) error {
+	ok := uint32(0)
+	if w.damage && w.rectsOf(changed, height) {
+		ok = eglSwapBuffersWithDamage(w.display, w.surface, &w.rects[0], int32(len(changed)))
+	} else {
+		ok = eglSwapBuffers(w.display, w.surface)
+	}
+	if ok == 0 {
 		return fmt.Errorf("gl: EGL cannot show the frame (%#x)", eglGetError())
 	}
 	return nil

@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -99,5 +100,34 @@ func TestUse(t *testing.T) {
 	}
 	if _, err := routes.ParseRule("", "geosite:netflix", ""); err != nil {
 		t.Error(err)
+	}
+}
+
+// TestListsStreamsLargeFileWithoutFullRead ensures Lists seeks past large
+// domain payloads rather than reading the entire .dat file into heap.
+func TestListsStreamsLargeFileWithoutFullRead(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, SiteFile)
+	bigPayload := make([]byte, 2<<20) // 2 MiB per entry
+	var raw []byte
+	for _, c := range []string{"ALPHA", "BETA", "GAMMA", "DELTA", "EPSILON"} {
+		raw = append(raw, field(1, cat(field(1, c), field(2, bigPayload)))...)
+	}
+	if err := os.WriteFile(path, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var m0, m1 runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&m0)
+	got, err := Lists(path)
+	runtime.ReadMemStats(&m1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, []string{"alpha", "beta", "delta", "epsilon", "gamma"}) {
+		t.Fatalf("got %v", got)
+	}
+	if alloc := m1.TotalAlloc - m0.TotalAlloc; alloc > 256<<10 {
+		t.Fatalf("Lists on 10 MiB file allocated %d bytes, want <= 256 KiB", alloc)
 	}
 }

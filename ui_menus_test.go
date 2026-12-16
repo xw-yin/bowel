@@ -12,7 +12,9 @@ import (
 // openMenu clicks button, whose menu then shows.
 func openMenu(t *testing.T, tt *ui.Tester, button string) {
 	t.Helper()
-	if err := tt.Click(button); err != nil {
+	if a, ok := tt.AccessByRole(ui.RoleMenuButton, button); ok && a.Bounds.W > 0 {
+		tt.ClickAt(ui.Point{X: a.Bounds.X + a.Bounds.W/2, Y: a.Bounds.Y + a.Bounds.H/2})
+	} else if err := tt.Click(button); err != nil {
 		t.Fatalf("no %q: %v: %q", button, err, tt.Texts())
 	}
 	tt.Frame()

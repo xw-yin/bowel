@@ -55,8 +55,8 @@ func TestSkinLinkDownloadAndUse(t *testing.T) {
 	t.Cleanup(func() { skinpack.Unregister("blueprint-pro") })
 	defer func(s *skingallery.Store) { skinStoreP = s }(skinStoreP)
 	skinStoreP = st
-	skinGal = skinGalleryUI{}
-	defer func() { skinGal = skinGalleryUI{} }()
+	skinGal = newSkinGallery()
+	defer func() { skinGal = newSkinGallery() }()
 	updates := make(chan func(), 32)
 	defer func(f func(*UI, func())) { galleryUpdate = f }(galleryUpdate)
 	galleryUpdate = func(_ *UI, fn func()) { updates <- fn }
@@ -64,13 +64,13 @@ func TestSkinLinkDownloadAndUse(t *testing.T) {
 	i18n.Set("zh")
 
 	u := fixtureUI()
-	u.snap.Settings = settings.Defaults.Clone()
-	u.set.section = "about"
+	u.editSnap(func(s *Snapshot) { s.Settings = settings.Defaults.Clone() })
+	u.set.section.Set("about")
 	u.openSkinLink("blueprint-pro")
-	if u.set.section != "look" || u.set.opened != 1 || !skinGal.open || skinGal.focus != "blueprint-pro" {
+	if u.set.section.Peek() != "look" || u.set.opened != 1 || !skinGal.open.Peek() || skinGal.st.Peek().focus != "blueprint-pro" {
 		t.Fatalf("the link didn't open the gallery on its skin: section %q, opened %d, %+v", u.set.section, u.set.opened, skinGal)
 	}
-	tt := ui.NewTesterWith(u.settingsView, 900, 1180, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt := ui.NewTesterWith(u.settingsView, 900, 1180, ui.TesterOptions{ReduceMotion: true})
 	tt.Advance(time.Second)
 	pump := func(what string, want func() bool) {
 		t.Helper()
@@ -87,9 +87,9 @@ func TestSkinLinkDownloadAndUse(t *testing.T) {
 		tt.Frame()
 		tt.Advance(300 * time.Millisecond)
 	}
-	pump("the index", func() bool { return skinGal.idx != nil || skinGal.err != "" })
-	if skinGal.err != "" {
-		t.Fatal(skinGal.err)
+	pump("the index", func() bool { return skinGal.st.Peek().idx != nil || skinGal.st.Peek().err != "" })
+	if skinGal.st.Peek().err != "" {
+		t.Fatal(skinGal.st.Peek().err)
 	}
 	for _, want := range []string{"一个链接要打开这款皮肤：", "蓝图 Pro", "下载并使用", "显示全部皮肤"} {
 		if !tt.HasText(want) {
@@ -106,7 +106,7 @@ func TestSkinLinkDownloadAndUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	pump("the download", func() bool { return skinGal.busy["blueprint-pro"] == "" })
+	pump("the download", func() bool { return skinGal.st.Peek().busy["blueprint-pro"] == "" })
 	if got := st.Installed(); len(got) != 1 || got[0].ID != "blueprint-pro" {
 		t.Fatalf("installed %+v; toasts %q", got, u.set.toasts)
 	}
@@ -122,9 +122,10 @@ func TestSkinLinkDownloadAndUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if skinGal.focus != "" || !tt.HasText("夜樱") {
-		t.Errorf("显示全部 didn't show the gallery: focus %q, %q", skinGal.focus, tt.Texts())
+	if skinGal.st.Peek().focus != "" || !tt.HasText("夜樱") {
+		t.Errorf("显示全部 didn't show the gallery: focus %q, %q", skinGal.st.Peek().focus, tt.Texts())
 	}
+	noUntracked(t, tt)
 }
 
 // A link to a skin the gallery doesn't have says so; one with no skin
@@ -137,7 +138,7 @@ func TestSkinLinkUnknown(t *testing.T) {
 		AppVersion: "0.5.0", Builtin: settings.Skins, Schema: schema, Registry: &packRegistry{}}
 	defer func(s *skingallery.Store) { skinStoreP = s }(skinStoreP)
 	skinStoreP = st
-	defer func() { skinGal = skinGalleryUI{} }()
+	defer func() { skinGal = newSkinGallery() }()
 	updates := make(chan func(), 8)
 	defer func(f func(*UI, func())) { galleryUpdate = f }(galleryUpdate)
 	galleryUpdate = func(_ *UI, fn func()) { updates <- fn }
@@ -145,11 +146,11 @@ func TestSkinLinkUnknown(t *testing.T) {
 	i18n.Set("zh")
 
 	for _, id := range []string{"no-such-skin", ""} {
-		skinGal = skinGalleryUI{}
+		skinGal = newSkinGallery()
 		u := fixtureUI()
-		u.snap.Settings = settings.Defaults.Clone()
+		u.editSnap(func(s *Snapshot) { s.Settings = settings.Defaults.Clone() })
 		u.openSkinLink(id)
-		tt := ui.NewTesterWith(u.settingsView, 900, 1180, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+		tt := ui.NewTesterWith(u.settingsView, 900, 1180, ui.TesterOptions{ReduceMotion: true})
 		select {
 		case fn := <-updates:
 			fn()
@@ -168,5 +169,67 @@ func TestSkinLinkUnknown(t *testing.T) {
 		if !tt.HasText(want) || !tt.HasText("显示全部皮肤") {
 			t.Errorf("link %q: no %q: %q", id, want, tt.Texts())
 		}
+		noUntracked(t, tt)
 	}
+}
+
+// The gallery as a link opens it, on its own: the one skin with 下载并使用,
+// following the skin in use; 显示全部皮肤 goes back to every pack; a skin
+// the gallery hasn't is said.
+func TestSkinLinkFocusParts(t *testing.T) {
+	g := newTestGallery(t, []testPack{
+		{id: "blueprint-pro", version: "2.0.1", minApp: "0.4.0", accent: "#3B7BFF",
+			names: map[string]any{"zh": "蓝图 Pro", "en": "Blueprint Pro"}, notes: map[string]any{"en": "x"}, tags: []any{}},
+		{id: "sakura-night", version: "1.2.0", minApp: "0.4.0", accent: "#E85D8E",
+			names: map[string]any{"zh": "夜樱", "en": "Night Sakura"}, notes: map[string]any{"en": "x"}, tags: []any{}},
+	})
+	schema, _ := skingallery.CompileSchema(skinfiles.Schema)
+	st := &skingallery.Store{Dir: filepath.Join(g.root, "config", "skins"), IndexURL: g.srv.URL + "/skins/index.json", PublicKey: g.pub,
+		AppVersion: "0.5.0", Builtin: settings.Skins, Schema: schema, Registry: &packRegistry{}}
+	u, tt, pump := galleryParts(t, st)
+	skinGal.update(func(s *skinGalleryState) { s.focus = "blueprint-pro" })
+	openGallery(u, tt, st)
+	pump("the index", func() bool { return skinGal.st.Peek().idx != nil })
+	for _, want := range []string{"一个链接要打开这款皮肤：", "蓝图 Pro", "下载并使用", "显示全部皮肤"} {
+		if !tt.HasText(want) {
+			t.Errorf("the linked skin's view lacks %q: %q", want, tt.Texts())
+		}
+	}
+	if tt.HasText("夜樱") || slices.Contains(tt.Texts(), "下载") {
+		t.Errorf("the linked view shows other skins or the card's own 下载: %q", tt.Texts())
+	}
+	if len(st.Installed()) != 0 {
+		t.Fatal("something downloaded before 下载并使用")
+	}
+	shot(t, tt, "skin-link-focus")
+	// Downloaded, and then put on: the view follows both.
+	u.installSkin(st, skinGal.st.Peek().idx.Packs[0], false)
+	tt.Frame()
+	if !tt.HasText("正在下载…") {
+		t.Errorf("no 正在下载…: %q", tt.Texts())
+	}
+	pump("the download", func() bool { return skinGal.st.Peek().busy["blueprint-pro"] == "" })
+	u.editSnap(func(s *Snapshot) { s.Settings.Skin = "blueprint-pro" })
+	tt.Advance(time.Second)
+	if !tt.HasText("你正在用这款皮肤。") || tt.HasText("下载并使用") {
+		t.Errorf("no 你正在用这款皮肤。 once it's on: %q", tt.Texts())
+	}
+	if err := tt.Click("显示全部皮肤"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if skinGal.st.Peek().focus != "" || !tt.HasText("夜樱") {
+		t.Errorf("显示全部 didn't show the gallery: focus %q, %q", skinGal.st.Peek().focus, tt.Texts())
+	}
+	// Closed, the link's skin is forgotten; a link to one the gallery
+	// hasn't says so.
+	skinGal.open.Set(false)
+	tt.Frame()
+	skinGal.update(func(s *skinGalleryState) { s.focus = "no-such-skin" })
+	skinGal.open.Set(true)
+	tt.Advance(time.Second)
+	if !tt.HasText("皮肤库里没有「no-such-skin」这款皮肤。") || !tt.HasText("显示全部皮肤") {
+		t.Errorf("an unknown skin isn't said: %q", tt.Texts())
+	}
+	noUntracked(t, tt)
 }

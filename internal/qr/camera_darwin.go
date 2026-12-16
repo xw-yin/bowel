@@ -1,3 +1,5 @@
+//go:build !ios
+
 package qr
 
 // The camera, through AVFoundation, called with purego (no cgo): an

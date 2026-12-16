@@ -39,6 +39,10 @@ const flutterOldRules = "user-rules.json"
 // migrateFlutter brings the Flutter app's data to data, the first time this
 // app runs on a phone that had it.
 func migrateFlutter(data string) {
+	if onIOS {
+		migrateFlutterIOS(data)
+		return
+	}
 	if !onAndroid {
 		return
 	}
@@ -53,6 +57,96 @@ func migrateFlutter(data string) {
 	if err := moveFlutterSkins(filepath.Join(files, "skins"), filepath.Join(data, "skins")); err != nil {
 		log.Println("android: moving the Flutter app's skins:", err)
 	}
+}
+
+// On iOS this app replaces the Flutter one as an update too: the same
+// bundle and App Group, whose folder was the Flutter app's bridge's and is
+// this app's data folder (app_ios.go), so the settings, statistics and
+// places are read where they are, and storeDir moves the providers and
+// rule sets. Three things are not where this app looks:
+//   - the core's own files. The Flutter app's tunnel had its core's home at
+//     the group's root; this app's has it in core/, as everywhere.
+//   - the choices the Flutter app kept in UserDefaults (bowel.prefs: the
+//     look, 断线后自动接管), which are the settings' here.
+//   - the gallery's skins, in the app's own Application Support, not the
+//     group's.
+
+// flutterIOS is what only iOS's own code knows of the Flutter app's
+// (app_ios.go sets it): the app's own Application Support, and its
+// UserDefaults' bowel.prefs, read and then forgotten.
+var flutterIOS struct {
+	appSupport string
+	prefs      func() map[string]string
+	forget     func()
+}
+
+// flutterStale is what the Flutter app's bridge and tunnel left at the
+// group's root for a core that no longer runs there: its config, its
+// controller's socket and the tunnel's descriptor.
+var flutterStale = []string{"config.yaml", "c.sock", "tun.fd"}
+
+// migrateFlutterIOS is migrateFlutter on iOS. The choices are forgotten
+// only once the settings have them: a run cut short takes them again.
+func migrateFlutterIOS(data string) {
+	var prefs map[string]string
+	if flutterIOS.prefs != nil {
+		prefs = flutterIOS.prefs()
+	}
+	took, err := moveFlutterIOS(data, flutterIOS.appSupport, prefs)
+	if err != nil {
+		log.Println("ios: moving the Flutter app's data:", err)
+	}
+	if took {
+		log.Println("ios: took the Flutter app's choices into the settings")
+		if flutterIOS.forget != nil {
+			flutterIOS.forget()
+		}
+	}
+}
+
+// moveFlutterIOS brings to data, the App Group's folder, what the Flutter
+// app kept elsewhere on an iPhone: the core's files from data's root into
+// data/core, the gallery's skins from appSupport, and prefs into the
+// settings, which it reports having taken. What this app has already
+// stays this app's. With nothing of the Flutter app's there, it does
+// nothing, each time it runs.
+func moveFlutterIOS(data, appSupport string, prefs map[string]string) (bool, error) {
+	var errs []error
+	coreDir := filepath.Join(data, "core")
+	for _, name := range flutterData["core"] {
+		from, dst := filepath.Join(data, name), filepath.Join(coreDir, name)
+		if _, err := os.Lstat(from); err != nil {
+			continue
+		}
+		if _, err := os.Lstat(dst); err == nil {
+			continue // this app's own, made before
+		}
+		if err := os.MkdirAll(coreDir, 0o700); err != nil {
+			return false, err
+		}
+		if err := os.Rename(from, dst); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	for _, name := range flutterStale {
+		_ = os.Remove(filepath.Join(data, name))
+	}
+	if appSupport != "" {
+		if err := moveFlutterSkins(filepath.Join(appSupport, "skins"), filepath.Join(data, "skins")); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if len(prefs) == 0 {
+		return false, errors.Join(errs...)
+	}
+	st, err := settings.Open(data)
+	if err != nil {
+		return false, errors.Join(append(errs, err)...)
+	}
+	if _, err := st.Update(func(s *settings.Settings) { flutterPrefs{values: prefs}.applyLook(s) }); err != nil {
+		return false, errors.Join(append(errs, err)...)
+	}
+	return true, errors.Join(errs...)
 }
 
 // moveFlutterSkins moves the packs the Flutter app's gallery unpacked into

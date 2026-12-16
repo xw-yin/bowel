@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1510,5 +1511,48 @@ func TestGPUSourceFallsBackToPixels(t *testing.T) {
 	img.Changed()
 	if r, b := center(); r < 200 || b > 50 {
 		t.Fatalf("the pixels draw red %d blue %d, not red", r, b)
+	}
+}
+
+// TestImageLargerThanTextures draws an image taller than the device's
+// textures can be, which Metal aborted the process on (#3343), and one
+// taller than a limit lowered as the image changes.
+func TestImageLargerThanTextures(t *testing.T) {
+	r, err := newRenderer()
+	if err != nil {
+		unavailable(t, err)
+	}
+	defer r.Release()
+	render := func(s *scene.Scene) []byte {
+		pix, err := r.renderOffscreen(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pix
+	}
+	gputest.LargeImage(t, r.maxTexture+2, render)
+	limit := r.maxTexture
+	defer func() { r.maxTexture = limit }()
+	r.maxTexture = 16
+	gputest.LargeImage(t, 64, render)
+}
+
+// TestCanSpecialize: an iPhone's GPU is of the Apple families and not of
+// Mac2, and draws with the pipelines of the classes as a Mac's does; an
+// Intel GPU older than Mac2 does not.
+func TestCanSpecialize(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		families []uintptr
+		want     bool
+	}{
+		{"Apple silicon Mac", []uintptr{1001, 1004, 1007, gpuFamilyMac2}, true},
+		{"Intel Mac of Mac2", []uintptr{gpuFamilyMac2}, true},
+		{"iPhone 14 Pro", []uintptr{1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008}, true},
+		{"Haswell", nil, false},
+	} {
+		if got := canSpecialize(func(f uintptr) bool { return slices.Contains(c.families, f) }); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
 	}
 }

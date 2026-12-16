@@ -7,6 +7,7 @@ package geodata
 import (
 	"encoding/binary"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -67,11 +68,12 @@ func Lists(path string) ([]string, error) {
 	if ok && c.size == fi.Size() && c.mod.Equal(fi.ModTime()) {
 		return c.names, nil
 	}
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
-	names, err := parse(data)
+	defer f.Close()
+	names, err := parseStream(f, fi.Size())
 	if err != nil {
 		return nil, err
 	}
@@ -83,89 +85,194 @@ func Lists(path string) ([]string, error) {
 
 var errFormat = errors.New("geodata: not a GeoSite or GeoIP file")
 
-// parse reads the names out of a GeoSiteList or a GeoIPList, which are
-// protocol buffers of the same shape: entries (field 1), each with its
-// name first (field 1, country_code) and then its domains or ranges, which
-// are skipped.
-func parse(data []byte) ([]string, error) {
+// streamReader scans a GeoSite/GeoIP protobuf file with a small fixed buffer
+// and seeks past domain/CIDR payloads instead of reading tens of megabytes
+// into memory at startup.
+type streamReader struct {
+	rs   io.ReadSeeker
+	size int64
+	pos  int64 // logical offset of next unread byte
+	buf  [4096]byte
+	i, n int
+}
+
+func (r *streamReader) readByte() (byte, error) {
+	if r.i >= r.n {
+		if r.pos >= r.size {
+			return 0, io.EOF
+		}
+		n, err := r.rs.Read(r.buf[:])
+		if n == 0 {
+			if err == nil {
+				err = io.EOF
+			}
+			return 0, err
+		}
+		r.i, r.n = 0, n
+	}
+	b := r.buf[r.i]
+	r.i++
+	r.pos++
+	return b, nil
+}
+
+func (r *streamReader) uvarint(limit int64) (uint64, error) {
+	var x uint64
+	var s uint
+	for i := 0; i < binary.MaxVarintLen64; i++ {
+		if r.pos >= limit {
+			return 0, errFormat
+		}
+		b, err := r.readByte()
+		if err != nil {
+			return 0, errFormat
+		}
+		if b < 0x80 {
+			if i == binary.MaxVarintLen64-1 && b > 1 {
+				return 0, errFormat
+			}
+			return x | uint64(b)<<s, nil
+		}
+		x |= uint64(b&0x7f) << s
+		s += 7
+	}
+	return 0, errFormat
+}
+
+func (r *streamReader) skipTo(target int64) error {
+	if target < r.pos || target > r.size {
+		return errFormat
+	}
+	d := target - r.pos
+	if d == 0 {
+		return nil
+	}
+	if d <= int64(r.n-r.i) {
+		r.i += int(d)
+		r.pos = target
+		return nil
+	}
+	if _, err := r.rs.Seek(target, io.SeekStart); err != nil {
+		return err
+	}
+	r.i, r.n, r.pos = 0, 0, target
+	return nil
+}
+
+func (r *streamReader) skipWire(wire int, limit int64) error {
+	switch wire {
+	case 0:
+		_, err := r.uvarint(limit)
+		return err
+	case 1:
+		if r.pos+8 > limit {
+			return errFormat
+		}
+		return r.skipTo(r.pos + 8)
+	case 5:
+		if r.pos+4 > limit {
+			return errFormat
+		}
+		return r.skipTo(r.pos + 4)
+	}
+	return errFormat
+}
+
+func (r *streamReader) readString(n int64) (string, error) {
+	if n < 0 || r.pos+n > r.size {
+		return "", errFormat
+	}
+	out := make([]byte, n)
+	got := int64(0)
+	for got < n {
+		if r.i < r.n {
+			k := copy(out[got:], r.buf[r.i:r.n])
+			r.i += k
+			r.pos += int64(k)
+			got += int64(k)
+			continue
+		}
+		k, err := r.rs.Read(out[got:])
+		r.pos += int64(k)
+		got += int64(k)
+		if err != nil {
+			if got == n && errors.Is(err, io.EOF) {
+				break
+			}
+			return "", errFormat
+		}
+		if k == 0 {
+			return "", errFormat
+		}
+	}
+	return string(out), nil
+}
+
+// parseStream reads the names out of a GeoSiteList or a GeoIPList without
+// buffering the whole file in memory: entries (field 1), each with its name
+// first (field 1, country_code) and then its domains or ranges, which are
+// sought past.
+func parseStream(rs io.ReadSeeker, size int64) ([]string, error) {
+	r := &streamReader{rs: rs, size: size}
 	var names []string
-	for len(data) > 0 {
-		field, wire, n := tag(data)
-		if n <= 0 {
+	for r.pos < size {
+		v, err := r.uvarint(size)
+		if err != nil {
 			return nil, errFormat
 		}
-		data = data[n:]
+		field, wire := v>>3, int(v&7)
 		if wire != 2 {
-			if n = skip(data, wire); n < 0 {
+			if err := r.skipWire(wire, size); err != nil {
 				return nil, errFormat
 			}
-			data = data[n:]
 			continue
 		}
-		size, n := binary.Uvarint(data)
-		if n <= 0 || size > uint64(len(data)-n) {
+		n, err := r.uvarint(size)
+		if err != nil || n > uint64(size-r.pos) {
 			return nil, errFormat
 		}
-		entry := data[n : n+int(size)]
-		data = data[n+int(size):]
-		if field != 1 {
-			continue
+		entryEnd := r.pos + int64(n)
+		if field == 1 {
+			name, ok, err := entryName(r, entryEnd)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				names = append(names, strings.ToLower(name))
+			}
 		}
-		if name, ok := nameOf(entry); ok {
-			names = append(names, strings.ToLower(name))
+		if err := r.skipTo(entryEnd); err != nil {
+			return nil, errFormat
 		}
 	}
 	slices.Sort(names)
 	return slices.Compact(names), nil
 }
 
-// nameOf is an entry's field 1.
-func nameOf(entry []byte) (string, bool) {
-	for len(entry) > 0 {
-		field, wire, n := tag(entry)
-		if n <= 0 {
-			return "", false
+func entryName(r *streamReader, limit int64) (string, bool, error) {
+	for r.pos < limit {
+		v, err := r.uvarint(limit)
+		if err != nil {
+			return "", false, errFormat
 		}
-		entry = entry[n:]
+		field, wire := v>>3, int(v&7)
 		if wire != 2 {
-			if n = skip(entry, wire); n < 0 {
-				return "", false
+			if err := r.skipWire(wire, limit); err != nil {
+				return "", false, errFormat
 			}
-			entry = entry[n:]
 			continue
 		}
-		size, n := binary.Uvarint(entry)
-		if n <= 0 || size > uint64(len(entry)-n) {
-			return "", false
+		n, err := r.uvarint(limit)
+		if err != nil || n > uint64(limit-r.pos) {
+			return "", false, errFormat
 		}
 		if field == 1 {
-			return string(entry[n : n+int(size)]), true
+			s, err := r.readString(int64(n))
+			return s, err == nil, err
 		}
-		entry = entry[n+int(size):]
-	}
-	return "", false
-}
-
-func tag(b []byte) (field uint64, wire int, n int) {
-	v, n := binary.Uvarint(b)
-	return v >> 3, int(v & 7), n
-}
-
-// skip is the length of a value of wire type wire other than 2, or -1.
-func skip(b []byte, wire int) int {
-	switch wire {
-	case 0:
-		if _, n := binary.Uvarint(b); n > 0 {
-			return n
-		}
-	case 1:
-		if len(b) >= 8 {
-			return 8
-		}
-	case 5:
-		if len(b) >= 4 {
-			return 4
+		if err := r.skipTo(r.pos + int64(n)); err != nil {
+			return "", false, errFormat
 		}
 	}
-	return -1
+	return "", false, nil
 }

@@ -23,9 +23,17 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES"/>
             </intent-filter>
         </activity>
+        <!-- The VPN and the core, the tile and the boot receiver run in a
+             process of their own, with no Go and no window: when Android or a
+             phone's cleaner ends the large main process, traffic keeps
+             flowing. They reach the main one through LinkService (Link.kt). -->
+        <service
+            android:name="com.github.oboo.moho.internal.droidvpn.LinkService"
+            android:exported="false"/>
         <service
             android:name="com.github.oboo.moho.internal.droidvpn.TunService"
             android:exported="false"
+            android:process=":vpn"
             android:foregroundServiceType="specialUse"
             android:permission="android.permission.BIND_VPN_SERVICE">
             <intent-filter>
@@ -37,7 +45,8 @@
         </service>
         <receiver
             android:name="com.github.oboo.moho.internal.droidvpn.BootReceiver"
-            android:exported="true">
+            android:exported="true"
+            android:process=":vpn">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED"/>
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
@@ -48,6 +57,7 @@
         <service
             android:name="com.oboo.bowel.BowelTileService"
             android:exported="true"
+            android:process=":vpn"
             android:icon="@drawable/ic_stat_bowel"
             android:label="Bowel"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">

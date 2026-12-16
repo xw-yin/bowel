@@ -332,3 +332,44 @@ func (a *App) tryTarget(r routes.Route, url string) error {
 	}
 	return nil
 }
+
+// testSite tests, now, site url through each of nodes: which of them can
+// open a site of group routeID's, not only its main target.
+func (a *App) testSite(ctx context.Context, routeID, url string, nodes []string) error {
+	if _, err := a.core.Client(); err != nil {
+		return err
+	}
+	done := a.begin("site:" + routeID)
+	defer done()
+	ctx, cancel := context.WithTimeout(ctx, testWait)
+	defer cancel()
+	list := make([]speed.Target, 0, len(nodes))
+	for _, n := range nodes {
+		list = append(list, speed.Target{Node: n, URL: url})
+	}
+	a.tests.Now(ctx, list)
+	a.readTests()
+	if ctx.Err() != nil {
+		return errors.New(i18n.T("还没有测完，其余的结果会陆续出来", "Not all tested yet; the rest of the results will follow"))
+	}
+	return nil
+}
+
+// siteTests are the last tests of site url through each node.
+func (a *App) siteTests(url string) map[string]NodeTest {
+	a.mu.Lock()
+	px := a.proxies
+	a.mu.Unlock()
+	s := a.settings.Get()
+	stale, now := speed.StaleAfter(s.HealthInterval, s.URLTestInterval), time.Now()
+	out := map[string]NodeTest{}
+	for name, node := range px {
+		if providerOf(name) == "" {
+			continue
+		}
+		if t := nodeTest(&a.refused, name, url, node, stale, now); t.Tested {
+			out[name] = t
+		}
+	}
+	return out
+}

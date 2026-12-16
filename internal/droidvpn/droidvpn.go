@@ -16,13 +16,21 @@ type VPN interface {
 	// Prepare asks the user to let the app be the VPN, when it is not yet:
 	// the system's dialog. It reports whether the app may be.
 	Prepare() (bool, error)
-	// Open starts the VPN service in the foreground and brings its TUN
-	// device up, returning the device's descriptor, which is the caller's
-	// to close. The service runs until Close, or the user disconnects it.
-	Open(o Options) (int64, error)
-	// Shut takes the VPN down and stops the service. (Not Close: a native
+	// Start starts the VPN service, which brings its TUN device up and runs
+	// c with the device as fd 3, and returns the core's pid. Both are in a
+	// process of their own, and outlive this one when Android ends it: the
+	// core is then taken over by its pid. The VPN lasts as long as the core.
+	Start(o Options, c Core) (int64, error)
+	// Await waits until the core pid has ended, and says how it did ("exit
+	// status 2"), "" when not known. pid is one Start returned, in this run
+	// of the app or in one before.
+	Await(pid int64) string
+	// Shut ends the core and takes the VPN down. (Not Close: a native
 	// object's Close releases the object, and the app keeps this one.)
 	Shut() error
+	// StoppedAway reports whether the user turned the VPN off while this
+	// process was not there to be told, and forgets it.
+	StoppedAway() bool
 	// Up reports whether the VPN is up.
 	Up() bool
 
@@ -50,6 +58,9 @@ type VPN interface {
 	// Apps is the apps on the phone's launcher and on a TV's, which the
 	// VPN can leave out and rules can name, sorted by name.
 	Apps() ([]App, error)
+	// AppIcon is the icon of package pkg as a PNG of size by size pixels,
+	// empty when the app can't see pkg or its icon can't be drawn.
+	AppIcon(pkg string, size int) []byte
 	// CanSee reports whether the app can see package pkg: from Android 11
 	// only those with a launcher icon, and a rule for another never matches.
 	CanSee(pkg string) bool
@@ -89,6 +100,16 @@ type KeepAlive struct {
 	// background (Vendor, lower case), which OpenKeepAlive("autostart") opens.
 	Autostart bool
 	Vendor    string
+}
+
+// Core is the core the VPN service runs.
+type Core struct {
+	Bin  string
+	Args []string
+	Dir  string
+	Env  []string
+	// Log is the file that takes what it prints, emptied first.
+	Log string
 }
 
 // Options are what the TUN device is made with.

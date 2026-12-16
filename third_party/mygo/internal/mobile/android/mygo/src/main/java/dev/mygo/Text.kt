@@ -29,7 +29,13 @@ object Text {
     private val faces = HashMap<String, Typeface>()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG)
     private val bounds = Rect()
+    // What glyphs draw into, and their pixels: kept from one to the next, as
+    // a screen of new text is hundreds of them. The bitmap takes the shape
+    // of each glyph (reconfigure), so that clearing and copying it costs
+    // the glyph's size, not that of the largest drawn so far.
     private var bitmap: Bitmap? = null
+    private val canvas = Canvas()
+    private var pixels: ByteBuffer = ByteBuffer.allocate(64 * 64 * 4)
 
     private val systemMono: Typeface by lazy {
         if (isMonospaced(Typeface.MONOSPACE)) return@lazy Typeface.MONOSPACE
@@ -235,20 +241,23 @@ object Text {
         val h = bottom - top
         if (w <= 2 * pad || h <= 2 * pad || w > 2048 || h > 2048) return r
         var bm = bitmap
-        if (bm == null || bm.width < w || bm.height < h) {
+        if (bm == null || bm.allocationByteCount < w * h * 4) {
+            canvas.setBitmap(null)
             bm?.recycle()
-            bm = Bitmap.createBitmap(maxOf(w, bm?.width ?: 0, 64), maxOf(h, bm?.height ?: 0, 64), Bitmap.Config.ARGB_8888)
+            bm = Bitmap.createBitmap(maxOf(w, 64), maxOf(h, 64), Bitmap.Config.ARGB_8888)
             bitmap = bm
         }
-        bm!!.eraseColor(Color.TRANSPARENT)
-        val canvas = Canvas(bm)
+        bm!!.reconfigure(w, h, Bitmap.Config.ARGB_8888)
+        bm.eraseColor(Color.TRANSPARENT)
+        canvas.setBitmap(bm) // its matrix and clip anew
         canvas.translate((c.dx - left).toFloat(), (-top).toFloat())
         canvas.scale(s.toFloat(), s.toFloat())
         if (run) canvas.drawTextRun(t, start, end, 0, t.length, 0f, 0f, c.rtl, p) else canvas.drawText(t, 0f, 0f, p)
-        val buf = ByteBuffer.allocate(bm.byteCount)
-        bm.copyPixelsToBuffer(buf)
-        val px = buf.array()
-        val stride = bm.width * 4
+        if (pixels.capacity() < bm.byteCount) pixels = ByteBuffer.allocate(bm.byteCount)
+        pixels.clear()
+        bm.copyPixelsToBuffer(pixels)
+        val px = pixels.array()
+        val stride = bm.rowBytes
         // A run's box holds its whole word's room: only the columns it
         // inked are kept, with the pad around them.
         var x0 = 0
@@ -268,16 +277,22 @@ object Text {
         }
         // White text is as covered as it is opaque; other colors are an
         // emoji's.
+        val mask = ByteArray(w * h)
         var color = false
-        loop@ for (y in 0 until h) for (x in 0 until w) {
-            val i = y * stride + (x0 + x) * 4
-            val a = px[i + 3].toInt() and 0xff
-            if (a > 32) {
-                val far = { v: Int -> v < a - 24 }
-                if (far(px[i].toInt() and 0xff) || far(px[i + 1].toInt() and 0xff) || far(px[i + 2].toInt() and 0xff)) {
-                    color = true
-                    break@loop
+        var k = 0
+        loop@ for (y in 0 until h) {
+            var i = y * stride + x0 * 4
+            for (x in 0 until w) {
+                val a = px[i + 3].toInt() and 0xff
+                if (a > 32) {
+                    val far = a - 24
+                    if ((px[i].toInt() and 0xff) < far || (px[i + 1].toInt() and 0xff) < far || (px[i + 2].toInt() and 0xff) < far) {
+                        color = true
+                        break@loop
+                    }
                 }
+                mask[k++] = a.toByte()
+                i += 4
             }
         }
         r.left = left.toLong()
@@ -288,7 +303,7 @@ object Text {
         r.pixels = if (color) {
             ByteArray(w * h * 4).also { out -> for (y in 0 until h) System.arraycopy(px, y * stride + x0 * 4, out, y * w * 4, w * 4) }
         } else {
-            ByteArray(w * h) { k -> px[(k / w) * stride + (x0 + k % w) * 4 + 3] }
+            mask
         }
         return r
     }

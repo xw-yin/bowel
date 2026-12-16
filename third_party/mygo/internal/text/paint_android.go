@@ -1,6 +1,10 @@
 package text
 
 import (
+	"fmt"
+	"hash/fnv"
+	"os"
+	"path/filepath"
 	"unicode/utf16"
 
 	"github.com/egoist/mygo/internal/mobile"
@@ -10,6 +14,7 @@ import (
 func newEngine() engine {
 	e := &paintEngine{fonts: map[paintSpec]*Font{}}
 	e.clusterEngine.init(e)
+	go glyphsKept.ready()
 	return e
 }
 
@@ -93,6 +98,13 @@ func utf16Index(text []rune, i int) int {
 // the one before.
 func (e *paintEngine) pens(f *Font, text []rune, bounds []int, noKern bool) []float32 {
 	s := e.spec(f)
+	what := fmt.Appendf(nil, "pens %g %d %t %t %v", s.size, s.weight, s.italic, noKern, bounds)
+	return glyphsKept.pens(keptKey([]byte(s.family), []byte(string(text)), what, paintFonts.sums(s.family)), text, func() []float32 {
+		return measurePens(s, text, bounds, noKern)
+	})
+}
+
+func measurePens(s paintSpec, text []rune, bounds []int, noKern bool) []float32 {
 	adv := mobile.TextAdvances(s.family, float64(s.size), s.weight, s.italic, noKern, string(text), false)
 	if len(adv) == 0 {
 		return nil
@@ -136,16 +148,62 @@ func (e *paintEngine) glyph(f *Font, id uint32, scale, dx float32, _ Shade, _ bo
 		rs := []rune(text)
 		start, end = utf16Index(rs, run.start), utf16Index(rs, run.end)
 	}
-	r := mobile.DrawText(s.family, float64(s.size), s.weight, s.italic, text, float64(scale), float64(dx), start, end, run.rtl)
+	what := fmt.Appendf(nil, "%g %d %t %g %g %d %d %t", s.size, s.weight, s.italic, scale, dx, start, end, run.rtl)
+	return glyphsKept.glyph(keptKey([]byte(s.family), []byte(text), what, paintFonts.sums(s.family)), func() bitmap {
+		return drawPaint(s, text, scale, dx, start, end, run.rtl)
+	})
+}
+
+func drawPaint(s paintSpec, text string, scale, dx float32, start, end int, rtl bool) bitmap {
+	r := mobile.DrawText(s.family, float64(s.size), s.weight, s.italic, text, float64(scale), float64(dx), start, end, rtl)
 	if r.Width <= 0 || r.Height <= 0 {
 		return bitmap{}
 	}
 	return bitmap{left: r.Left, top: r.Top, w: r.Width, h: r.Height, pix: r.Pixels, color: r.Color}
 }
 
+// glyphsKept are the glyphs of every System's engine, the host being one.
+var glyphsKept = &keptGlyphs{path: keptPath, sign: paintSign}
+
+func keptPath() string {
+	dir, err := os.UserCacheDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "mygo-text", "glyphs")
+}
+
+// paintSign tells the system's fonts by how a few letters of them look:
+// those the user's choice of a font changes, and by the files of the
+// system's, which an update does.
+func paintSign() uint64 {
+	h := fnv.New64a()
+	for _, p := range []struct {
+		text   string
+		weight int
+	}{{"Rag8", 500}, {"骨国", 500}} {
+		b := drawPaint(paintSpec{size: 16, weight: p.weight}, p.text, 1, 0, 0, 0, false)
+		fmt.Fprint(h, b.left, b.top, b.w, b.h)
+		h.Write(b.pix)
+	}
+	files, _ := os.ReadDir("/system/fonts")
+	for _, f := range files {
+		if i, err := f.Info(); err == nil {
+			fmt.Fprint(h, f.Name(), i.Size(), i.ModTime().Unix())
+		}
+	}
+	return h.Sum64()
+}
+
 // textParams leaves coverage as Skia drew it, without subpixel
 // antialiasing, which Android's text has none of.
 func (e *paintEngine) textParams() (scene.TextParams, bool) { return scene.TextParams{}, false }
+
+// positions: a glyph at a whole pixel, as a TextView's Paint, without
+// SUBPIXEL_TEXT_FLAG, draws it. One bitmap a glyph, not one for each of
+// four places within a pixel, which text moving sideways (a page pushed
+// in) would have the host draw each.
+func (e *paintEngine) positions(*Font, float32, bool) (int, bool) { return 1, true }
 
 // maxTexts is how many glyphs, texts, the engine keeps before it has the
 // System let go of its fonts with them.
@@ -178,8 +236,13 @@ func (e *paintEngine) appFamilies() []FontFamily {
 // generic ones.
 func (e *paintEngine) systemFamilies() func() []FontFamily { return nil }
 
+// paintFonts are the fonts the engines registered with the host, whose
+// registry is the process's: a System New makes registers the app's fonts
+// again (takeAppFonts), which the host reads, and keeps, once.
+var paintFonts hostFonts
+
 func (e *paintEngine) register(data []byte, family string) error {
-	name, err := mobile.RegisterFont(data, family)
+	name, err := paintFonts.register(data, family, mobile.RegisterFont)
 	if err != nil {
 		return err
 	}
@@ -187,13 +250,6 @@ func (e *paintEngine) register(data []byte, family string) error {
 	clear(e.words)
 	return nil
 }
-
-// positions: Android's text stack draws a glyph at a whole pixel, as
-// Paint does without SUBPIXEL_TEXT_FLAG, which TextView does not set; one
-// bitmap a glyph, not one for each of four places within a pixel, which
-// text moving sideways (a page pushed in) would rasterize each, through a
-// call into the platform's text stack.
-func (e *paintEngine) positions(*Font, float32, bool) (int, bool) { return 1, true }
 
 // paintWeight sets text a step heavier than asked, up to bold (400 → 500,
 // 500 → 600, 600 → 700): on a phone's small, dense screen, at arm's length

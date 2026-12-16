@@ -193,7 +193,7 @@ func (a *App) tailnetApplied() {
 		a.core.Subscribe(func(line string) {
 			if tnet.take(line) {
 				if u := a.uiRef(); u != nil {
-					u.settingsUpdate(func() {})
+					u.settingsRedraw()
 				}
 			}
 		})
@@ -295,7 +295,7 @@ func (a *App) tailnetForget(id string) {
 	tnet.forget()
 	tailnetRemoveOthers(filepath.Join(a.core.Dir, core.TsnetStateDir), id)
 	if u := a.uiRef(); u != nil {
-		u.settingsUpdate(func() {})
+		u.settingsRedraw()
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 
 	"github.com/egoist/mygo"
@@ -23,15 +24,25 @@ import (
 // probes, and its requests (providers, rule sets, updates), which go by the
 // core's selfListener while the core runs. The VPN leaves the app out, so
 // without it they would go direct, where GitHub and the like are often out
-// of reach. The password is new each run: a core this run starts or
-// reloads is given it with the config.
+// of reach. The password is new each run: a core this run starts is given
+// it with the config. One that outlived the last run (platformTakeOver) has
+// its own, kept with its ports, so that its listeners stay as they are.
 func lockCore(a *App) {
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
 		panic(err) // no randomness: no lock worth having
 	}
 	l := droidLock{Pass: hex.EncodeToString(b)}
+	if core.Left(a.core.Dir) != 0 {
+		cfg, _ := os.ReadFile(a.core.ConfigPath())
+		if left, probe, ok := lockOf(cfg); ok {
+			l, a.probePort = left, probe
+		}
+	}
 	for range 5 {
+		if l.SelfPort != 0 {
+			break
+		}
 		p, err := core.FreePort()
 		if err == nil && p != a.probePort {
 			l.SelfPort = p

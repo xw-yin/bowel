@@ -1,6 +1,7 @@
 package text
 
 import (
+	"fmt"
 	"math"
 	"testing"
 )
@@ -40,19 +41,31 @@ func TestBlurBitmap(t *testing.T) {
 	}
 }
 
-// TestBoxBlurNearGaussian: a large sigma, blurred by boxes, keeps the
-// square's sum and stays within a few levels of the Gaussian kernel's.
-func TestBoxBlurNearGaussian(t *testing.T) {
+// stripes is a glyph-sized bitmap of coverage with sharp edges: rows of
+// 255, every seventh 0.
+func stripes() bitmap {
 	b := bitmap{w: 24, h: 30, pix: make([]byte, 24*30)}
 	for i := range b.pix {
 		if (i/24)%7 != 0 {
 			b.pix[i] = 255
 		}
 	}
-	for _, sigma := range []float32{3, 7.5, 21} {
-		box := blurBitmap(b, sigma)
-		pad := box.left * -1
-		w, h := box.w, box.h
+	return b
+}
+
+// TestBoxBlurNearGaussian: the three box blurs of a large sigma keep the
+// bitmap's sum and stay within 6 levels of coverage in 255 of its
+// Gaussian, computed exactly, and blurBitmap blurs by them from
+// boxBlurFrom.
+func TestBoxBlurNearGaussian(t *testing.T) {
+	b := stripes()
+	want := 0
+	for _, v := range b.pix {
+		want += int(v)
+	}
+	for _, sigma := range []float32{boxBlurFrom, 7.5, 21} {
+		pad := int(math.Ceil(float64(3*sigma))) + 1
+		w, h := b.w+2*pad, b.h+2*pad
 		cov := make([]float32, w*h)
 		for y := range b.h {
 			for x := range b.w {
@@ -66,7 +79,7 @@ func TestBoxBlurNearGaussian(t *testing.T) {
 			kernel[i] = math.Exp(-d * d / (2 * float64(sigma) * float64(sigma)))
 			sum += kernel[i]
 		}
-		ref := func(src []float32, n, step, lines, across int) []float32 {
+		gauss := func(src []float32, n, step, lines, across int) []float32 {
 			out := make([]float32, len(src))
 			for l := range lines {
 				for i := range n {
@@ -81,15 +94,17 @@ func TestBoxBlurNearGaussian(t *testing.T) {
 			}
 			return out
 		}
-		g := ref(ref(cov, w, 1, h, w), h, w, w, 1)
+		g := gauss(gauss(cov, w, 1, h, w), h, w, w, 1)
+		boxBlur(cov, w, h, sigma)
+		blurred := blurBitmap(b, sigma)
 		var worst float64
-		var total, want int
-		for i, v := range box.pix {
+		total := 0
+		for i, v := range blurred.pix {
 			total += int(v)
-			worst = math.Max(worst, math.Abs(float64(v)-float64(g[i])*255))
-		}
-		for _, v := range b.pix {
-			want += int(v)
+			worst = math.Max(worst, math.Abs(float64(cov[i]-g[i]))*255)
+			if box := uint8(min(max(cov[i], 0), 1)*255 + 0.5); v != box {
+				t.Fatalf("sigma %v: blurBitmap's pixel %d is %d, the boxes' %d", sigma, i, v, box)
+			}
 		}
 		if total < want*98/100 || total > want*102/100 {
 			t.Errorf("sigma %v: the boxes sum %d, the bitmap %d", sigma, total, want)
@@ -97,5 +112,21 @@ func TestBoxBlurNearGaussian(t *testing.T) {
 		if worst > 6 {
 			t.Errorf("sigma %v: the boxes are %v levels off the Gaussian", sigma, worst)
 		}
+	}
+}
+
+// BenchmarkBlurBitmap blurs a glyph of 64 pixels by the sigmas of a small
+// shadow and of a large glow.
+func BenchmarkBlurBitmap(b *testing.B) {
+	g := bitmap{w: 64, h: 64, pix: make([]byte, 64*64)}
+	for i := range g.pix {
+		g.pix[i] = byte(i)
+	}
+	for _, sigma := range []float32{2, 8, 24} {
+		b.Run(fmt.Sprint("sigma=", sigma), func(b *testing.B) {
+			for b.Loop() {
+				blurBitmap(g, sigma)
+			}
+		})
 	}
 }

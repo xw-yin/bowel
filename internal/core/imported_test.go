@@ -2,6 +2,7 @@ package core
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -435,6 +436,95 @@ func TestImportedIssue101(t *testing.T) {
 	}
 	if out, err := exec.Command(bin, "-t", "-d", dir, "-f", path).CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+// issue479 is the config of issue #479: a rule set named only inside AND.
+const issue479 = `
+proxies:
+  - name: Local placeholder
+    type: socks5
+    server: 127.0.0.1
+    port: 1080
+proxy-groups:
+  - name: Media
+    type: select
+    proxies: [DIRECT, Local placeholder]
+rule-providers:
+  stream_non_ip:
+    type: http
+    behavior: classical
+    format: text
+    url: https://cdn.jsdelivr.net/gh/SukkaLab/ruleset.skk.moe@master/Clash/non_ip/stream.txt
+    interval: 43200
+rules:
+  - 'AND,((RULE-SET,stream_non_ip),(NOT,((DOMAIN-SUFFIX,example.org)))),Media'
+  - MATCH,DIRECT
+`
+
+// nestedSets names a rule set in each place a rule can hold one: inside
+// OR, NOT, a few levels down, a sub-rule, and a SUB-RULE's condition.
+const nestedSets = `
+proxy-groups:
+  - {name: G, type: select, proxies: [DIRECT]}
+rule-providers:
+  or: {type: inline, behavior: domain, payload: [or.example]}
+  not: {type: inline, behavior: domain, payload: [not.example]}
+  deep: {type: inline, behavior: domain, payload: [deep.example]}
+  sub: {type: inline, behavior: domain, payload: [sub.example]}
+  cond: {type: inline, behavior: domain, payload: [cond.example]}
+  spare: {type: inline, behavior: domain, payload: [spare.example]}
+sub-rules:
+  s:
+    - AND,((RULE-SET,sub),(NETWORK,UDP)),G
+    - MATCH,DIRECT
+rules:
+  - OR,((RULE-SET,or),(DOMAIN,x.example)),G
+  - NOT,((RULE-SET,not)),DIRECT
+  - AND, ((OR,((DOMAIN,y.example),(NOT,((RULE-SET, deep))))),(NETWORK,TCP)),G
+  - SUB-RULE,(RULE-SET,cond),s
+  - MATCH,G
+`
+
+// TestImportedNestedRuleSets (#479): a rule set named only inside a logical
+// rule is used, and goes along with the routing.
+func TestImportedNestedRuleSets(t *testing.T) {
+	if _, ok := mustParse(t, issue479).RuleProviders["stream_non_ip"]; !ok {
+		t.Error("issue479: stream_non_ip was left behind")
+	}
+	im := mustParse(t, nestedSets)
+	if got := slices.Sorted(maps.Keys(im.RuleProviders)); !slices.Equal(got, []string{"cond", "deep", "not", "or", "sub"}) {
+		t.Errorf("rule sets = %v", got)
+	}
+
+	head := "proxy-groups:\n  - {name: G, type: select, proxies: [DIRECT]}\nrule-providers:\n  r: {type: inline, behavior: domain, payload: [a.example]}\n"
+	for name, rest := range map[string]string{
+		"and":     "rules: ['AND,((RULE-SET,nope),(NETWORK,UDP)),G', 'MATCH,G']\n",
+		"deep":    "rules: ['OR,((DOMAIN,a.example),(NOT,((RULE-SET,nope)))),G', 'MATCH,G']\n",
+		"subrule": "sub-rules:\n  s: ['NOT,((RULE-SET,nope)),G']\nrules: ['SUB-RULE,(RULE-SET,r),s', 'MATCH,G']\n",
+		"cond":    "sub-rules:\n  s: ['MATCH,G']\nrules: ['SUB-RULE,(RULE-SET,nope),s', 'MATCH,G']\n",
+	} {
+		_, err := ParseImported([]byte(head+rest), nil)
+		if err == nil || !strings.Contains(err.Error(), "rule set") && !strings.Contains(err.Error(), "规则集") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+
+	bin, geo := bundledMihomo(t)
+	bin, _ = filepath.Abs(bin)
+	for name, src := range map[string]string{"issue479": issue479, "nested": nestedSets} {
+		dir := coreDir(t, geo)
+		b, err := BuildConfig(Input{Imported: mustParse(t, src), Routes: routes.Template(), MixedPort: 17899, Mode: "rule", LogLevel: "info", TestURL: "http://t", ProbePort: 17900})
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, "config.yaml")
+		if err := os.WriteFile(path, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command(bin, "-t", "-d", dir, "-f", path).CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v\n%s", name, err, out)
+		}
 	}
 }
 

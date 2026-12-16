@@ -147,7 +147,7 @@ Veya platformunuz için dosyayı [Releases](https://github.com/21stware/bowel/re
 
 | Platform | Dosya | Gereksinim |
 | --- | --- | --- |
-| macOS | `bowel-<version>-arm64.dmg`, Intel için `-amd64.dmg` | macOS 12 veya üzeri, Apple silicon veya Intel |
+| macOS | `bowel-<version>-arm64.dmg`, Intel için `-amd64.dmg` | macOS 13 veya üzeri, Apple silicon veya Intel |
 | Windows | `bowel-setup-<version>-amd64.exe` veya `-arm64.exe` | x64 veya Arm64 |
 | Linux | `bowel_<version>_<arch>.deb`, `bowel-<version>-1.<rpm arch>.rpm` veya `bowel-<version>-linux-<arch>.tar.gz` | amd64 veya arm64 |
 | Android | `bowel-<version>-android-arm64.apk`, 32 bit TV kutuları için `-armv7.apk` | Android 8.0 veya üzeri, arm64 veya armv7 |
@@ -241,15 +241,12 @@ GOOS=android ./scripts/fetch-core.sh            # the core's notices and the geo
 go tool mygo build -platform android/arm64 .
 ```
 
-Henüz yayınlanmamış iOS uygulaması `mobile/` içindedir ve Flutter ile gomobile gerektirir:
+Henüz yayınlanmamış iOS uygulaması da aynı koddan MyGo ile derlenir ve Xcode gerektirir. Çekirdek, gomobile ile derlenen bir VPN tünelinde çalışır; simülatör bunu çalıştıramaz. Cihaz derlemesi için sürüm iş akışına bakın:
 
 ```bash
-./mobile/bridge/build.sh        # iOS: the bridge and the tunnel
-go generate ./...               # the app's translations and skins, from the desktop's
-cd mobile/flutter && flutter run
+go tool mygo build -platform ios/simulator .   # the app, for the simulator
+./mobile/ios/build-tunnel.sh device            # the tunnel the core runs in, for a device
 ```
-
-Flutter uygulamasının çeviri tablosu ve temaları masaüstünün Go kodundan üretilir ve güncel olmadıklarında `go test` başarısız olur. Masaüstünde olmayan kendi dizgeleri `internal/i18n/flutter.go` içindedir.
 
 - Nasıl çalıştığı ve kodun nerede olduğu: [docs/architecture.md](docs/architecture.md)
 - Ürünün bilgi mimarisi: [docs/product-ia.md](docs/product-ia.md)
@@ -261,8 +258,7 @@ Bowel eskiden Moho olarak adlandırılıyordu. Go modülü hâlâ `github.com/ob
 ## Teşekkürler
 
 - [mihomo](https://github.com/MetaCubeX/mihomo): vekil sunucu çekirdeği, GPL-3.0. Yayınlanan uygulamalar onu ayrı bir program olarak çalıştırır ve bağlamaz (linklemez). iOS bağlamak zorundadır, bu yüzden iOS uygulaması yayınlanmamaktadır.
-- [MyGo](https://github.com/egoist/mygo): yerel Go arayüz araç takımı; masaüstünde ve Android'de.
-- [Flutter](https://flutter.dev): iOS uygulamasının arayüzü.
+- [MyGo](https://github.com/egoist/mygo): yerel Go arayüz araç takımı; masaüstünde, Android'de ve iOS'ta.
 - [Raise Sans](resources/windows/fonts/): Windows ve Linux uygulamalarının yazı tipi; [Figtree](https://github.com/erikdkennedy/figtree) ve [Noto Sans SC](https://github.com/notofonts/noto-cjk) yazı tiplerinden oluşturulmuştur, SIL OFL 1.1. macOS ve mobil uygulamalar sistem yazı tiplerini kullanır.
 
 ## Katkıda bulunanlar

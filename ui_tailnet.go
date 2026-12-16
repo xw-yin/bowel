@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/oboo/moho/internal/i18n"
@@ -23,8 +24,8 @@ import (
 )
 
 func init() {
-	phonePage("/settings/tailnet", func(u *UI, c *ui.Context, p *pal, r *ui.Route) {
-		u.phoneSettingsPage(c, p, r, "tailnet")
+	phonePage("/settings/tailnet", func(u *UI, p *pal, r *ui.Route) {
+		u.phoneSettingsPage(p, r, "tailnet")
 	})
 	if canTailnet {
 		tailnetRegister()
@@ -51,18 +52,20 @@ func tailnetRegister() {
 
 var tailnetIcon = icon(`<circle cx="5" cy="5" r="1.6"/><circle cx="12" cy="5" r="1.6"/><circle cx="19" cy="5" r="1.6"/><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/>`)
 
-// tnUI is the page's own state; the main thread's alone.
-var tnUI struct {
-	busy    bool   // a login under way
-	copy    string // a link to copy, the browser not having opened it
-	confirm bool   // 退出登录's sheet
-	logOpen bool   // the log shown
+// tailnetUI is the page's own state; the main thread's alone.
+type tailnetUI struct {
+	busy    *ui.Signal[bool]   // a login under way
+	copy    *ui.Signal[string] // a link to copy, the browser not having opened it
+	confirm *ui.Signal[bool]   // 退出登录's sheet (phoneActions)
+	logOpen *ui.Signal[bool]   // the log shown whole
 }
 
 // tailnetNow is the node as the page shows it: under the settings shown,
-// with the core as the snapshot has it.
+// with the core as the snapshot has it, and what the core said of it
+// (settingsRedraw). Followed in a binding.
 func (u *UI) tailnetNow(t settings.Tailnet) tailnetStatus {
-	return tailnetStatusOf(t, u.snap.Core.State == "running", tnet.status())
+	u.settingsOutside()
+	return tailnetStatusOf(t, u.snap.Get().Core.State == "running", tnet.status())
 }
 
 // tailnetStateWord says st in a few words.
@@ -87,142 +90,178 @@ func tailnetStateWord(st tailnetStatus, coreUp bool) string {
 	return ""
 }
 
-func (u *UI) tailnetSection(c *ui.Context, p *pal, s settings.Settings) {
-	if tnUI.copy != "" {
-		c.WriteClipboard(tnUI.copy)
-		tnUI.copy = ""
+func (u *UI) tailnetSection(p *pal, _ settings.Settings) {
+	c := ui.Current()
+	tn := &u.set.tn
+	ui.Watch(tn.copy.Get, func(link, _ string) {
+		if link == "" {
+			return
+		}
+		c.WriteClipboard(link)
+		tn.copy.Set("")
 		c.Toast(i18n.T("没有可用的浏览器，链接已复制", "No browser to open it: the link is copied"))
-	}
-	t := s.Tailnet
-	coreUp := u.snap.Core.State == "running"
-	st := u.tailnetNow(t)
-	sectionNote(c, p, i18n.T("不装官方 App 也能访问 tailnet：100.x 地址和 *.ts.net 名字在所有模式下都走 Bowel 内置的 Tailscale 节点，其余流量照旧。Android 同时只能有一个 VPN，开启前请关掉官方 Tailscale App。",
+	})
+	t := func() settings.Tailnet { return u.shownSettings().Tailnet }
+	coreUp := func() bool { return u.snap.Get().Core.State == "running" }
+	sectionNote(p, i18n.T("不装官方 App 也能访问 tailnet：100.x 地址和 *.ts.net 名字在所有模式下都走 Bowel 内置的 Tailscale 节点，其余流量照旧。Android 同时只能有一个 VPN，开启前请关掉官方 Tailscale App。",
 		"Reach your tailnet without the Tailscale app: 100.x addresses and *.ts.net names go by Bowel's built-in Tailscale node in every mode, and the rest as before. Android allows one VPN at a time, so turn the Tailscale app off first."))
-	u.optSwitch(c, p, "tn-on", i18n.T("内置 Tailscale", "Built-in Tailscale"), tailnetStateWord(st, coreUp), t.On, func(s *settings.Settings, on bool) { s.Tailnet.On = on })
-	if !t.On {
-		return
-	}
-	optRow(c, p, i18n.T("设备名", "Device name"), i18n.T("留空用 bowel-android。已登录时改名会同步到 tailnet。", "Empty is bowel-android. Renaming while logged in renames it on the tailnet."), func() {
-		u.optText(c, p, "tn-host", i18n.T("设备名", "Device name"), t.Hostname, 170, func(v string) {
-			v = strings.TrimSpace(v)
-			u.setOpt(func(s *settings.Settings) { s.Tailnet.Hostname = v })
-		}).Placeholder(tailnetHostname)
-	})
-	optWide(c, p, i18n.T("控制服务器", "Control server"), i18n.T("留空用 Tailscale 官方的服务器。改了会退出登录，之后要在新的服务器上重新登录。", "Empty is Tailscale's own server. Changing it logs out: you then log in anew on the new server."), func() {
-		u.optText(c, p, "tn-control", i18n.T("控制服务器", "Control server"), t.ControlURL, 0, u.tailnetSetControl).Placeholder("https://headscale.example.com")
-	})
-	if t.ControlURL != "" {
-		optWide(c, p, i18n.T("MagicDNS 域名", "MagicDNS domain"), i18n.T("Headscale 配置里的 base_domain。这个域名下的名字在所有模式下都走内置节点；不填的话只能用 100.x 地址访问。", "Headscale's base_domain. Names under it go by the built-in node in every mode; without it, only 100.x addresses reach the tailnet."), func() {
-			u.optText(c, p, "tn-domain", i18n.T("MagicDNS 域名", "MagicDNS domain"), t.Domain, 0, func(v string) {
-				v = strings.TrimSpace(v)
-				u.setOpt(func(s *settings.Settings) { s.Tailnet.Domain = v })
-			}).Placeholder("tail.example.com")
+	optGroup(p, "", func() {
+		u.optSwitch(p, "tn-on", i18n.T("内置 Tailscale", "Built-in Tailscale"), func() string { return tailnetStateWord(u.tailnetNow(t()), coreUp()) },
+			func() bool { return t().On }, func(s *settings.Settings, on bool) { s.Tailnet.On = on })
+		optShow(func() bool { return t().On }, func() {
+			optRow(p, i18n.T("设备名", "Device name"), i18n.T("留空用 bowel-android。已登录时改名会同步到 tailnet。", "Empty is bowel-android. Renaming while logged in renames it on the tailnet."), func() {
+				u.optText(p, "tn-host", i18n.T("设备名", "Device name"), func() string { return t().Hostname }, 170, func(v string) {
+					v = strings.TrimSpace(v)
+					u.setOpt(func(s *settings.Settings) { s.Tailnet.Hostname = v })
+				}, fieldOpts{placeholder: tailnetHostname})
+			})
+			optWide(p, i18n.T("控制服务器", "Control server"), i18n.T("留空用 Tailscale 官方的服务器。改了会退出登录，之后要在新的服务器上重新登录。", "Empty is Tailscale's own server. Changing it logs out: you then log in anew on the new server."), func() {
+				u.optText(p, "tn-control", i18n.T("控制服务器", "Control server"), func() string { return t().ControlURL }, 0, u.tailnetSetControl, fieldOpts{placeholder: "https://headscale.example.com"})
+			})
+			optShow(func() bool { return t().ControlURL != "" }, func() {
+				optWide(p, i18n.T("MagicDNS 域名", "MagicDNS domain"), i18n.T("Headscale 配置里的 base_domain。这个域名下的名字在所有模式下都走内置节点；不填的话只能用 100.x 地址访问。", "Headscale's base_domain. Names under it go by the built-in node in every mode; without it, only 100.x addresses reach the tailnet."), func() {
+					u.optText(p, "tn-domain", i18n.T("MagicDNS 域名", "MagicDNS domain"), func() string { return t().Domain }, 0, func(v string) {
+						v = strings.TrimSpace(v)
+						u.setOpt(func(s *settings.Settings) { s.Tailnet.Domain = v })
+					}, fieldOpts{placeholder: "tail.example.com"})
+				})
+			})
+			keyHint := func() string {
+				if t().ControlURL != "" {
+					return "hskey-auth-…"
+				}
+				return "tskey-auth-…"
+			}
+			optWide(p, "Auth key", i18n.T("可选：不用浏览器登录。只在第一次登录时用；之后登录状态保存在 Bowel 里。建议用一次性的 key。", "Optional: log in without a browser. Used only for the first login; after that Bowel keeps the login. A one-off key is best."), func() {
+				u.optText(p, "tn-key", "Auth key", func() string { return t().AuthKey }, 0, func(v string) {
+					v = strings.TrimSpace(v)
+					u.setOpt(func(s *settings.Settings) { s.Tailnet.AuthKey = v })
+				}, fieldOpts{hint: keyHint, password: true})
+			})
+			if !searching() {
+				u.tailnetLoginBlock(p)
+			}
+			u.optSwitch(p, "tn-auto", i18n.T("自动登录", "Log in automatically"), i18n.T("开 VPN 时自动连上 tailnet，不用每次点登录", "Brings the tailnet up with the VPN, so Log in is not needed each time"), func() bool { return t().AutoLogins() }, func(s *settings.Settings, on bool) {
+				s.Tailnet.AutoLogin = &on
+			})
+			if !searching() {
+				u.tailnetLogBlock(p)
+			}
 		})
-	}
-	keyHint := "tskey-auth-…"
-	if t.ControlURL != "" {
-		keyHint = "hskey-auth-…"
-	}
-	optWide(c, p, "Auth key", i18n.T("可选：不用浏览器登录。只在第一次登录时用；之后登录状态保存在 Bowel 里。建议用一次性的 key。", "Optional: log in without a browser. Used only for the first login; after that Bowel keeps the login. A one-off key is best."), func() {
-		u.optText(c, p, "tn-key", "Auth key", t.AuthKey, 0, func(v string) {
-			v = strings.TrimSpace(v)
-			u.setOpt(func(s *settings.Settings) { s.Tailnet.AuthKey = v })
-		}).Password().Placeholder(keyHint)
 	})
-	if !searching() {
-		u.tailnetLoginBlock(c, p, t, st)
-	}
-	u.optSwitch(c, p, "tn-auto", i18n.T("自动登录", "Log in automatically"), i18n.T("开 VPN 时自动连上 tailnet，不用每次点登录", "Brings the tailnet up with the VPN, so Log in is not needed each time"), t.AutoLogins(), func(s *settings.Settings, on bool) {
-		s.Tailnet.AutoLogin = &on
-	})
-	if !searching() {
-		u.tailnetLogBlock(c, p)
-	}
 }
 
 // tailnetHead is a heading inside the page.
-func tailnetHead(c *ui.Context, p *pal, s string) {
-	p.word(c, s).FontSize(13).FontWeight(500).TextColor(p.mute).Padding(20, 0, 6, 0)
+func tailnetHead(p *pal, s string) {
+	p.word(s).Style(style.FontSize(textBody), style.FontWeight(500), style.TextColor(p.mute), style.Padding(20, 0, 6, 0))
 }
 
 // tailnetLoginBlock is 登录: the link to open when the node waits for one,
-// what went wrong, and the buttons.
-func (u *UI) tailnetLoginBlock(c *ui.Context, p *pal, t settings.Tailnet, st tailnetStatus) {
-	tailnetHead(c, p, i18n.T("登录", "Login"))
-	ui.Column(c.Key("tn-login")).Gap(8).Padding(0, 0, 10, 0).BorderWidth(0, 0, 1, 0).BorderColor(p.hair2).Children(func() {
-		ui.Text(c, tailnetStateWord(st, u.snap.Core.State == "running")).FontSize(15).FontWeight(600).TextColor(p.ink)
-		link := st.State == "login" && st.LoginURL != ""
-		if link {
-			note := i18n.T("在浏览器里打开下面的链接，批准这台设备加入 tailnet。", "Open this link in a browser and approve this device on the tailnet.")
-			if t.ControlURL != "" {
-				note = i18n.T("在浏览器里打开下面的链接，按页面上说的在控制服务器上注册这台设备。", "Open this link in a browser and register this device on the control server as the page says.")
-			}
-			ui.Text(c, note).FontSize(13).TextColor(p.mute)
-			ui.Text(c, st.LoginURL).FontSize(13).TextColor(p.ink2).Font("SF Mono, Menlo").MaxLines(3).Ellipsis("…")
-		}
-		if st.State == "error" && st.Error != "" {
-			ui.Text(c, st.Error).FontSize(13).TextColor(p.signal).MaxLines(4).Ellipsis("…")
-		}
-		ui.Row(c).Wrap().Gap(8).Children(func() {
-			switch {
-			case link:
-				phoneBtn(c.Key("tn-open"), p, i18n.T("打开登录链接", "Open the login link"), true).OnClick(func() { u.tailnetOpen(st.LoginURL) })
-				phoneBtn(c.Key("tn-copy"), p, i18n.T("复制链接", "Copy the link"), false).OnClick(func() {
-					c.WriteClipboard(st.LoginURL)
-					c.Toast(i18n.T("已复制", "Copied"))
-				})
-			case st.State != "on":
-				label := i18n.T("登录", "Log in")
-				if tnUI.busy {
-					label = i18n.T("正在登录…", "Logging in…")
+// what went wrong, and the buttons; made anew as they change.
+func (u *UI) tailnetLoginBlock(p *pal) {
+	c := ui.Current()
+	tn := &u.set.tn
+	type at struct {
+		st            tailnetStatus
+		own, up, busy bool
+	}
+	now := func() at {
+		t := u.shownSettings().Tailnet
+		return at{u.tailnetNow(t), t.ControlURL != "", u.snap.Get().Core.State == "running", tn.busy.Get()}
+	}
+	tailnetHead(p, i18n.T("登录", "Login"))
+	ui.Column().Key("tn-login").Style(style.Gap(8), style.Padding(0, 0, 10, 0), style.BorderColor(p.hair2), ruleB(p)).Children(func() {
+		ui.DynamicOn(now, func(k at) {
+			st := k.st
+			ui.Text(tailnetStateWord(st, k.up)).Style(style.FontSize(textRow), style.FontWeight(600), style.TextColor(p.ink))
+			link := st.State == "login" && st.LoginURL != ""
+			if link {
+				note := i18n.T("在浏览器里打开下面的链接，批准这台设备加入 tailnet。", "Open this link in a browser and approve this device on the tailnet.")
+				if k.own {
+					note = i18n.T("在浏览器里打开下面的链接，按页面上说的在控制服务器上注册这台设备。", "Open this link in a browser and register this device on the control server as the page says.")
 				}
-				b := phoneBtn(c.Key("tn-in"), p, label, true)
-				if tnUI.busy {
-					b.Disabled(true)
-				} else {
-					b.OnClick(u.tailnetLogin)
-				}
+				ui.Text(note).Style(style.FontSize(textBody), style.TextColor(p.mute))
+				ui.Text(st.LoginURL).Style(style.FontSize(textBody), style.TextColor(p.ink2), style.Font("SF Mono, Menlo"), style.MaxLines(3), style.Ellipsis("…"))
 			}
-			phoneBtn(c.Key("tn-out"), p, i18n.T("退出登录", "Log out"), false).OnClick(func() { tnUI.confirm = true })
+			if st.State == "error" && st.Error != "" {
+				ui.Text(st.Error).Style(style.FontSize(textBody), style.TextColor(p.signal), style.MaxLines(4), style.Ellipsis("…"))
+			}
+			ui.Row().Style(style.Wrap(true), style.Gap(8)).Children(func() {
+				switch {
+				case link:
+					phoneBtn(p, i18n.T("打开登录链接", "Open the login link"), true).Key("tn-open").OnClick(func() { u.tailnetOpen(st.LoginURL) })
+					phoneBtn(p, i18n.T("复制链接", "Copy the link"), false).Key("tn-copy").OnClick(func() {
+						c.WriteClipboard(st.LoginURL)
+						c.Toast(i18n.T("已复制", "Copied"))
+					})
+				case st.State != "on":
+					label := i18n.T("登录", "Log in")
+					if k.busy {
+						label = i18n.T("正在登录…", "Logging in…")
+					}
+					b := phoneBtn(p, label, true).Key("tn-login-btn")
+					if k.busy {
+						b.Disabled(true)
+					} else {
+						b.OnClick(u.tailnetLogin)
+					}
+				}
+				phoneBtn(p, i18n.T("退出登录", "Log out"), false).Key("tn-logout").OnClick(func() { tn.confirm.Set(true) })
+			})
 		})
 	})
-	body := i18n.T("这台设备会忘掉登录状态，下次要重新登录。在 Tailscale 后台还能看到它，需要的话在那里删除。", "This device forgets its login and will log in anew. It stays in the Tailscale admin console: remove it there if you want.")
-	if t.ControlURL != "" {
-		body = i18n.T("这台设备会忘掉登录状态，下次要重新登录。控制服务器上还留着它，需要的话在那里删除。", "This device forgets its login and will log in anew. It stays on the control server: remove it there if you want.")
+	body := func() string {
+		if u.shownSettings().Tailnet.ControlURL != "" {
+			return i18n.T("这台设备会忘掉登录状态，下次要重新登录。控制服务器上还留着它，需要的话在那里删除。", "This device forgets its login and will log in anew. It stays on the control server: remove it there if you want.")
+		}
+		return i18n.T("这台设备会忘掉登录状态，下次要重新登录。在 Tailscale 后台还能看到它，需要的话在那里删除。", "This device forgets its login and will log in anew. It stays in the Tailscale admin console: remove it there if you want.")
 	}
-	phoneActions(c, p, &tnUI.confirm, i18n.T("退出 Tailscale 登录", "Log out of Tailscale"), body, []phoneAction{{
-		label: i18n.T("退出", "Log out"), danger: true, run: u.tailnetLogout,
-	}})
+	// Made again when the control server is another kind: the sheet's
+	// sentence is a value.
+	ui.DynamicOn(body, func(body string) {
+		phoneActions(p, tn.confirm, i18n.T("退出 Tailscale 登录", "Log out of Tailscale"), body, func() []phoneAction {
+			return []phoneAction{{label: i18n.T("退出", "Log out"), danger: true, run: u.tailnetLogout}}
+		})
+	})
 }
 
-// tailnetLogBlock is what the core said of the node, newest last.
-func (u *UI) tailnetLogBlock(c *ui.Context, p *pal) {
-	lines := tnet.Lines()
-	tailnetHead(c, p, i18n.T("日志", "Log"))
-	if len(lines) == 0 {
-		ui.Text(c, i18n.T("内核还没有说起 Tailscale 节点", "The core has said nothing of the node yet")).FontSize(13).TextColor(p.mute)
-		return
+// tailnetLogBlock is what the core said of the node, newest last; made
+// anew as it says more (settingsRedraw).
+func (u *UI) tailnetLogBlock(p *pal) {
+	c := ui.Current()
+	tn := &u.set.tn
+	tailnetHead(p, i18n.T("日志", "Log"))
+	type at struct {
+		said int
+		open bool
 	}
-	shown := lines
-	if !tnUI.logOpen && len(shown) > 8 {
-		shown = shown[len(shown)-8:]
-	}
-	ui.Column(c.Key("tn-log")).Gap(4).Padding(10, 12).Radius(p.r(10)).Background(p.card).Border(1, p.hair).Children(func() {
-		for i, l := range shown {
-			ui.Text(c.Key(i), tailnetLogText(l)).FontSize(11.5).TextColor(p.ink2).Font("SF Mono, Menlo").MaxLines(4).Ellipsis("…")
+	ui.DynamicOn(func() at { return at{u.set.outside.Get(), tn.logOpen.Get()} }, func(k at) {
+		lines := tnet.Lines()
+		if len(lines) == 0 {
+			ui.Text(i18n.T("内核还没有说起 Tailscale 节点", "The core has said nothing of the node yet")).Style(style.FontSize(textBody), style.TextColor(p.mute))
+			return
 		}
-	})
-	ui.Row(c).Wrap().Gap(8).Padding(8, 0, 0, 0).Children(func() {
-		if len(lines) > 8 {
-			label := i18n.T("显示全部", "Show all")
-			if tnUI.logOpen {
-				label = i18n.T("只看最近", "Latest only")
+		shown := lines
+		if !k.open && len(shown) > 8 {
+			shown = shown[len(shown)-8:]
+		}
+		cardFrame(ui.Column().Key("tn-log"), p).Style(style.Gap(4), style.Padding(10, 12)).Children(func() {
+			for i, l := range shown {
+				ui.Text(tailnetLogText(l)).Key(i).Style(style.FontSize(textMeta), style.TextColor(p.ink2), style.Font("SF Mono, Menlo"), style.MaxLines(4), style.Ellipsis("…"))
 			}
-			phoneBtn(c.Key("tn-log-all"), p, label, false).OnClick(func() { tnUI.logOpen = !tnUI.logOpen })
-		}
-		phoneBtn(c.Key("tn-log-copy"), p, i18n.T("复制日志", "Copy the log"), false).OnClick(func() {
-			c.WriteClipboard(strings.Join(lines, "\n"))
-			c.Toast(i18n.T("已复制", "Copied"))
+		})
+		ui.Row().Style(style.Wrap(true), style.Gap(8), style.Padding(8, 0, 0, 0)).Children(func() {
+			if len(lines) > 8 {
+				label := i18n.T("显示全部", "Show all")
+				if k.open {
+					label = i18n.T("只看最近", "Latest only")
+				}
+				phoneBtn(p, label, false).Key("tn-log-all").OnClick(func() { tn.logOpen.Set(!tn.logOpen.Peek()) })
+			}
+			phoneBtn(p, i18n.T("复制日志", "Copy the log"), false).Key("tn-log-copy").OnClick(func() {
+				c.WriteClipboard(strings.Join(lines, "\n"))
+				c.Toast(i18n.T("已复制", "Copied"))
+			})
 		})
 	})
 }
@@ -270,16 +309,16 @@ func (u *UI) tailnetLogin() {
 	if u.app == nil {
 		return
 	}
-	if u.snap.Core.State != "running" {
-		u.settingsToast(i18n.T("先开启 VPN", "Turn the VPN on first"))
+	if u.snap.Peek().Core.State != "running" {
+		u.setToast(i18n.T("先开启 VPN", "Turn the VPN on first"))
 		return
 	}
-	tnUI.busy = true
+	u.set.tn.busy.Set(true)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		d, err := u.app.tailnetLogin(ctx)
-		u.settingsUpdate(func() { tnUI.busy = false })
+		u.settingsUpdate(func() { u.set.tn.busy.Set(false) })
 		switch {
 		case err != nil:
 			u.settingsToast(err.Error())
@@ -296,7 +335,7 @@ func (u *UI) tailnetLogin() {
 func (u *UI) tailnetOpen(link string) {
 	go func() {
 		if err := openURL(link); err != nil {
-			u.settingsUpdate(func() { tnUI.copy = link })
+			u.settingsUpdate(func() { u.set.tn.copy.Set(link) })
 		}
 	}()
 }

@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -145,6 +146,27 @@ func (l *lockedBuf) String() string {
 	return l.b.String()
 }
 
+// awaitForwarding waits until a core that has just started forwards: until
+// client, which goes through it, gets a 200 from url. Its ports open and its
+// controller answers a moment before that, while it still loads its
+// providers, and it closes every connection it takes by then.
+func awaitForwarding(t *testing.T, client *http.Client, url string) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		res, err := client.Get(url)
+		if err == nil {
+			res.Body.Close()
+			if res.StatusCode == http.StatusOK {
+				return
+			}
+			err = errors.New(res.Status)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the core forwards nothing: %v", err)
+		}
+	}
+}
+
 // Through the real core, with no TUN and in global mode: a peer's short
 // name by the bound outbound, a split-DNS name by its own server, and no
 // resolver of the core's other than the one that takes the split.
@@ -202,6 +224,7 @@ func TestOverlayRuns(t *testing.T) {
 	}
 	proxy, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", port))
 	client := &http.Client{Timeout: 8 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(proxy), DisableKeepAlives: true}}
+	awaitForwarding(t, client, "http://mybox:"+webPort+"/")
 	for host, via := range map[string]string{
 		"mybox":              "using " + devnet.TailscaleOutbound,
 		"mybox.tail.example": "using " + devnet.TailscaleOutbound,
@@ -217,9 +240,13 @@ func TestOverlayRuns(t *testing.T) {
 		if res.StatusCode != 200 || !strings.HasPrefix(string(body), "ok ") {
 			t.Errorf("%s: %d %s\n%s", host, res.StatusCode, body, log.String())
 		}
-		went := slices.ContainsFunc(strings.Split(log.String(), "\n"), func(l string) bool {
-			return strings.Contains(l, host+":"+webPort) && strings.Contains(l, via)
-		})
+		went := false // the core writes its log a moment after it answers
+		for i := 0; i < 40 && !went; i++ {
+			went = slices.ContainsFunc(strings.Split(log.String(), "\n"), func(l string) bool {
+				return strings.Contains(l, host+":"+webPort) && strings.Contains(l, via)
+			})
+			time.Sleep(50 * time.Millisecond)
+		}
 		if !went {
 			t.Errorf("%s did not go %q:\n%s", host, via, log.String())
 		}

@@ -7,8 +7,7 @@ import (
 )
 
 // tvBanner is Android TV's launcher banner of the mygo build (mygo.json's
-// android.tvBanner): the icon's line and color on 320 by 180 dp, as the
-// Flutter app's tv_banner.xml.
+// android.tvBanner): the icon's line and color on 320 by 180 dp.
 const tvBanner = "assets/android/tv_banner.xml"
 
 // TestTVBanner keeps the banner in step with logo.go's line; with
