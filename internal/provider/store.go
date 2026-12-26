@@ -112,6 +112,7 @@ type Store struct {
 	mu        sync.Mutex
 	userAgent string
 	items     []Provider
+	gen       uint64 // how often items changed
 	// Vet, if set, sees what an update downloaded before it replaces the
 	// provider's file. An error keeps the last good file and is the
 	// update's failure.
@@ -138,7 +139,7 @@ func Open(dir string) (*Store, error) {
 
 func (s *Store) index() string { return filepath.Join(s.dir, "index.json") }
 
-const DefaultUserAgent = "clash.meta/v1.19.34"
+const DefaultUserAgent = "clash.meta/v1.19.35"
 
 // SetUserAgent changes the User-Agent used by future subscription downloads.
 func (s *Store) SetUserAgent(userAgent string) {
@@ -161,6 +162,7 @@ func (s *Store) userAgentValue() string {
 func (s *Store) Path(id string) string { return filepath.Join(s.dir, id+".txt") }
 
 func (s *Store) saveLocked() error {
+	s.gen++ // every change is saved
 	b, _ := json.MarshalIndent(s.items, "", "  ")
 	// Whole or not at all: a restart may come in the middle of a save.
 	tmp := s.index() + ".tmp"
@@ -168,6 +170,14 @@ func (s *Store) saveLocked() error {
 		return err
 	}
 	return os.Rename(tmp, s.index())
+}
+
+// Gen counts the changes so far, to tell that List and Get still say what
+// they did.
+func (s *Store) Gen() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.gen
 }
 
 func (s *Store) List() []Provider {
@@ -203,6 +213,15 @@ var linkScheme = regexp.MustCompile(`(?i)^(vmess|vless|trojan|ss|ssr|hysteria|hy
 // Detect tells what pasted text is: a subscription URL, node links or YAML.
 // A client's install link counts as the subscription URL inside it.
 func Detect(input string) (Kind, error) {
+	if l, ok, err := readLoon(input); ok {
+		switch {
+		case err != nil:
+			return "", err
+		case l.rules:
+			return "", errLoonRules()
+		}
+		return Subscription, nil
+	}
 	t := Unwrap(strings.TrimSpace(input))
 	if t == "" {
 		return "", errors.New(i18n.T("内容为空", "The content is empty"))
@@ -222,6 +241,11 @@ func Detect(input string) (Kind, error) {
 
 // Add creates a provider from pasted text. Subscriptions are downloaded.
 func (s *Store) Add(ctx context.Context, client *http.Client, input string) (Provider, error) {
+	return s.AddNamed(ctx, client, input, "")
+}
+
+// AddNamed is Add under name, "" for the one that what is added has.
+func (s *Store) AddNamed(ctx context.Context, client *http.Client, input, name string) (Provider, error) {
 	t := Unwrap(strings.TrimSpace(input))
 	kind, err := Detect(t)
 	if err != nil {
@@ -251,6 +275,7 @@ func (s *Store) Add(ctx context.Context, client *http.Client, input string) (Pro
 		}
 		p.Name = s.unusedName(i18n.T("粘贴的配置", "Pasted config"))
 	}
+	p.Name = firstNonEmpty(name, p.Name)
 	return s.create(p, data)
 }
 
@@ -343,6 +368,10 @@ func (s *Store) SetSource(ctx context.Context, client *http.Client, id, src stri
 		return p, errors.New(i18n.T("只有订阅可以修改链接", "Only a subscription's link can be changed"))
 	}
 	t := Unwrap(strings.TrimSpace(src))
+	if _, ok, _ := readLoon(t); ok { // one Unwrap left as it is
+		_, err := Detect(t)
+		return p, err
+	}
 	if kind, err := Detect(t); err != nil || kind != Subscription {
 		return p, errors.New(i18n.T("请输入订阅链接（http:// 或 https://）", "Enter a subscription link (http:// or https://)"))
 	}
@@ -488,6 +517,7 @@ func (s *Store) Move(id, to string) (bool, error) {
 	s.items = slices.Insert(slices.Delete(slices.Clone(s.items), from, from+1), at, p)
 	if err := s.saveLocked(); err != nil {
 		s.items = before
+		s.gen++
 		return false, err
 	}
 	return true, nil
@@ -655,6 +685,9 @@ func looksLikeNodes(data []byte) error {
 	}
 	if strings.HasPrefix(strings.ToLower(t), "<!doctype") || strings.HasPrefix(strings.ToLower(t), "<html") {
 		return errors.New(i18n.T("订阅地址返回的是网页，不是节点列表", "The subscription link returned a web page, not a node list"))
+	}
+	if loonNode.MatchString(t) {
+		return errors.New(i18n.T("这个订阅返回的是 Loon 自己的节点格式，Bowel 读不了。请到服务商那里换用 Clash 或 mihomo 的订阅链接", "This subscription answers in Loon's own node format, which Bowel can't read. Use your provider's Clash or mihomo subscription link instead"))
 	}
 	return errors.New(i18n.T("没有找到节点：内容既不是 Clash 配置，也不是节点链接或 Base64 订阅", "No nodes found: the content is not a Clash config, node links or a Base64 subscription"))
 }
@@ -836,10 +869,22 @@ func newID() string {
 // FromQR turns what QR codes read into what the add bar takes: one
 // subscription URL, or node links one per line. Install links
 // (clash://install-config?url=…, and those of mihomo, Clash Meta,
-// Stash and Shadowrocket's sub://) give their subscription URL.
+// Stash, Loon and Shadowrocket's sub://) give their subscription URL.
+// Loon's rule link is given as it is (LoonRules); another of its links is
+// the error, when nothing else was read.
 func FromQR(texts []string) (string, error) {
 	var subs, links []string
+	var rules string
+	var loon error
 	for _, t := range texts {
+		if l, ok, err := readLoon(t); ok && (err != nil || l.rules) {
+			if err != nil {
+				loon = err
+			} else {
+				rules = strings.TrimSpace(t)
+			}
+			continue
+		}
 		t = Unwrap(strings.TrimSpace(t))
 		switch k, _ := Detect(t); k {
 		case Subscription:
@@ -861,6 +906,10 @@ func FromQR(texts []string) (string, error) {
 		return strings.Join(links, "\n"), nil
 	case len(subs) > 0:
 		return subs[0], nil
+	case rules != "":
+		return rules, nil
+	case loon != nil:
+		return "", loon
 	case len(texts) > 0:
 		return "", errors.New(i18n.T("二维码里不是订阅链接或节点链接", "The QR code holds no subscription or node link"))
 	}
@@ -871,6 +920,12 @@ func FromQR(texts []string) (string, error) {
 // the text as it is. Detect and Add unwrap what is pasted, so an install
 // link adds wherever a subscription URL does.
 func Unwrap(t string) string {
+	if l, ok, err := readLoon(t); ok {
+		if err == nil && !l.rules {
+			return l.url
+		}
+		return t
+	}
 	u, err := url.Parse(t)
 	if err != nil {
 		return t

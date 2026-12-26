@@ -19,9 +19,19 @@ type Device interface {
 	// DNSServers are the current network’s resolvers, as seen by the app
 	// that the VPN excludes.
 	DNSServers() []string
+	// LinkIPv6 is the current network's interface and its IPv6 addresses,
+	// as seen by the app that the VPN excludes. Go can't list them, as with
+	// LANAddress.
+	LinkIPv6() Link
 	// InstallUpdate opens Android’s confirmation screen for a downloaded update.
 	// Only "installer-opened" means it opened. Invalid archives start with "invalid-apk:".
 	// When permission is missing, "permission-settings" means Android opened
 	// the settings screen; "permission-manual" means the user must open it.
 	InstallUpdate(path string) string
+}
+
+// Link is a network's interface; both fields are empty with no network.
+type Link struct {
+	Iface string
+	Addrs []string
 }

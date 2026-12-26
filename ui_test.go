@@ -118,7 +118,7 @@ func TestBoardStaysWhenOff(t *testing.T) {
 			t.Errorf("no %q on the board: %q", s, tt.Texts())
 		}
 	}
-	if err := tt.Click("所有应用直接上网"); err != nil {
+	if err := tt.Click("没设代理的应用直接上网"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Advance(2 * time.Second)

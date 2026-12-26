@@ -27,6 +27,8 @@ export const SECTIONS: Section[] = [
       { slug: 'limits', src: 'docs/guide/limits' },
       { slug: 'faq', src: 'docs/guide/faq' },
       { slug: 'troubleshooting', src: 'docs/guide/troubleshooting' },
+      { slug: 'support', src: 'docs/guide/support' },
+      { slug: 'privacy', src: 'docs/guide/privacy' },
     ],
   },
   {

@@ -1,4 +1,7 @@
 #!/bin/bash
+# Copyright (c) 2026 Oboo Cheng
+# SPDX-License-Identifier: GPL-3.0-only
+#
 # Builds the iOS app's packet tunnel, the Network Extension the core runs in
 # (an iOS app may start no program of its own): mobile/bridge/tunnel, bound
 # with gomobile as Tunnel.framework, and PacketTunnel/PacketTunnelProvider.swift,
@@ -9,9 +12,9 @@
 # What the two must be signed with is in the repository, as the Flutter app's
 # Xcode project had it: mobile/ios/Bowel.entitlements for the app and
 # mobile/ios/PacketTunnel/PacketTunnel.entitlements for the tunnel (Network
-# Extension packet-tunnel-provider, App Group group.com.oboo.bowel). Signing
-# for a device takes the entitlements from the provisioning profiles, which
-# must grant these (mygo build); the tunnel built here carries its own in an
+# Extension packet-tunnel-provider, App Group group.com.willingforce.bowel). Signing
+# for the App Store claims these and no more of what the provisioning profiles
+# allow (build-app-store.sh); the tunnel built here carries its own in an
 # ad hoc signature, so that the unsigned .ipa says what it needs to whoever
 # signs it, and a simulator's build has its App Group.
 #

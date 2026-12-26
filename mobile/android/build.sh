@@ -1,4 +1,7 @@
 #!/bin/bash
+# Copyright (c) 2026 Oboo Cheng
+# SPDX-License-Identifier: GPL-3.0-only
+#
 # Builds mihomo for the Android app (internal/droidvpn), which hands it the
 # TUN descriptor itself, for 64-bit ARM phones (arm64-v8a) and the 32-bit ARM
 # userspace many TV boxes run, even on 64-bit chips (armeabi-v7a):
@@ -11,7 +14,7 @@ set -euo pipefail
 [ "${1:-}" = mihomo ] || { echo "usage: JNI_DIR=<dir> $0 mihomo" >&2; exit 2; }
 : "${JNI_DIR:?JNI_DIR names where the executables go, as internal/droidvpn/kotlin/src/main/jniLibs}"
 
-MIHOMO_VERSION=v1.19.34
+MIHOMO_VERSION=v1.19.35
 NDK_VERSION=28.2.13676358
 
 here="$(cd "$(dirname "$0")" && pwd)"

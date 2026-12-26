@@ -43,10 +43,34 @@ func TestNamesUnresolved(t *testing.T) {
 		node("c", 0, true, failDNS), node("c", 50, true, ""),
 		// d: refusals are the site's doing, not the node's.
 		node("d", 0, true, failDNS), node("d", 0, true, failDNS), {Provider: "d", Tested: true, Refused: true},
+		// e: the config's own subscriptions' nodes can't say why they failed.
+		node("e", 0, true, failDNS), node("e", 0, true, failDNS), {Provider: "e", Tested: true, FromConfig: true},
 	}
-	for p, want := range map[string]bool{"a": true, "b": false, "c": false, "d": true, "none": false} {
+	for p, want := range map[string]bool{"a": true, "b": false, "c": false, "d": true, "e": true, "none": false} {
 		if got := namesUnresolved(nodes, p); got != want {
 			t.Errorf("%s: %v, want %v", p, got, want)
+		}
+	}
+}
+
+// TestHostsPattern: the names an entry of the core's hosts stands for.
+func TestHostsPattern(t *testing.T) {
+	for _, c := range []struct {
+		pattern, host string
+		want          bool
+	}{
+		{"a.example", "A.example", true},
+		{"a.example", "b.a.example", false},
+		{"+.example", "example", true},
+		{"+.example", "b.a.example", true},
+		{"+.example", "anexample", false},
+		{".example", "example", false},
+		{".example", "b.a.example", true},
+		{"*.example", "a.example", true},
+		{"*.example", "b.a.example", false},
+	} {
+		if got := hostsPattern(c.pattern, c.host); got != c.want {
+			t.Errorf("%s for %s: %v, want %v", c.pattern, c.host, got, c.want)
 		}
 	}
 }

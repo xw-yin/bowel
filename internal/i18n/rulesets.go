@@ -3,14 +3,7 @@ package i18n
 // The strings of imported rule sets, kept apart from the main tables so that
 // work on other parts merges cleanly.
 
-func init() {
-	for k, v := range jaRuleSets {
-		jaTable[k] = v
-	}
-	for k, v := range hantRuleSets {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaRuleSets, hantRuleSets) }
 
 var jaRuleSets = map[string]string{
 	"导入规则集":      "ルールセットをインポート",

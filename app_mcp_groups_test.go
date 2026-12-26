@@ -322,7 +322,7 @@ func TestRouteGroupsRestore(t *testing.T) {
 		}
 		return out
 	}
-	if out := must("route", "restore"); !strings.Contains(out, "No built-in route group to restore") {
+	if out := must("route", "restore"); !strings.Contains(out, "No route group to restore") {
 		t.Errorf("route restore with none deleted: %q", out)
 	}
 	must("rules", "add", "mine.example", "media")
@@ -456,7 +456,6 @@ func TestRouteGroupsUnderImportedRouting(t *testing.T) {
 		"create_route_group":  {"name": "Work"},
 		"move_route_group":    {"route": "Streaming", "position": 1},
 		"set_route_strategy":  {"route": "Streaming", "mode": "auto"},
-		"set_route_sites":     {"route": "Streaming", "sites": []string{"netflix.com"}},
 		"rename_route_group":  {"route": "Streaming", "name": "TV"},
 		"delete_route_group":  {"route": "Streaming"},
 		"restore_route_group": {"route": "media"},

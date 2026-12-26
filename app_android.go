@@ -114,7 +114,7 @@ func platformSetup(a *App) {
 		if cfg, _ := os.ReadFile(a.core.ConfigPath()); err != nil || core.TunKey(cfg) == "" {
 			return nil
 		}
-		return &vpnCore{pid: pid, vpn: v}
+		return &vpnCore{pid: pid, vpn: v, log: vpnCoreLog(a)}
 	}
 	// The background is Power's suspend on a phone, and coming back its
 	// resume. With the VPN on, a foreground service keeps the process
@@ -173,13 +173,13 @@ func spawnWithVPN(a *App, bin string) (core.Process, error) {
 	env = append(env, "SKIP_SYSTEM_IPV6_CHECK=true")
 	pid, err := v.Start(
 		droidvpn.Options{Session: "Bowel", MTU: 1500, OwnerSocket: owners, Excluded: a.settings.Get().VPNExcluded},
-		droidvpn.Core{Bin: bin, Args: args, Dir: dir, Env: env, Log: filepath.Join(dir, "core.android.log")},
+		droidvpn.Core{Bin: bin, Args: args, Dir: dir, Env: env, Log: vpnCoreLog(a)},
 	)
 	if err != nil {
 		return nil, fmt.Errorf("VPN: %w", err)
 	}
 	vpnCoreUp.Store(true)
-	return &vpnCore{pid: int(pid), vpn: v}, nil
+	return &vpnCore{pid: int(pid), vpn: v, log: vpnCoreLog(a)}, nil
 }
 
 // platformTakeOver takes over the VPN's core that outlived the app's last
@@ -219,12 +219,19 @@ var tookOver = make(chan struct{})
 type vpnCore struct {
 	pid   int
 	vpn   droidvpn.VPN
+	log   string
 	once  sync.Once
 	err   error
 	asked atomic.Bool
 }
 
+// vpnCoreLog is the file the VPN's core prints to, emptied at each start.
+func vpnCoreLog(a *App) string { return filepath.Join(a.core.Dir, "core.android.log") }
+
 func (c *vpnCore) Pid() int { return c.pid }
+
+// LastWords is the end of what the core printed, for core.Manager's error.
+func (c *vpnCore) LastWords(n int) string { return core.LastWords(c.log, n) }
 
 func (c *vpnCore) Wait() error {
 	c.once.Do(func() {

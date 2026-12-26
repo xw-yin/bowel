@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Oboo Cheng
+// SPDX-License-Identifier: GPL-3.0-only
+
 //go:build android
 
 // This file is mihomo's, not the owner module's: mobile/android/build.sh

@@ -3,14 +3,7 @@ package i18n
 // The strings of the download test (App.testBandwidth), kept apart from
 // the main tables so that work on other parts merges cleanly.
 
-func init() {
-	for k, v := range jaBandwidth {
-		jaTable[k] = v
-	}
-	for k, v := range hantBandwidth {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaBandwidth, hantBandwidth) }
 
 var jaBandwidth = map[string]string{
 	"没有测得通延迟的节点，先测一次延迟":                      "遅延テストに応答したノードがありません。先に遅延をテストしてください",

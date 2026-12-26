@@ -4,14 +4,7 @@ package i18n
 // agent's change), kept apart from the main tables so that work on other
 // parts merges cleanly.
 
-func init() {
-	for k, v := range jaMCP {
-		jaTable[k] = v
-	}
-	for k, v := range hantMCP {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaMCP, hantMCP) }
 
 var jaMCP = map[string]string{
 	"链接里隐藏的部分已修改":     "リンク内の非表示部分を変更しました",

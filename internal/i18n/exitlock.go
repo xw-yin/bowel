@@ -3,14 +3,7 @@ package i18n
 // The strings of the exit lock (routes.GroupConf.Locked), kept apart from
 // the main tables so that work on other parts merges cleanly.
 
-func init() {
-	for k, v := range jaExitLock {
-		jaTable[k] = v
-	}
-	for k, v := range hantExitLock {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaExitLock, hantExitLock) }
 
 var jaExitLock = map[string]string{
 	"路由组 %s 不能锁定出口":              "ルートグループ %s の出口はロックできません",

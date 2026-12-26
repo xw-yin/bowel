@@ -19,7 +19,7 @@ elif [ "$OS" = ios ]; then
   # The version the VPN extension links (mobile/bridge/tunnel).
   VERSION="${MIHOMO_VERSION:-$(awk '$1 == "github.com/metacubex/mihomo" { print $2 }' "$ROOT/mobile/bridge/go.mod")}"
 else
-  VERSION="${MIHOMO_VERSION:-v1.19.34}"
+  VERSION="${MIHOMO_VERSION:-v1.19.35}"
 fi
 DEST="$ROOT/resources/$OS-$ARCH/bin"
 
@@ -103,7 +103,9 @@ source below with these changes, which mobile/android/build.sh makes:
   - tunnel/tunnel.go: with a package-name resolver, the resolver alone
     finds the app behind a connection, as Android 10 and later require;
   - owner_android.go, from mobile/android/owner, is added to its main
-    package as that resolver.
+    package as that resolver, with the package it is in.
+What bowel adds and changes here is under the GNU General Public License,
+version 3, as well.
 bowel's source code, with build.sh and these files, is attached to each
 bowel release."
   source_copy
@@ -111,27 +113,31 @@ bowel release."
   exit 0
 fi
 if [ "$OS" = ios ]; then
-  notices "bowel's iOS app runs mihomo as a library in its VPN extension
-(mobile/bridge/tunnel, mobile/ios/PacketTunnel), built unmodified from the
-source below."
+  notices "bowel's iOS app runs mihomo as a library in its VPN extension, a program
+of its own (PlugIns/PacketTunnel.appex). The extension links mihomo, built
+unmodified from the source below, and is as a whole under the GNU General
+Public License, version 3.
+
+The extension's own source code is in mobile/bridge, mobile/ios/PacketTunnel
+and mobile/ios/build-tunnel.sh of bowel's, under the tag of the app's version:
+  https://github.com/21stware/bowel
+TUNNEL-LICENSE.md there says what the license covers. The app itself is under
+a license of its own."
   source_copy
   fetch_geo
   exit 0
 fi
 mkdir -p "$DEST"
 
-if [ "$OS-$ARCH" = windows-amd64 ]; then
-  # The default amd64 build needs AVX2 (x86-64-v3): on older PCs the core
-  # never starts and Bowel shows no core at all. v1
-  # runs on any amd64 CPU, as on Intel Macs below.
+if [ "$OS-$ARCH" = windows-amd64 ] || [ "$OS-$ARCH" = linux-amd64 ]; then
+  # The default amd64 build needs AVX2 (x86-64-v3): on older PCs, and the
+  # Atoms and Celerons of many NAS boxes, the core never starts and Bowel
+  # shows no core at all. v1 runs on any amd64 CPU, as on Intel Macs below.
   MIHOMO_VARIANT="${MIHOMO_VARIANT-v1}"
 fi
 if [ "$OS" = windows ]; then
   ASSET="mihomo-$OS-$ARCH${MIHOMO_VARIANT:+-$MIHOMO_VARIANT}-$VERSION.zip"; BIN="mihomo.exe"
 else
-  # MIHOMO_VARIANT picks a build for older CPUs: the Docker image takes
-  # amd64's "v1", which runs on the Atoms and Celerons of many NAS boxes,
-  # where the default build stops on an illegal instruction.
   ASSET="mihomo-$OS-$ARCH${MIHOMO_VARIANT:+-$MIHOMO_VARIANT}-$VERSION.gz"; BIN="mihomo"
 fi
 if [ "$OS" = darwin ]; then

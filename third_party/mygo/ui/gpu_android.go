@@ -32,10 +32,11 @@ func newGPURenderer(n platform.SurfaceNative) (gpuRenderer, error) {
 	// little draws only that: a focus moving across a TV redraws the two
 	// places it left and reached, not the screen.
 	r.Unchanged, r.Background = true, w.Background
-	if w.Ages && partialOn(gl.RendererName()) {
+	gpu := gl.RendererName()
+	if w.Ages && partialOn(gpu) {
 		r.Partial, r.BufferAge, r.Redraws = true, w.BufferAge, w.Redraws
 	}
-	return &windowRenderer{Renderer: r, w: w}, nil
+	return &windowRenderer{Renderer: r, w: w, damage: damageOn(gpu)}, nil
 }
 
 // partialOn reports whether frames draw in part on the GPU of that name:
@@ -55,6 +56,25 @@ func partialOn(gpu string) bool {
 	return strings.Contains(gpu, "PowerVR") || strings.Contains(gpu, "Adreno (TM) 8")
 }
 
+// damageOn reports whether the system is told what a frame changed
+// (EGL_KHR_swap_buffers_with_damage), for it to compose only that: on
+// PowerVR's alone. On a phone running ColorOS the display then kept the
+// lower part of a scrolled list as it was while the upper part moved. The
+// buffers were right: a screen recording, for which the system composes
+// whole frames, showed nothing wrong, so look at the display itself, not a
+// recording, before turning this on for more. Drawing in part (partialOn)
+// does not need it.
+// MYGO_DAMAGE=1 and 0 turn it on and off anywhere.
+func damageOn(gpu string) bool {
+	switch os.Getenv("MYGO_DAMAGE") {
+	case "1":
+		return true
+	case "0":
+		return false
+	}
+	return strings.Contains(gpu, "PowerVR")
+}
+
 // windowRenderer draws a frame and shows it. One the same as the last draws
 // nothing and is not swapped (gl.Renderer.Drew); the first frame on a new
 // EGL surface, after a resize or the background, draws whole (Invalidate).
@@ -66,6 +86,8 @@ func partialOn(gpu string) bool {
 type windowRenderer struct {
 	*gl.Renderer
 	w *gl.Window
+	// damage is whether Swap is told what changed (damageOn).
+	damage bool
 }
 
 func (r *windowRenderer) Render(s *scene.Scene) error {
@@ -77,7 +99,11 @@ func (r *windowRenderer) Render(s *scene.Scene) error {
 	if !r.Drew() {
 		return nil
 	}
-	if err := r.w.Swap(r.Changed(), s.Height); err != nil {
+	changed := r.Changed()
+	if !r.damage {
+		changed = nil // any of it
+	}
+	if err := r.w.Swap(changed, s.Height); err != nil {
 		r.Invalidate()
 		return err
 	}

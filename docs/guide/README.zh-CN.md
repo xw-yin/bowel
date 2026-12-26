@@ -19,6 +19,8 @@ Bowel 是 macOS、Windows、Linux 和 Android 上的 [mihomo](https://github.com
 - [已知限制](limits.zh-CN.md)：各平台缺少的功能和测试程度、TUN 的授权、导入的配置里哪些不用
 - [常见问题](faq.zh-CN.md)：从别的 Clash 客户端换过来、支持的协议、路由组的顺序、节点 DNS、测速用的流量、关掉接管后上不了网、数据、许可证
 - [出问题时](troubleshooting.zh-CN.md)：按 Bowel 显示的提示原文查它的意思和怎么办：订阅、内核、接管和 TUN、节点、升级、Android；看内核日志，提 issue 时附上什么
+- [帮助与联系](support.zh-CN.md)：怎样联系我们，要写明什么
+- [隐私政策](privacy.zh-CN.md)：哪些内容只留在你的设备上，Bowel 会连接谁
 
 ## 参考
 

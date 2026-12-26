@@ -2,7 +2,9 @@ package tun
 
 import (
 	"errors"
+	"net"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -17,7 +19,7 @@ import (
 func TestWinInstallStep(t *testing.T) {
 	dst := `C:\ProgramData\bowel\tun\S-1\mihomo.exe`
 	const log = `C:\Users\a b\Temp\bowel-tun\.mihomo-install.log`
-	st := winInstallStep(`C:\Users\a b\Temp\bowel-tun\.mihomo-1`, `C:\Users\a b\Temp\bowel-tun\.mihomo-2`, dst, "bowel-tun-S-1", log)
+	st := winInstallStep(`C:\Users\a b\Temp\bowel-tun\.mihomo-1`, "c0", `C:\Users\a b\Temp\bowel-tun\.mihomo-2`, "1a", dst, "bowel-tun-S-1", log)
 	if len(st)%2 != 0 || st[len(st)-1] != log {
 		t.Fatalf("step doesn't end on a path, the log's: %q", st)
 	}
@@ -49,11 +51,13 @@ func TestWinInstallStep(t *testing.T) {
 		` && (del /f /q "C:\ProgramData\bowel\tun\S-1\bowel-tun.exe.old" 2>nul & ver >nul)` +
 		` && (if exist "C:\ProgramData\bowel\tun\S-1\bowel-tun.exe" move /y "C:\ProgramData\bowel\tun\S-1\bowel-tun.exe" "C:\ProgramData\bowel\tun\S-1\bowel-tun.exe.old")` + to + ` 2>&1` +
 		` && copy /y /b "C:\Users\a b\Temp\bowel-tun\.mihomo-2" "C:\ProgramData\bowel\tun\S-1\bowel-tun.exe"` + to + ` 2>&1` +
+		` && (certutil -hashfile "C:\ProgramData\bowel\tun\S-1\bowel-tun.exe" SHA256 | findstr /i 1a || (echo bowel-staged-copy-changed` + to[1:] + ` & del /f /q "C:\ProgramData\bowel\tun\S-1\bowel-tun.exe" & exit /b 1))` +
 		` && (del /f /q "C:\Users\a b\Temp\bowel-tun\.mihomo-2" 2>nul & start "" /wait "C:\ProgramData\bowel\tun\S-1\bowel-tun.exe" tun-core --kill "C:\ProgramData\bowel\tun\S-1\mihomo.exe" & ver >nul)` +
 		` && (echo [core])` + to[1:] +
 		` && (del /f /q "C:\ProgramData\bowel\tun\S-1\mihomo.exe.old" 2>nul & ver >nul)` +
 		` && (if exist "C:\ProgramData\bowel\tun\S-1\mihomo.exe" move /y "C:\ProgramData\bowel\tun\S-1\mihomo.exe" "C:\ProgramData\bowel\tun\S-1\mihomo.exe.old")` + to + ` 2>&1` +
 		` && copy /y /b "C:\Users\a b\Temp\bowel-tun\.mihomo-1" "C:\ProgramData\bowel\tun\S-1\mihomo.exe"` + to + ` 2>&1` +
+		` && (certutil -hashfile "C:\ProgramData\bowel\tun\S-1\mihomo.exe" SHA256 | findstr /i c0 || (echo bowel-staged-copy-changed` + to[1:] + ` & del /f /q "C:\ProgramData\bowel\tun\S-1\mihomo.exe" & exit /b 1))` +
 		` && (del /f /q "C:\Users\a b\Temp\bowel-tun\.mihomo-1" 2>nul & ver >nul)` +
 		` && (echo [mark])` + to[1:] +
 		` && (echo per-start-1)> "C:\ProgramData\bowel\tun\S-1\installed"` +
@@ -69,7 +73,7 @@ func TestWinInstallStep(t *testing.T) {
 
 // Nothing is registered to run later: no task, no service, no Run key.
 func TestWinInstallStepRegistersNothing(t *testing.T) {
-	st := winInstallStep(`C:\T\.mihomo-1`, `C:\T\.mihomo-2`, `C:\P\b\tun\S\mihomo.exe`, "t", `C:\T\`+installLogName)
+	st := winInstallStep(`C:\T\.mihomo-1`, "c0", `C:\T\.mihomo-2`, "1a", `C:\P\b\tun\S\mihomo.exe`, "t", `C:\T\`+installLogName)
 	start := winStartStep(`C:\P\b\tun\S\bowel-tun.exe`, launcherArgs(appRef{1, 2, 3, 0}, `C:\P\b\tun\S\mihomo.exe`, `C:\core`), `C:\T\`+installLogName)
 	sh, err := winScript([]Step{st, start})
 	if err != nil {
@@ -92,7 +96,7 @@ func TestWinInstallStepRegistersNothing(t *testing.T) {
 // thrown away except where a failure is expected and ignored.
 func TestWinInstallStepParts(t *testing.T) {
 	log := `C:\T\` + installLogName
-	st := winInstallStep(`C:\T\.mihomo-1`, `C:\T\.mihomo-2`, `C:\P\b\tun\S\mihomo.exe`, "t", log)
+	st := winInstallStep(`C:\T\.mihomo-1`, "c0", `C:\T\.mihomo-2`, "1a", `C:\P\b\tun\S\mihomo.exe`, "t", log)
 	start := winStartStep(`C:\P\b\tun\S\bowel-tun.exe`, launcherArgs(appRef{1, 2, 3, 0}, `C:\P\b\tun\S\mihomo.exe`, `C:\core`), log)
 	sh, err := winScript([]Step{st, start})
 	if err != nil {
@@ -130,10 +134,10 @@ func TestWinInstallStepParts(t *testing.T) {
 	long := `C:\Users\` + strings.Repeat("u", 40) + `\AppData\Local\Temp\bowel-tun\`
 	sid := "S-1-5-21-1234567890-1234567890-1234567890-500001"
 	dst := `C:\ProgramData\bowel\tun\` + sid + `\mihomo.exe`
-	st = winInstallStep(long+".mihomo-1234567890", long+".mihomo-2234567890", dst, taskNameOf(sid), long+installLogName)
+	st = winInstallStep(long+".mihomo-1234567890", strings.Repeat("c", 64), long+".mihomo-2234567890", strings.Repeat("1", 64), dst, taskNameOf(sid), long+installLogName)
 	app := appRef{4294967295, 18446744073709551615, 18446744073709551615, 18446744073709551615}
 	start = winStartStep(launcherPath(dst), launcherArgs(app, dst, `C:\Users\`+strings.Repeat("u", 40)+`\AppData\Roaming\bowel\core`), long+installLogName)
-	if sh, _ = winScript([]Step{st, start}); len(sh) > 7000 {
+	if sh, _ = winScript([]Step{winHome(`C:\Windows\system32`), st, start}); len(sh) > 7500 {
 		t.Errorf("the command is %d characters long", len(sh))
 	}
 }
@@ -373,5 +377,43 @@ func TestStartCanceled(t *testing.T) {
 	var err error = startCanceled{}
 	if !errors.Is(err, ErrCanceled) || err.Error() == ErrCanceled.Error() || !strings.Contains(err.Error(), "关掉再打开 TUN") {
 		t.Errorf("canceled: %v", err)
+	}
+}
+
+// The core's check for IPv6 is skipped on a machine whose adapters have
+// IPv6 but no address beyond link-local (#622), and left alone where they
+// have none: there the TUN could not be given the address at all.
+func TestCoreEnv(t *testing.T) {
+	const skip, pipe = "SKIP_SYSTEM_IPV6_CHECK=true", "LISTEN_NAMEDPIPE_SDDL=x"
+	for _, c := range []struct {
+		name  string
+		addrs []string
+		want  []string
+	}{
+		{"an IPv4 network", []string{"127.0.0.1/8", "::1/128", "192.168.1.2/24", "fe80::1/64"}, []string{"A=b", pipe, skip}},
+		{"IPv6 too", []string{"::1/128", "192.168.1.2/24", "fe80::1/64", "2400:db8::5/64"}, []string{"A=b", pipe, skip}},
+		{"IPv6 turned off", []string{"127.0.0.1/8", "::1/128", "169.254.3.4/16", "192.168.1.2/24"}, []string{"A=b", pipe}},
+		{"addresses not read", nil, []string{"A=b", pipe}},
+	} {
+		var addrs []net.Addr
+		for _, a := range c.addrs {
+			ip, n, err := net.ParseCIDR(a)
+			if err != nil {
+				t.Fatal(err)
+			}
+			addrs = append(addrs, &net.IPNet{IP: ip, Mask: n.Mask})
+		}
+		if got := coreEnv([]string{"A=b"}, pipe, addrs); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// A copy that is not what was staged is told as such, whatever else the
+// part printed.
+func TestInstallReportChanged(t *testing.T) {
+	err := endedErr(1, "[staged]\r\n[dir]\r\n[launcher]\r\n1 file(s) copied.\r\n"+changedMark+"\r\n")
+	if err == nil || !strings.Contains(err.Error(), changedText()) {
+		t.Errorf("error %v", err)
 	}
 }

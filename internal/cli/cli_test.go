@@ -672,3 +672,14 @@ func TestRuleTestPortOnly(t *testing.T) {
 		t.Fatalf("%d %q %q", code, out, errOut)
 	}
 }
+
+// TestNodeTextEnds: a config's group switched to a word of the core's own
+// says what becomes of its traffic, and "—" only with no node left.
+func TestNodeTextEnds(t *testing.T) {
+	c := &Ctx{flags: map[string]string{}}
+	for ends, want := range map[string]string{"DIRECT": "直连", "REJECT": "拒绝", "PASS": "按后面的规则", "": "—"} {
+		if got := c.nodeText(route{Ends: ends}).text; got != want {
+			t.Errorf("%q: %q, want %q", ends, got, want)
+		}
+	}
+}

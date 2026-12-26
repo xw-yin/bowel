@@ -3,14 +3,7 @@ package i18n
 // The strings of switching a route group's node directly from the phone's
 // groups list, kept apart from the main tables so work merges cleanly.
 
-func init() {
-	for k, v := range jaPhoneRoutePick {
-		jaTable[k] = v
-	}
-	for k, v := range hantPhoneRoutePick {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaPhoneRoutePick, hantPhoneRoutePick) }
 
 var jaPhoneRoutePick = map[string]string{
 	"策略与规则": "ポリシーとルール",

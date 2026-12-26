@@ -177,6 +177,7 @@ func (s *System) ReleaseIdle() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	clear(s.glyphs)
+	s.clearFastGlyphs()
 	clear(s.runs)
 	clear(s.masks)
 	clear(s.transient)

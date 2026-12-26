@@ -119,6 +119,7 @@ internal object VpnLink {
     private val lock = Object()
     private var peer: Messenger? = null
     private var state: State? = null
+    private var ended = "" // how the last core did: its service goes right after it, and state with it
     private var shown: Status? = null
     private var asked: Pair<Long, CompletableFuture<Started>>? = null
     private val ids = AtomicLong(SystemClock.elapsedRealtimeNanos())
@@ -150,6 +151,7 @@ internal object VpnLink {
                 shown = null
             }
             state = s
+            if (s.pid == 0L) ended = s.exit
             lock.notifyAll()
             new
         }
@@ -186,7 +188,10 @@ internal object VpnLink {
         while (true) {
             val r = RunRequest(ids.incrementAndGet(), o, core)
             val answer = CompletableFuture<Started>()
-            synchronized(lock) { asked = r.id to answer }
+            synchronized(lock) {
+                asked = r.id to answer
+                ended = ""
+            }
             try {
                 // A service that waits for this (the tile's, the phone's
                 // start) is asked over the link: Android may refuse a start
@@ -226,7 +231,7 @@ internal object VpnLink {
         while (true) {
             val s = state
             if (s != null && s.pid != pid) return s.exit
-            if (s == null && !File("/proc/$pid").exists()) return ""
+            if (s == null && !File("/proc/$pid").exists()) return ended
             lock.wait(if (s != null) 0 else UNLINKED_POLL)
         }
         @Suppress("UNREACHABLE_CODE") ""

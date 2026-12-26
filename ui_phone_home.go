@@ -115,7 +115,7 @@ func phoneCellName(id string) string {
 	case "routes":
 		return i18n.T("路由组", "Route groups")
 	case "apps":
-		return i18n.T("谁在用", "Who's using it")
+		return usingWord()
 	case "events":
 		return i18n.T("刚刚", "Just now")
 	}
@@ -510,7 +510,7 @@ func phoneGroupLine(p *pal, col style.Color, name string, trail func()) ui.Eleme
 // app with the most.
 func (u *UI) phoneAppsNormal(p *pal) {
 	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
-		phoneCellHead(p, i18n.T("谁在用", "Who's using it"), nil)
+		phoneCellHead(p, usingWord(), nil)
 		ui.Column().Style(style.Padding(0, phoneX), style.Gap(space1)).Children(func() {
 			ui.RichText(func() {
 				ui.Text(func() string { return fmt.Sprint(u.tick.Get().Active) }).Style(style.FontSize(phoneTextTitle), style.FontWeight(600), style.TextColor(p.ink))
@@ -519,6 +519,9 @@ func (u *UI) phoneAppsNormal(p *pal) {
 			ui.Text(func() string {
 				if apps := u.tick.Get().Apps; len(apps) > 0 {
 					return apps[0].App + " · " + fmtRate(apps[0].Down)
+				}
+				if !namesApps() {
+					return i18n.T("没有连接", "No connections")
 				}
 				return i18n.T("现在没人在用", "Nobody right now")
 			}).Style(style.FontSize(phoneTextMeta), style.TextColor(p.mute), style.SingleLine(true), style.Ellipsis("…"))
@@ -557,13 +560,18 @@ type phoneHero struct {
 	rid, headline string
 	ex            NodeView
 	ok, bad, busy bool
+	ip            string // the address ex leaves by, while traffic is taken over
 }
 
 // phoneHeroNow is what the controls show now, followed in a binding.
 func (u *UI) phoneHeroNow() phoneHero {
 	rid := u.phoneHeroRoute()
 	headline, ex, ok, bad := u.heroHeadline(rid, true)
-	return phoneHero{rid, headline, ex, ok, bad, u.pending("node:" + rid)}
+	h := phoneHero{rid: rid, headline: headline, ex: ex, ok: ok, bad: bad, busy: u.pending("node:" + rid)}
+	if t := u.snap.Get().Takeover; ok && t.On && !(t.System.Wanted && t.System.Status == "hijacked") {
+		h.ip = ex.Where.IP
+	}
+	return h
 }
 
 // phoneHeroColor is the exit's color: the signal's when it fails, quieter
@@ -591,8 +599,9 @@ func (u *UI) phoneHeroNormal(p *pal, w float32) {
 				u.phoneIssueChip(p)
 			})
 			// The exit: its name, large, on a line of its own; under it its
-			// delay and, on the right, 换节点 naming the group, the one press
-			// that changes the node.
+			// delay over its address, in the room 换节点 leaves, and on the
+			// right 换节点 naming the group, the one press that changes the
+			// node.
 			ui.Row().Style(style.MinHeight(76), style.Padding(space1, 0, space2, 0), style.Gap(space3), style.Align(style.Center)).Children(func() {
 				ui.Dynamic(func() {
 					h := u.phoneHeroNow()
@@ -612,17 +621,32 @@ func (u *UI) phoneHeroNormal(p *pal, w float32) {
 							name.OnClick(func() { u.phoneOpenCell("routes", h.rid) })
 						}
 						ui.Row().Style(style.Gap(space3), style.Align(style.Center), style.MinWidth(0)).Children(func() {
-							if h.ok && h.ex.Tested {
-								if h.ex.Delay <= 0 {
-									failedDelay(p, h.ex, 14)
-								} else {
-									ui.RichText(func() {
-										ui.Text(fmt.Sprint(h.ex.Delay)).Style(style.FontSize(phoneTextHead), style.FontWeight(600), style.TextColor(delayColor(p, h.ex.Delay, h.ex.Tested)))
-										ui.Text(" ms").Style(style.FontSize(phoneTextMeta), style.TextColor(p.mute))
-									}).Style(style.FontFeatures("tnum"), style.NoWrap(true))
+							// The delay keeps its width where a long group's
+							// 换节点 leaves less: only the address gives way.
+							at := ui.Column().Style(style.Grow(1), style.Shrink(1), style.Basis(0)).Children(func() {
+								if h.ok && h.ex.Tested {
+									if h.ex.Delay <= 0 {
+										failedDelay(p, h.ex, 14)
+									} else {
+										ui.RichText(func() {
+											ui.Text(fmt.Sprint(h.ex.Delay)).Style(style.FontSize(phoneTextHead), style.FontWeight(600), style.TextColor(delayColor(p, h.ex.Delay, h.ex.Tested)))
+											ui.Text(" ms").Style(style.FontSize(phoneTextMeta), style.TextColor(p.mute))
+										}).Style(style.FontFeatures("tnum"), style.NoWrap(true))
+									}
 								}
+								if h.ip != "" {
+									ui.Text(h.ip).Style(style.FontSize(phoneTextLabel), style.LineHeight(leadText), style.FontFeatures("tnum"), style.TextColor(p.mute), style.SingleLine(true), style.Ellipsis("…")).
+										Label(i18n.T("出口 IP ", "Exit IP ") + h.ip)
+								}
+							})
+							if h.ip != "" {
+								// The address's line takes no room of its
+								// own, half of it over each gap, as 换节点
+								// reaches over them: nothing under them
+								// moves when the address comes.
+								half := p.measureSize(phoneTextLabel) * leadText / 2
+								at.Style(style.Margin(-half, 0, -half, 0))
 							}
-							ui.Spacer()
 							u.phoneSwapPill(p, h.rid)
 						})
 					})
@@ -907,7 +931,7 @@ func (u *UI) phoneSwap(rid string) (bool, string, string) {
 		return false, "", ""
 	}
 	r := u.route(rid)
-	if r.Direct && (!routes.ChoosesExit(rid) || u.snap.Get().Imported != nil) {
+	if r.Direct && (!routes.ChoosesExit(rid) || u.snap.Get().byConfig(rid)) {
 		return false, "", ""
 	}
 	label := i18n.T("换节点", "Change node")
@@ -965,7 +989,7 @@ func (u *UI) phoneMasterRow(p *pal) {
 					if on.Get() {
 						return i18n.T("流量经过 Bowel 分流", "Traffic goes through Bowel")
 					}
-					return i18n.T("所有应用直接上网", "Apps go online directly")
+					return i18n.T("没设代理的应用直接上网", "Apps without a proxy go online directly")
 				}).Style(style.FontSize(phoneTextMeta), style.TextColor(p.mute)), b, p)
 			})
 		})
@@ -1165,7 +1189,8 @@ func (u *UI) phoneGroupsShown() []RouteView {
 func (u *UI) phoneGroupExit(p *pal, r RouteView, small bool) {
 	rid := r.ID
 	name, delay := i18n.T("直接连接", "Direct"), i18n.T("国内 · 局域网", "Domestic · LAN")
-	if r.Reject {
+	word := r.Reject || r.Ends != "" // it has nothing to say beside it
+	if word {
 		name, delay = noNodeWord(r), ""
 	}
 	n, hasNode := u.node(r.Node)
@@ -1174,13 +1199,13 @@ func (u *UI) phoneGroupExit(p *pal, r RouteView, small bool) {
 	if hasNode {
 		u.see(n.Name, r.Main.URL)
 		name, delay = n.Display, fmtDelay(n)
-	} else if r.Direct && routes.ChoosesExit(rid) && u.snap.Get().Imported == nil {
+	} else if r.Direct && routes.ChoosesExit(rid) && !u.snap.Get().byConfig(rid) {
 		delay = "—"
 	}
 	if small {
 		if !hasNode {
 			name, delay = delay, ""
-			if r.Reject {
+			if word {
 				name = noNodeWord(r)
 			}
 		}
@@ -1235,7 +1260,7 @@ func (u *UI) phoneAddRuleSheet(p *pal) {
 					if im := u.snap.Get().Imported; im != nil {
 						name = im.Name
 					}
-					return fmt.Sprintf(i18n.T("现在按「%s」的配置分流，你自己的规则暂停，这时加的也不会生效。到提供商把它改回「仅使用节点」后恢复。", "Traffic is sorted by the config of “%s”: your own rules pause, and one added now won't apply. Switch it back to “Use its nodes only” in Providers to bring them back."), name)
+					return fmt.Sprintf(i18n.T("现在按「%s」的配置分流，你自己的规则暂停，这时加的也不会生效。到提供商把它的使用方式改成「合并」，两边的规则就都生效。", "Traffic is sorted by the config of “%s”: your own rules pause, and one added now won't apply. Change how it is used to “Merge” in Providers, and both apply."), name)
 				}).Style(style.FontSize(phoneTextBody), style.LineHeight(leadText), style.TextColor(p.ink2))
 				phoneBtnSmall(p, i18n.T("去提供商", "Go to Providers")).Key("to-providers").Style(style.AlignSelf(style.Start)).OnClick(func() {
 					open.Set(false)

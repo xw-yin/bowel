@@ -4,14 +4,7 @@ package i18n
 // (core.Imported.Unused), kept apart from the main tables so that work on
 // other parts merges cleanly.
 
-func init() {
-	for k, v := range jaUnused {
-		jaTable[k] = v
-	}
-	for k, v := range hantUnused {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaUnused, hantUnused) }
 
 var jaUnused = map[string]string{
 	"这份配置里的 %s 不会生效：DNS、TUN 和本机端口用的是 Bowel 自己的设置。": "この設定の %s は使われません。DNS、TUN、ローカルのポートは Bowel 自身の設定に従います。",

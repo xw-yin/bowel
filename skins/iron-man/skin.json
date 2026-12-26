@@ -1,0 +1,1904 @@
+{
+  "format": 1,
+  "id": "iron-man",
+  "version": "1.0.5",
+  "minApp": "0.5.11",
+  "author": "YasinTian",
+  "license": "CC-BY-4.0",
+  "names": {
+    "zh": "钢铁侠 · Mark III",
+    "en": "Iron Man · Mark III",
+    "ja": "アイアンマン · Mark III",
+    "zh-Hant": "鋼鐵人 · Mark III"
+  },
+  "notes": {
+    "zh": "红金切角搭配钛白或午夜蓝面板，代理开关亮起冰蓝色方舟反应堆。",
+    "en": "Red and gold trim on titanium white or midnight blue, with an ice-blue arc reactor on the proxy switch.",
+    "ja": "チタンホワイトとミッドナイトブルーのパネルに赤と金の縁取り。プロキシスイッチにはアイスブルーのアーク・リアクターが灯ります。",
+    "zh-Hant": "紅金切角搭配鈦白或午夜藍面板，代理開關亮起冰藍色方舟反應爐。"
+  },
+  "tags": [
+    "sci-fi",
+    "armor",
+    "red",
+    "gold",
+    "hud"
+  ],
+  "accent": "#B7202B",
+  "look": {
+    "font": "sans",
+    "display": "SF Pro Display, Segoe UI, Roboto, sans-serif",
+    "label": "mono",
+    "round": 0.55,
+    "caps": true,
+    "pick": "bracket",
+    "tags": "outline",
+    "marker": ""
+  },
+  "light": {
+    "paper": "#F4F6F8",
+    "paper2": "#E6EBEF",
+    "card": "#FCFDFE",
+    "sheet": "#FFFFFF",
+    "ink": "#121C2B",
+    "ink2": "#394758",
+    "mute": "#586A7B",
+    "faint": "#B4C3CF",
+    "hair": "#344F68@0.20",
+    "hair2": "#344F68@0.10",
+    "hover": "#197699@0.06",
+    "signal": "#BE2230",
+    "good": "#007667",
+    "warn": "#9B5C04",
+    "route": {
+      "default": "#007EA1",
+      "ai": "#AA6A08",
+      "media": "#C12138",
+      "dev": "#4A62B1",
+      "direct": "#657585"
+    },
+    "glow": null
+  },
+  "dark": {
+    "paper": "#0B111C",
+    "paper2": "#101B28",
+    "card": "#13202E",
+    "sheet": "#172333",
+    "ink": "#F3F8FF",
+    "ink2": "#C1CFDD",
+    "mute": "#91A6BC",
+    "faint": "#364855",
+    "hair": "#93BFD8@0.23",
+    "hair2": "#93BFD8@0.105",
+    "hover": "#67DDFD@0.06",
+    "signal": "#FF5B5E",
+    "good": "#55E5CA",
+    "warn": "#FFBD57",
+    "route": {
+      "default": "#55DDF9",
+      "ai": "#F3BA57",
+      "media": "#FF5264",
+      "dev": "#92A1FF",
+      "direct": "#8497AD"
+    },
+    "glow": null
+  },
+  "colors": {
+    "alloy": {
+      "light": "#86611f",
+      "dark": "#F7BE60"
+    },
+    "laser": {
+      "light": "#007995",
+      "dark": "#5DE6FF"
+    },
+    "ruby": {
+      "light": "#B01927",
+      "dark": "#FF4D4D"
+    },
+    "rule": {
+      "light": "#4d687c",
+      "dark": "#8fc9dd"
+    },
+    "plate": {
+      "light": "#DDE4EA",
+      "dark": "#121F2D"
+    },
+    "seam": {
+      "light": "#ACBCC8",
+      "dark": "#2C4154"
+    },
+    "visor": {
+      "light": "#B91E21",
+      "dark": "#E83C33"
+    },
+    "core": {
+      "light": "#265773",
+      "dark": "#7BCCDE"
+    },
+    "bronze": {
+      "light": "#b77f22",
+      "dark": "#dfa446"
+    },
+    "steel": {
+      "light": "#fdfefe",
+      "dark": "#1B2A39"
+    }
+  },
+  "symbols": {
+    "corner": {
+      "items": [
+        {
+          "kind": "path",
+          "d": "M-79 0H0V35L-12 23V16L-19 9H-70Z",
+          "fill": "$rule@0.085"
+        },
+        {
+          "kind": "path",
+          "d": "M-79 0L-70 9H-19L-12 16V23L0 35",
+          "stroke": "$rule@0.41",
+          "width": 0.75
+        },
+        {
+          "kind": "path",
+          "d": "M-54 0H0V17L-14 3H-51Z",
+          "fill": "$alloy@0.8"
+        },
+        {
+          "kind": "path",
+          "d": "M-17 0H0V17Z",
+          "fill": {
+            "linear": {
+              "angle": 55,
+              "stops": [
+                [
+                  "#861021",
+                  0
+                ],
+                [
+                  "#D52128",
+                  0.48
+                ],
+                [
+                  "#EA5D35",
+                  1
+                ]
+              ]
+            }
+          }
+        },
+        {
+          "kind": "path",
+          "d": "M-66 3h5l3 3h-5Zm8 0h5l3 3h-5Zm8 0h5l3 3h-5Z",
+          "fill": "$rule@0.61"
+        }
+      ]
+    },
+    "signature": {
+      "items": [
+        {
+          "kind": "path",
+          "d": "M8 0H27L26 4H10L9 6H22L25 9L23 16L20 18H0L1 14H17L18 11H5L3 9L5 2Z M29 0H51L50 4H42L38 18H31L35 4H28Z M43 18L57 0H66L69 18H62L61 15H52L50 18Z M56 11H61L60 5Z M70 18L75 0H93L96 3L94 9L90 12L94 18H86L82 12H79L77 18Z M80 8H88L89 4H81Z M96 18L101 0H108L106 7L117 0H126L112 9L121 18H111L105 11L103 18Z",
+          "fill": "$core"
+        },
+        {
+          "kind": "path",
+          "d": "M-5 17L12 -5H131L126 -2H14Z M124 16L150 -6L136 -3Z",
+          "fill": "$core"
+        },
+        {
+          "kind": "text",
+          "at": [
+            2,
+            18
+          ],
+          "text": {
+            "en": "I N D U S T R I E S",
+            "zh": "I N D U S T R I E S"
+          },
+          "face": "mono",
+          "size": 10,
+          "color": "$core",
+          "weight": 600
+        }
+      ]
+    },
+    "maker-plate": {
+      "items": [
+        {
+          "kind": "path",
+          "d": "M-243 0L-217 -26H-167L-148 -45H-39L-21 -63H0V0Z",
+          "fill": "$rule@0.043"
+        },
+        {
+          "kind": "path",
+          "d": "M-243 0L-217 -26H-167L-148 -45H-39L-21 -63H0",
+          "stroke": "$rule@0.34",
+          "width": 0.8
+        },
+        {
+          "kind": "path",
+          "d": "M-236 0L-214 -22H-164L-145 -41H-36L-18 -59H0",
+          "stroke": "$rule@0.2",
+          "width": 0.75
+        },
+        {
+          "kind": "path",
+          "d": "M-216 -8L-208 -16H-174L-182 -8Z",
+          "fill": "$rule@0.21"
+        },
+        {
+          "kind": "path",
+          "d": "M-166 -20L-145 -41H-131L-136 -36H-144L-160 -20Z",
+          "fill": "$bronze@0.78"
+        },
+        {
+          "kind": "use",
+          "at": [
+            -134,
+            -30
+          ],
+          "symbol": "signature",
+          "scale": 0.7,
+          "alpha": 0.53
+        },
+        {
+          "kind": "path",
+          "d": "M-30 -46L-15 -61H0V-55H-13L-22 -46Z",
+          "fill": "$visor@0.83"
+        },
+        {
+          "kind": "path",
+          "d": "M-4 -44V-20L-8 -16V-40Z",
+          "fill": "$alloy@0.72"
+        },
+        {
+          "kind": "circle",
+          "at": [
+            -16,
+            -13
+          ],
+          "r": 2.4,
+          "stroke": "$rule@0.46",
+          "width": 1
+        },
+        {
+          "kind": "line",
+          "at": [
+            -17.5,
+            -11.5
+          ],
+          "to": [
+            -14.5,
+            -14.5
+          ],
+          "color": "$rule@0.46",
+          "width": 0.8
+        }
+      ]
+    },
+    "sensor": {
+      "items": [
+        {
+          "kind": "circle",
+          "at": [
+            0,
+            0
+          ],
+          "r": 78,
+          "stroke": "$rule@0.19",
+          "width": 0.9
+        },
+        {
+          "kind": "circle",
+          "at": [
+            0,
+            0
+          ],
+          "r": 58,
+          "stroke": "$rule@0.21",
+          "width": 0.72
+        },
+        {
+          "kind": "circle",
+          "at": [
+            0,
+            0
+          ],
+          "r": 32,
+          "stroke": "$laser@0.34",
+          "width": 0.8
+        },
+        {
+          "kind": "circle",
+          "at": [
+            0,
+            0
+          ],
+          "r": 20,
+          "stroke": "$laser@0.26",
+          "width": 1.2
+        },
+        {
+          "kind": "path",
+          "d": "M71.99 1.26A72 72 0 0 1 38.15 61.06M25.80 67.22A72 72 0 0 1 -3.77 71.90M-11.26 71.11A72 72 0 0 1 -41.30 58.98M-69.86 17.42A72 72 0 0 1 -59.69 -40.26M-48.18 -53.51A72 72 0 0 1 54.34 -47.24M57.50 -43.33A72 72 0 0 1 71.61 -7.53",
+          "stroke": "$laser@0.37",
+          "width": 1
+        },
+        {
+          "kind": "path",
+          "d": "M53.18 9.38A54 54 0 0 1 41.37 34.71M-50.74 18.47A54 54 0 0 1 -53.87 -3.77M-25.35 -47.68A54 54 0 0 1 -5.64 -53.70M15.79 -51.64A54 54 0 0 1 27.00 -46.77",
+          "stroke": "$laser@0.35",
+          "width": 2.4
+        },
+        {
+          "kind": "path",
+          "d": "M61.85 4.32L64.84 4.53M61.40 8.63L64.37 9.05M60.65 12.89L63.58 13.51M59.60 17.09L62.48 17.92M56.64 25.22L59.38 26.44M54.74 29.11L57.39 30.52M52.58 32.85L55.12 34.44M50.16 36.44L52.59 38.21M44.60 43.07L46.76 45.15M41.49 46.07L43.49 48.30M38.17 48.86L40.02 51.22M34.67 51.40L36.35 53.89M27.18 55.73L28.49 58.42M23.23 57.49L24.35 60.27M19.16 58.97L20.09 61.82M15.00 60.16L15.72 63.07M6.48 61.66L6.79 64.64M2.16 61.96L2.27 64.96M-2.16 61.96L-2.27 64.96M-6.48 61.66L-6.79 64.64M-15.00 60.16L-15.72 63.07M-19.16 58.97L-20.09 61.82M-23.23 57.49L-24.35 60.27M-27.18 55.73L-28.49 58.42M-34.67 51.40L-36.35 53.89M-38.17 48.86L-40.02 51.22M-41.49 46.07L-43.49 48.30M-44.60 43.07L-46.76 45.15M-50.16 36.44L-52.59 38.21M-52.58 32.85L-55.12 34.44M-54.74 29.11L-57.39 30.52M-56.64 25.22L-59.38 26.44M-59.60 17.09L-62.48 17.92M-60.65 12.89L-63.58 13.51M-61.40 8.63L-64.37 9.05M-61.85 4.32L-64.84 4.53M-61.85 -4.32L-64.84 -4.53M-61.40 -8.63L-64.37 -9.05M-60.65 -12.89L-63.58 -13.51M-59.60 -17.09L-62.48 -17.92M-56.64 -25.22L-59.38 -26.44M-54.74 -29.11L-57.39 -30.52M-52.58 -32.85L-55.12 -34.44M-50.16 -36.44L-52.59 -38.21M-44.60 -43.07L-46.76 -45.15M-41.49 -46.07L-43.49 -48.30M-38.17 -48.86L-40.02 -51.22M-34.67 -51.40L-36.35 -53.89M-27.18 -55.73L-28.49 -58.42M-23.23 -57.49L-24.35 -60.27M-19.16 -58.97L-20.09 -61.82M-15.00 -60.16L-15.72 -63.07M-6.48 -61.66L-6.79 -64.64M-2.16 -61.96L-2.27 -64.96M2.16 -61.96L2.27 -64.96M6.48 -61.66L6.79 -64.64M15.00 -60.16L15.72 -63.07M19.16 -58.97L20.09 -61.82M23.23 -57.49L24.35 -60.27M27.18 -55.73L28.49 -58.42M34.67 -51.40L36.35 -53.89M38.17 -48.86L40.02 -51.22M41.49 -46.07L43.49 -48.30M44.60 -43.07L46.76 -45.15M50.16 -36.44L52.59 -38.21M52.58 -32.85L55.12 -34.44M54.74 -29.11L57.39 -30.52M56.64 -25.22L59.38 -26.44M59.60 -17.09L62.48 -17.92M60.65 -12.89L63.58 -13.51M61.40 -8.63L64.37 -9.05M61.85 -4.32L64.84 -4.53",
+          "stroke": "$rule@0.39",
+          "width": 0.9
+        },
+        {
+          "kind": "path",
+          "d": "M62.00 0.00L69.00 0.00M58.26 21.21L64.84 23.60M47.49 39.85L52.86 44.35M31.00 53.69L34.50 59.76M10.77 61.06L11.98 67.95M-10.77 61.06L-11.98 67.95M-31.00 53.69L-34.50 59.76M-47.49 39.85L-52.86 44.35M-58.26 21.21L-64.84 23.60M-62.00 0.00L-69.00 0.00M-58.26 -21.21L-64.84 -23.60M-47.49 -39.85L-52.86 -44.35M-31.00 -53.69L-34.50 -59.76M-10.77 -61.06L-11.98 -67.95M10.77 -61.06L11.98 -67.95M31.00 -53.69L34.50 -59.76M47.49 -39.85L52.86 -44.35M58.26 -21.21L64.84 -23.60",
+          "stroke": "$laser@0.38",
+          "width": 1.2
+        },
+        {
+          "kind": "path",
+          "d": "M-93 0H-48M48 0H93M0 -94V-49M0 49V94M-5 0H5M0 -5V5",
+          "stroke": "$rule@0.46",
+          "width": 0.95
+        },
+        {
+          "kind": "path",
+          "d": "M-24 -15H24L0 25Z",
+          "stroke": "$laser@0.49",
+          "width": 1.05
+        },
+        {
+          "kind": "path",
+          "d": "M-18 -11H18L0 19Z",
+          "fill": "$laser@0.08",
+          "stroke": "$laser@0.29",
+          "width": 0.8
+        },
+        {
+          "kind": "path",
+          "d": "M26 -25L53 -52H111M29 20L53 44H90",
+          "stroke": "$core@0.43",
+          "width": 0.8
+        },
+        {
+          "kind": "circle",
+          "at": [
+            26,
+            -25
+          ],
+          "r": 2,
+          "fill": "$laser@0.65"
+        },
+        {
+          "kind": "circle",
+          "at": [
+            29,
+            20
+          ],
+          "r": 2,
+          "fill": "$laser@0.65"
+        },
+        {
+          "kind": "text",
+          "at": [
+            66,
+            -69
+          ],
+          "text": {
+            "en": "J.A.R.V.I.S.",
+            "zh": "J.A.R.V.I.S."
+          },
+          "face": "mono",
+          "size": 11,
+          "color": "$core@0.78",
+          "weight": 500
+        },
+        {
+          "kind": "text",
+          "at": [
+            67,
+            46
+          ],
+          "text": {
+            "en": "MK-03",
+            "zh": "MK-03"
+          },
+          "face": "mono",
+          "size": 10,
+          "color": "$core@0.68",
+          "weight": 500
+        }
+      ]
+    }
+  },
+  "surfaces": {
+    "window": {
+      "layers": [
+        {
+          "id": "titanium",
+          "motion": "static",
+          "items": [
+            {
+              "kind": "glow",
+              "at": [
+                "42%",
+                0
+              ],
+              "r": "%max 32",
+              "color": {
+                "light": "#86d9f5@0.09",
+                "dark": "#0e90bf@0.075"
+              }
+            },
+            {
+              "kind": "rect",
+              "at": [
+                0,
+                0
+              ],
+              "size": [
+                "100%",
+                50
+              ],
+              "fill": {
+                "linear": {
+                  "angle": 90,
+                  "stops": [
+                    [
+                      "$plate@0.045",
+                      0
+                    ],
+                    [
+                      "$paper@0.01",
+                      1
+                    ]
+                  ]
+                }
+              },
+              "when": {
+                "platform": "desktop"
+              }
+            },
+            {
+              "kind": "line",
+              "at": [
+                0,
+                49.6
+              ],
+              "to": [
+                "100%",
+                49.6
+              ],
+              "color": "$hair",
+              "width": 0.85,
+              "when": {
+                "platform": "desktop"
+              }
+            },
+            {
+              "kind": "line",
+              "at": [
+                0,
+                0.75
+              ],
+              "to": [
+                "100%",
+                0.75
+              ],
+              "color": "$alloy@0.65",
+              "width": 1.5,
+              "when": {
+                "platform": "desktop"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "map": {
+      "layers": [
+        {
+          "id": "navigation-2",
+          "motion": "static",
+          "items": [
+            {
+              "kind": "grid",
+              "step": 27,
+              "width": 0.65,
+              "color": "$rule@0.053",
+              "major": {
+                "every": 4,
+                "color": "$rule@0.076"
+              }
+            },
+            {
+              "kind": "glow",
+              "at": [
+                "68%",
+                "60%"
+              ],
+              "r": "%min 78",
+              "color": {
+                "light": "#00A7D6@0.054",
+                "dark": "#0089BC@0.095"
+              }
+            }
+          ]
+        },
+        {
+          "id": "navigation-art-2",
+          "motion": "static",
+          "items": [
+            {
+              "kind": "group",
+              "at": [
+                "71%",
+                "61%"
+              ],
+              "items": [
+                {
+                  "kind": "use",
+                  "at": [
+                    0,
+                    0
+                  ],
+                  "symbol": "sensor"
+                }
+              ],
+              "when": {
+                "minWidth": 460,
+                "minHeight": 180
+              }
+            }
+          ],
+          "scale": {
+            "by": "height",
+            "ref": 360,
+            "max": 1.08
+          }
+        },
+        {
+          "id": "navigation",
+          "motion": "static",
+          "items": [
+            {
+              "kind": "group",
+              "at": [
+                "100%",
+                "100%"
+              ],
+              "items": [
+                {
+                  "kind": "path",
+                  "d": "M-210 -1H-60L-46 -15H-17V-50L0 -67",
+                  "stroke": "$rule@0.5",
+                  "width": 0.9
+                },
+                {
+                  "kind": "path",
+                  "d": "M-55 -1L-46 -10H-11V-39L0 -50V0Z",
+                  "fill": "$rule@0.10"
+                },
+                {
+                  "kind": "path",
+                  "d": "M-32 -7H-26L-21 -12H-27ZM-41 -7H-35L-30 -12H-36ZM-50 -7H-44L-39 -12H-45Z",
+                  "fill": "$bronze"
+                },
+                {
+                  "kind": "path",
+                  "d": "M-5 -8V-35L0 -40V-8Z",
+                  "fill": "$visor"
+                },
+                {
+                  "kind": "path",
+                  "d": "M-9 -66V-120M-5 -66V-130",
+                  "stroke": "$rule@0.51",
+                  "width": 0.75
+                }
+              ]
+            },
+            {
+              "kind": "group",
+              "at": [
+                "50%",
+                "100%"
+              ],
+              "items": [
+                {
+                  "kind": "path",
+                  "d": "M-46 0L-39 -7H39L46 0",
+                  "stroke": "$rule@0.49",
+                  "width": 0.85
+                },
+                {
+                  "kind": "path",
+                  "d": "M-23 -2H23L20 -5H-20Z",
+                  "fill": "$laser@0.56"
+                }
+              ],
+              "when": {
+                "minWidth": 665
+              }
+            }
+          ]
+        }
+      ],
+      "minSize": [
+        300,
+        145
+      ]
+    },
+    "card": {
+      "layers": [
+        {
+          "id": "identity-2",
+          "motion": "static",
+          "items": [
+            {
+              "kind": "rect",
+              "at": [
+                0,
+                0
+              ],
+              "size": [
+                "100%",
+                "100%"
+              ],
+              "fill": {
+                "linear": {
+                  "angle": 110,
+                  "stops": [
+                    [
+                      "$paper",
+                      0
+                    ],
+                    [
+                      "$plate",
+                      0.55
+                    ],
+                    [
+                      "$steel",
+                      1
+                    ]
+                  ]
+                }
+              }
+            },
+            {
+              "kind": "grid",
+              "step": 15,
+              "width": 0.6,
+              "color": "$rule@0.075"
+            }
+          ]
+        },
+        {
+          "id": "arc-core",
+          "motion": "static",
+          "items": [
+            {
+              "kind": "group",
+              "at": [
+                "50%",
+                "50%"
+              ],
+              "items": [
+                {
+                  "kind": "glow",
+                  "at": [
+                    0,
+                    0
+                  ],
+                  "r": 112,
+                  "color": {
+                    "light": "#13c6e5@0.23",
+                    "dark": "#00d6ff@0.33"
+                  }
+                },
+                {
+                  "kind": "image",
+                  "src": "arc.png",
+                  "at": [
+                    -79,
+                    -79
+                  ],
+                  "size": [
+                    158,
+                    158
+                  ],
+                  "anchor": [
+                    0,
+                    0
+                  ],
+                  "fit": "contain"
+                }
+              ]
+            }
+          ],
+          "scale": {
+            "by": "min",
+            "ref": 230,
+            "max": 1.25
+          }
+        },
+        {
+          "id": "identity",
+          "motion": "static",
+          "items": [
+            {
+              "kind": "use",
+              "at": [
+                "100%",
+                0
+              ],
+              "symbol": "corner",
+              "scale": 0.65
+            },
+            {
+              "kind": "group",
+              "at": [
+                0,
+                "100%"
+              ],
+              "items": [
+                {
+                  "kind": "path",
+                  "d": "M0 -23L15 -8H67L75 0H0Z",
+                  "fill": "$visor"
+                },
+                {
+                  "kind": "path",
+                  "d": "M13 -4H64L68 0H17Z",
+                  "fill": "$bronze"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "adorn": {
+    "cell": [
+      {
+        "kind": "group",
+        "at": [
+          0,
+          0
+        ],
+        "items": [
+          {
+            "kind": "rect",
+            "at": [
+              0,
+              0
+            ],
+            "size": [
+              "100%",
+              "100%"
+            ],
+            "fill": {
+              "linear": {
+                "angle": 0,
+                "stops": [
+                  [
+                    "$paper@0",
+                    0
+                  ],
+                  [
+                    "$paper@0",
+                    0.53
+                  ],
+                  [
+                    "$plate@0.34",
+                    0.9
+                  ],
+                  [
+                    "$plate@0.55",
+                    1
+                  ]
+                ]
+              }
+            }
+          },
+          {
+            "kind": "group",
+            "at": [
+              "100%",
+              0
+            ],
+            "items": [
+              {
+                "kind": "path",
+                "d": "M-121 0H0V59L-9 50V40L-36 13H-108Z",
+                "fill": "$rule@0.13"
+              },
+              {
+                "kind": "path",
+                "d": "M-121 0L-108 13H-36L-9 40V50L0 59",
+                "stroke": "$rule@0.42",
+                "width": 0.8
+              },
+              {
+                "kind": "path",
+                "d": "M-84 0H0V35L-31 4H-80Z",
+                "fill": "$visor"
+              },
+              {
+                "kind": "path",
+                "d": "M-29 0H0V28Z",
+                "fill": {
+                  "linear": {
+                    "angle": 45,
+                    "stops": [
+                      [
+                        "#F85737",
+                        0
+                      ],
+                      [
+                        "#AE0D1B",
+                        0.4
+                      ],
+                      [
+                        "#580C15",
+                        1
+                      ]
+                    ]
+                  }
+                }
+              },
+              {
+                "kind": "path",
+                "d": "M-64 7H-35L-30 12H-59Z",
+                "fill": {
+                  "linear": {
+                    "angle": 12,
+                    "stops": [
+                      [
+                        "#BB7523",
+                        0
+                      ],
+                      [
+                        "#FFDA78",
+                        1
+                      ]
+                    ]
+                  }
+                }
+              },
+              {
+                "kind": "path",
+                "d": "M-8 39V27L-5 30V42Z",
+                "fill": "$alloy"
+              },
+              {
+                "kind": "path",
+                "d": "M-128 2h-4l7 7h4ZM-136 2h-4l7 7h4ZM-144 2h-4l7 7h4Z",
+                "fill": "$rule@0.61"
+              }
+            ],
+            "when": {
+              "minWidth": 330
+            }
+          },
+          {
+            "kind": "group",
+            "at": [
+              "100%",
+              "100%"
+            ],
+            "items": [
+              {
+                "kind": "path",
+                "d": "M-156 0H0V-55L-21 -34V-27L-36 -12H-144Z",
+                "fill": "$rule@0.10"
+              },
+              {
+                "kind": "path",
+                "d": "M-156 0L-144 -12H-36L-21 -27V-34L-1 -54",
+                "stroke": "$rule@0.56",
+                "width": 0.85
+              },
+              {
+                "kind": "path",
+                "d": "M-115 0L-108 -7H-32L0 -39V0Z",
+                "fill": {
+                  "linear": {
+                    "angle": -7,
+                    "stops": [
+                      [
+                        "#71121D",
+                        0
+                      ],
+                      [
+                        "#CB2422",
+                        0.37
+                      ],
+                      [
+                        "#8D0511",
+                        0.66
+                      ],
+                      [
+                        "#DE2821",
+                        1
+                      ]
+                    ]
+                  }
+                }
+              },
+              {
+                "kind": "path",
+                "d": "M-93 -2H-36L-31 -6H-89Z",
+                "fill": {
+                  "linear": {
+                    "angle": 0,
+                    "stops": [
+                      [
+                        "#8B4F22",
+                        0
+                      ],
+                      [
+                        "#F6AA43",
+                        0.25
+                      ],
+                      [
+                        "#FFE59A",
+                        0.46
+                      ],
+                      [
+                        "#CB7B29",
+                        1
+                      ]
+                    ]
+                  }
+                }
+              },
+              {
+                "kind": "path",
+                "d": "M-18 -17L-2 -33V-29L-18 -13Z",
+                "fill": "#F1AE51"
+              }
+            ],
+            "when": {
+              "minWidth": 336,
+              "maxHeight": 500
+            }
+          },
+          {
+            "kind": "group",
+            "at": [
+              "100%",
+              "50%"
+            ],
+            "items": [
+              {
+                "kind": "path",
+                "d": "M-2 -28L-5 -25V25L-2 28Z",
+                "fill": "$bronze@0.72"
+              },
+              {
+                "kind": "path",
+                "d": "M-2 -16V16",
+                "stroke": "$ruby",
+                "width": 1.75
+              }
+            ],
+            "when": {
+              "minWidth": 370,
+              "maxHeight": 500
+            }
+          }
+        ],
+        "when": {
+          "cell": "hero"
+        }
+      },
+      {
+        "kind": "group",
+        "at": [
+          0,
+          0
+        ],
+        "items": [
+          {
+            "kind": "use",
+            "at": [
+              "100%",
+              0
+            ],
+            "symbol": "corner",
+            "scale": 1
+          }
+        ],
+        "when": {
+          "cell": "groups",
+          "minWidth": 195
+        }
+      },
+      {
+        "kind": "group",
+        "at": [
+          0,
+          0
+        ],
+        "items": [
+          {
+            "kind": "use",
+            "at": [
+              "100%",
+              0
+            ],
+            "symbol": "corner",
+            "scale": 1
+          }
+        ],
+        "when": {
+          "cell": "mode",
+          "minWidth": 195
+        }
+      },
+      {
+        "kind": "group",
+        "at": [
+          0,
+          0
+        ],
+        "items": [
+          {
+            "kind": "path",
+            "d": "M0 16L3 19V34L0 37Z",
+            "fill": "$visor"
+          },
+          {
+            "kind": "path",
+            "d": "M0 37L3 34V39L0 42Z",
+            "fill": "$bronze"
+          },
+          {
+            "kind": "rect",
+            "at": [
+              0,
+              0
+            ],
+            "size": [
+              "100%",
+              9
+            ],
+            "fill": {
+              "linear": {
+                "angle": 90,
+                "stops": [
+                  [
+                    "$rule@0.02",
+                    0
+                  ],
+                  [
+                    "$rule@0",
+                    1
+                  ]
+                ]
+              }
+            }
+          }
+        ],
+        "when": {
+          "cell": "mode"
+        }
+      },
+      {
+        "kind": "group",
+        "at": [
+          0,
+          0
+        ],
+        "items": [
+          {
+            "kind": "path",
+            "d": "M0 16L3 19V34L0 37Z",
+            "fill": "$visor"
+          },
+          {
+            "kind": "path",
+            "d": "M0 37L3 34V39L0 42Z",
+            "fill": "$bronze"
+          },
+          {
+            "kind": "rect",
+            "at": [
+              0,
+              0
+            ],
+            "size": [
+              "100%",
+              9
+            ],
+            "fill": {
+              "linear": {
+                "angle": 90,
+                "stops": [
+                  [
+                    "$rule@0.02",
+                    0
+                  ],
+                  [
+                    "$rule@0",
+                    1
+                  ]
+                ]
+              }
+            }
+          }
+        ],
+        "when": {
+          "cell": "takeover"
+        }
+      },
+      {
+        "kind": "group",
+        "at": [
+          0,
+          0
+        ],
+        "items": [
+          {
+            "kind": "path",
+            "d": "M0 16L3 19V34L0 37Z",
+            "fill": "$visor"
+          },
+          {
+            "kind": "path",
+            "d": "M0 37L3 34V39L0 42Z",
+            "fill": "$bronze"
+          },
+          {
+            "kind": "rect",
+            "at": [
+              0,
+              0
+            ],
+            "size": [
+              "100%",
+              9
+            ],
+            "fill": {
+              "linear": {
+                "angle": 90,
+                "stops": [
+                  [
+                    "$rule@0.02",
+                    0
+                  ],
+                  [
+                    "$rule@0",
+                    1
+                  ]
+                ]
+              }
+            }
+          }
+        ],
+        "when": {
+          "cell": "groups"
+        }
+      },
+      {
+        "kind": "group",
+        "at": [
+          0,
+          0
+        ],
+        "items": [
+          {
+            "kind": "path",
+            "d": "M0 16L3 19V34L0 37Z",
+            "fill": "$visor"
+          },
+          {
+            "kind": "path",
+            "d": "M0 37L3 34V39L0 42Z",
+            "fill": "$bronze"
+          },
+          {
+            "kind": "rect",
+            "at": [
+              0,
+              0
+            ],
+            "size": [
+              "100%",
+              9
+            ],
+            "fill": {
+              "linear": {
+                "angle": 90,
+                "stops": [
+                  [
+                    "$rule@0.02",
+                    0
+                  ],
+                  [
+                    "$rule@0",
+                    1
+                  ]
+                ]
+              }
+            }
+          }
+        ],
+        "when": {
+          "cell": "traffic"
+        }
+      },
+      {
+        "kind": "group",
+        "at": [
+          0,
+          0
+        ],
+        "items": [
+          {
+            "kind": "path",
+            "d": "M0 16L3 19V34L0 37Z",
+            "fill": "$visor"
+          },
+          {
+            "kind": "path",
+            "d": "M0 37L3 34V39L0 42Z",
+            "fill": "$bronze"
+          },
+          {
+            "kind": "rect",
+            "at": [
+              0,
+              0
+            ],
+            "size": [
+              "100%",
+              9
+            ],
+            "fill": {
+              "linear": {
+                "angle": 90,
+                "stops": [
+                  [
+                    "$rule@0.02",
+                    0
+                  ],
+                  [
+                    "$rule@0",
+                    1
+                  ]
+                ]
+              }
+            }
+          }
+        ],
+        "when": {
+          "cell": "apps"
+        }
+      },
+      {
+        "kind": "group",
+        "at": [
+          0,
+          0
+        ],
+        "items": [
+          {
+            "kind": "path",
+            "d": "M0 16L3 19V34L0 37Z",
+            "fill": "$visor"
+          },
+          {
+            "kind": "path",
+            "d": "M0 37L3 34V39L0 42Z",
+            "fill": "$bronze"
+          },
+          {
+            "kind": "rect",
+            "at": [
+              0,
+              0
+            ],
+            "size": [
+              "100%",
+              9
+            ],
+            "fill": {
+              "linear": {
+                "angle": 90,
+                "stops": [
+                  [
+                    "$rule@0.02",
+                    0
+                  ],
+                  [
+                    "$rule@0",
+                    1
+                  ]
+                ]
+              }
+            }
+          }
+        ],
+        "when": {
+          "cell": "events"
+        }
+      },
+      {
+        "kind": "group",
+        "at": [
+          0,
+          0
+        ],
+        "items": [
+          {
+            "kind": "use",
+            "at": [
+              "100%",
+              "100%"
+            ],
+            "symbol": "maker-plate",
+            "scale": 1
+          }
+        ],
+        "when": {
+          "cell": "mode",
+          "minWidth": 345,
+          "minHeight": 175
+        }
+      },
+      {
+        "kind": "group",
+        "at": [
+          0,
+          0
+        ],
+        "items": [
+          {
+            "kind": "group",
+            "at": [
+              0,
+              "100%"
+            ],
+            "items": [
+              {
+                "kind": "path",
+                "d": "M0 -63H7L19 -51H35L43 -43H95",
+                "stroke": "$rule@0.3",
+                "width": 0.8
+              },
+              {
+                "kind": "path",
+                "d": "M0 -59H5L17 -47H33L41 -39H74",
+                "stroke": "$rule@0.2",
+                "width": 0.75
+              },
+              {
+                "kind": "path",
+                "d": "M0 -61H7L18 -50H12L6 -55H0Z",
+                "fill": "$visor@0.83"
+              },
+              {
+                "kind": "path",
+                "d": "M7 -38V-18L4 -21V-41Z",
+                "fill": "$bronze@0.7"
+              }
+            ]
+          },
+          {
+            "kind": "group",
+            "at": [
+              "100%",
+              "100%"
+            ],
+            "items": [
+              {
+                "kind": "path",
+                "d": "M-116 0L-99 -17H-26L-8 -35V-55L0 -63V0Z",
+                "fill": "$rule@0.054"
+              },
+              {
+                "kind": "path",
+                "d": "M-116 0L-99 -17H-26L-8 -35V-55L0 -63",
+                "stroke": "$rule@0.36",
+                "width": 0.8
+              },
+              {
+                "kind": "path",
+                "d": "M-88 -12H-35L-43 -4H-96Z",
+                "fill": "$rule@0.14"
+              },
+              {
+                "kind": "path",
+                "d": "M-88 -12H-82L-90 -4H-96ZM-79 -12H-73L-81 -4H-87ZM-70 -12H-64L-72 -4H-78Z",
+                "fill": "$bronze@0.85"
+              }
+            ]
+          }
+        ],
+        "when": {
+          "cell": "takeover",
+          "minHeight": 190,
+          "minWidth": 335
+        }
+      },
+      {
+        "kind": "group",
+        "at": [
+          0,
+          0
+        ],
+        "items": [
+          {
+            "kind": "group",
+            "at": [
+              "100%",
+              0
+            ],
+            "items": [
+              {
+                "kind": "path",
+                "d": "M-93 0L-85 8H-47L-42 13H-12L0 25",
+                "stroke": "$rule@0.37",
+                "width": 0.8
+              },
+              {
+                "kind": "path",
+                "d": "M-81 0H-40L-45 5H-76Z",
+                "fill": "$rule@0.14"
+              },
+              {
+                "kind": "path",
+                "d": "M-35 3H-30L-35 9H-40ZM-27 3H-22L-27 9H-32ZM-19 3H-14L-19 9H-24Z",
+                "fill": "$bronze@0.74"
+              }
+            ]
+          }
+        ],
+        "when": {
+          "cell": "traffic",
+          "minWidth": 215
+        }
+      },
+      {
+        "kind": "group",
+        "at": [
+          0,
+          0
+        ],
+        "items": [
+          {
+            "kind": "group",
+            "at": [
+              "100%",
+              0
+            ],
+            "items": [
+              {
+                "kind": "path",
+                "d": "M-93 0L-85 8H-47L-42 13H-12L0 25",
+                "stroke": "$rule@0.37",
+                "width": 0.8
+              },
+              {
+                "kind": "path",
+                "d": "M-81 0H-40L-45 5H-76Z",
+                "fill": "$rule@0.14"
+              },
+              {
+                "kind": "path",
+                "d": "M-35 3H-30L-35 9H-40ZM-27 3H-22L-27 9H-32ZM-19 3H-14L-19 9H-24Z",
+                "fill": "$bronze@0.74"
+              }
+            ]
+          }
+        ],
+        "when": {
+          "cell": "apps",
+          "minWidth": 215
+        }
+      },
+      {
+        "kind": "group",
+        "at": [
+          0,
+          0
+        ],
+        "items": [
+          {
+            "kind": "group",
+            "at": [
+              "100%",
+              0
+            ],
+            "items": [
+              {
+                "kind": "path",
+                "d": "M-93 0L-85 8H-47L-42 13H-12L0 25",
+                "stroke": "$rule@0.37",
+                "width": 0.8
+              },
+              {
+                "kind": "path",
+                "d": "M-81 0H-40L-45 5H-76Z",
+                "fill": "$rule@0.14"
+              },
+              {
+                "kind": "path",
+                "d": "M-35 3H-30L-35 9H-40ZM-27 3H-22L-27 9H-32ZM-19 3H-14L-19 9H-24Z",
+                "fill": "$bronze@0.74"
+              }
+            ]
+          }
+        ],
+        "when": {
+          "cell": "events",
+          "minWidth": 215
+        }
+      }
+    ],
+    "exit": [
+      {
+        "kind": "path",
+        "d": "M0 11V5L5 0H14M0 11V5",
+        "stroke": "$visor",
+        "width": 1.6
+      },
+      {
+        "kind": "group",
+        "at": [
+          "100%",
+          "100%"
+        ],
+        "items": [
+          {
+            "kind": "path",
+            "d": "M-14 0H-5L0 -5V-11",
+            "stroke": "$bronze",
+            "width": 1.6
+          }
+        ]
+      }
+    ],
+    "button": [
+      {
+        "kind": "rect",
+        "at": [
+          0.5,
+          0.5
+        ],
+        "size": [
+          "100% - 1",
+          "100% - 1"
+        ],
+        "fill": {
+          "linear": {
+            "angle": 98,
+            "stops": [
+              [
+                "#DC3028",
+                0
+              ],
+              [
+                "#C01920",
+                0.22
+              ],
+              [
+                "#AC0C1C",
+                0.74
+              ],
+              [
+                "#8E0818",
+                1
+              ]
+            ]
+          }
+        },
+        "stroke": "#770D1A",
+        "width": 1,
+        "cut": [
+          6,
+          1,
+          6,
+          1
+        ],
+        "when": {
+          "on": true
+        }
+      },
+      {
+        "kind": "group",
+        "at": [
+          0,
+          0
+        ],
+        "items": [
+          {
+            "kind": "line",
+            "at": [
+              7,
+              1.5
+            ],
+            "to": [
+              "100% - 2",
+              1.5
+            ],
+            "color": "#FF9B63@0.65",
+            "width": 0.8
+          },
+          {
+            "kind": "group",
+            "at": [
+              "100%",
+              "100%"
+            ],
+            "items": [
+              {
+                "kind": "path",
+                "d": "M-16 -2H-8L-3 -7V-3L-6 0H-18Z",
+                "fill": "#F7C25F"
+              }
+            ]
+          }
+        ],
+        "when": {
+          "on": true
+        }
+      },
+      {
+        "kind": "rect",
+        "at": [
+          0.5,
+          0.5
+        ],
+        "size": [
+          "100% - 1",
+          "100% - 1"
+        ],
+        "fill": {
+          "linear": {
+            "angle": 90,
+            "stops": [
+              [
+                "$card",
+                0
+              ],
+              [
+                "$plate",
+                1
+              ]
+            ]
+          }
+        },
+        "stroke": "$rule@0.58",
+        "width": 1,
+        "cut": [
+          6,
+          1,
+          6,
+          1
+        ],
+        "when": {
+          "on": false
+        }
+      },
+      {
+        "kind": "group",
+        "at": [
+          "100%",
+          "100%"
+        ],
+        "items": [
+          {
+            "kind": "path",
+            "d": "M-15 -1H-7L-1 -7",
+            "stroke": "$bronze@0.77",
+            "width": 1.3
+          }
+        ],
+        "when": {
+          "on": false
+        }
+      }
+    ],
+    "picked": [
+      {
+        "kind": "group",
+        "at": [
+          0,
+          0
+        ],
+        "items": [
+          {
+            "kind": "rect",
+            "at": [
+              0.5,
+              0.5
+            ],
+            "size": [
+              "100% - 1",
+              "100% - 1"
+            ],
+            "fill": {
+              "light": "#C30C18@0.077",
+              "dark": "#FF2936@0.12"
+            },
+            "stroke": "$ruby@0.34",
+            "width": 0.85,
+            "cut": [
+              5,
+              1,
+              5,
+              1
+            ]
+          },
+          {
+            "kind": "path",
+            "d": "M0 6L6 0H20L18 2H7L2 7V14H0Z",
+            "fill": "$visor"
+          },
+          {
+            "kind": "group",
+            "at": [
+              "100%",
+              "100%"
+            ],
+            "items": [
+              {
+                "kind": "path",
+                "d": "M0 -6L-6 0H-20L-18 -2H-7L-2 -7V-14H0Z",
+                "fill": "$bronze"
+              }
+            ]
+          }
+        ],
+        "when": {
+          "on": true
+        }
+      }
+    ],
+    "pill": [
+      {
+        "kind": "rect",
+        "at": [
+          0.5,
+          0.5
+        ],
+        "size": [
+          "100% - 1",
+          "100% - 1"
+        ],
+        "fill": "$plate@0.9",
+        "stroke": "$rule@0.41",
+        "width": 0.8,
+        "cut": [
+          6,
+          1,
+          6,
+          1
+        ]
+      }
+    ],
+    "switch-track": [
+      {
+        "kind": "rect",
+        "at": [
+          0.5,
+          0.5
+        ],
+        "size": [
+          "100% - 1",
+          "100% - 1"
+        ],
+        "fill": "$plate",
+        "stroke": "$rule@0.65",
+        "width": 1,
+        "cut": 6,
+        "when": {
+          "on": false
+        }
+      },
+      {
+        "kind": "rect",
+        "at": [
+          0.5,
+          0.5
+        ],
+        "size": [
+          "100% - 1",
+          "100% - 1"
+        ],
+        "fill": {
+          "linear": {
+            "angle": 98,
+            "stops": [
+              [
+                "#DC3028",
+                0
+              ],
+              [
+                "#C01920",
+                0.22
+              ],
+              [
+                "#AC0C1C",
+                0.74
+              ],
+              [
+                "#8E0818",
+                1
+              ]
+            ]
+          }
+        },
+        "stroke": "#9E1420",
+        "width": 1,
+        "cut": 6,
+        "when": {
+          "on": true
+        }
+      },
+      {
+        "kind": "group",
+        "at": [
+          6,
+          "50%"
+        ],
+        "items": [
+          {
+            "kind": "path",
+            "d": "M0 -4L4 0L0 4M5 -4L9 0L5 4",
+            "stroke": "#FFE1A1",
+            "width": 1.4
+          }
+        ],
+        "when": {
+          "on": true
+        }
+      }
+    ],
+    "switch-knob": [
+      {
+        "kind": "image",
+        "at": [
+          1.5,
+          1.5
+        ],
+        "size": [
+          "100% - 3",
+          "100% - 3"
+        ],
+        "anchor": [
+          0,
+          0
+        ],
+        "fit": "contain",
+        "src": "arc.png",
+        "when": {
+          "on": true
+        }
+      },
+      {
+        "kind": "circle",
+        "at": [
+          "50%",
+          "50%"
+        ],
+        "r": "38%",
+        "fill": "$mute",
+        "when": {
+          "on": false
+        }
+      }
+    ]
+  }
+}

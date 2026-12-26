@@ -151,3 +151,63 @@ func TestIOSIconAppearancesActool(t *testing.T) {
 		t.Errorf("compiled Assets.car missing or empty: %v", err)
 	}
 }
+
+// ios.icon is an Icon Composer document, which fills the icon's square: the
+// PNG icon of the desktop, with room around it, would show a white edge.
+func TestIOSIconComposer(t *testing.T) {
+	for _, bad := range []string{`{"icon":"art/icon.png"}`, `{"icon":"art/App.icon","darkIcon":"art/dark.png"}`} {
+		dir := t.TempDir()
+		writeBytes(t, filepath.Join(dir, jsonConfig), []byte(`{"ios":`+bad+`}`))
+		writeBytes(t, filepath.Join(dir, "resources", "icon.png"), solidPNG(t, 4, color.Transparent))
+		if _, err := loadConfig(dir); err == nil || !strings.Contains(err.Error(), "ios.icon") {
+			t.Errorf("%s: %v, want an error about ios.icon", bad, err)
+		}
+	}
+
+	if runtime.GOOS != "darwin" {
+		t.Skip("actool needs macOS")
+	}
+	if out, err := exec.Command("xcrun", "--sdk", "iphonesimulator", "--show-sdk-version").Output(); err != nil || len(out) < 2 || string(out[:2]) < "26" {
+		t.Skip("an Icon Composer document needs Xcode 26 or later")
+	}
+	dir := t.TempDir()
+	writeBytes(t, filepath.Join(dir, jsonConfig), []byte(`{"ios":{"icon":"art/Any Name.icon"}}`))
+	// The desktop's icon: nothing but its transparent room.
+	writeBytes(t, filepath.Join(dir, "resources", "icon.png"), solidPNG(t, 4, color.Transparent))
+	writeBytes(t, filepath.Join(dir, "art", "Any Name.icon", "icon.json"), []byte(`{
+  "fill": {"solid": "srgb:0.00000,0.50000,0.00000,1.00000"},
+  "groups": [{"layers": [{"image-name": "dot.svg", "name": "dot"}]}],
+  "supported-platforms": {"squares": "shared"}
+}`))
+	writeBytes(t, filepath.Join(dir, "art", "Any Name.icon", "Assets", "dot.svg"), []byte(
+		`<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"><circle cx="512" cy="512" r="100"/></svg>`))
+	c, err := loadConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, bundle := t.TempDir(), t.TempDir()
+	tool := &iosToolchain{sdkName: "iphonesimulator", minimumVersion: "17.0"}
+	keys, err := tool.compileAssets(c, work, bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if keys["CFBundleIcons"] == nil {
+		t.Errorf("Info.plist names no icon: %v", keys)
+	}
+	if _, err := os.Stat(filepath.Join(bundle, "Assets.car")); err != nil {
+		t.Error(err)
+	}
+	// What iOS before 26 shows, which cuts the corners itself.
+	img, err := png.Decode(bytes.NewReader(mustRead(t, filepath.Join(bundle, "AppIcon60x60@2x.png"))))
+	if err != nil {
+		t.Skipf("the PNG is Apple's own kind, which Go doesn't read: %v", err)
+	}
+	b := img.Bounds()
+	if b.Dx() != 120 {
+		t.Errorf("size %v, want 120", b)
+	}
+	// Just inside the light iOS draws along the edge.
+	if got := color.NRGBAModel.Convert(img.At(b.Min.X+6, b.Min.Y+60)).(color.NRGBA); got.A != 255 || got.G < 100 || got.R > 60 || got.B > 60 {
+		t.Errorf("the icon by its edge is %v, want its green", got)
+	}
+}

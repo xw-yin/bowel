@@ -45,6 +45,10 @@ type routesUI struct {
 	// fillDNS: the imported config's page is asking before it copies the
 	// config's DNS into the settings.
 	fillDNS *ui.Signal[bool]
+	// The dialog of an imported group's test URL: open, whose, what is
+	// typed and what was wrong with it (ui_imported_url.go).
+	urlOpen               *ui.Signal[bool]
+	urlOf, urlNew, urlErr *ui.Signal[string]
 
 	// The group's name as typed, and whose it is; focusName has its field
 	// take the focus as it is made, a group just made.
@@ -74,6 +78,7 @@ type routesUI struct {
 	delOpen *ui.Signal[bool]   // that dialog shows
 	delTo   *ui.Signal[string] // who inherits a group being deleted
 	delDrop *ui.Signal[bool]   // the user's own rules and services go with it
+	delPack *ui.Signal[bool]   // and the group pack it is of, its services wherever they are
 
 	// itemDel is the service or the rule 删除's dialog asks about, while
 	// itemOpen shows it (itemDeleteDialog).
@@ -107,7 +112,7 @@ func newRoutesUI(u *UI) routesUI {
 		drafts:     ui.NewSignalFunc(map[string]*policyDraft(nil), nil),
 		orderFocus: str(),
 		group:      str(), svc: str(), test: str(),
-		phoneSort: no(), fillDNS: no(),
+		phoneSort: no(), fillDNS: no(), urlOpen: no(), urlOf: ui.NewSignal(""), urlNew: ui.NewSignal(""), urlErr: ui.NewSignal(""),
 		name: str(), nameOf: str(), nameErr: str(),
 		sname: str(), snameOf: str(), snameErr: str(),
 		rule: str(), kind: str(), ruleErr: str(),
@@ -116,7 +121,7 @@ func newRoutesUI(u *UI) routesUI {
 		apps:     ui.NewSignalFunc([]string(nil), slices.Equal[[]string]),
 		appsOpen: no(), appsListed: ui.NewSignal(0),
 		editing: str(), editVal: str(), editKind: str(), editRoute: str(), editErr: str(),
-		delOf: str(), delOpen: no(), delTo: str(), delDrop: no(),
+		delOf: str(), delOpen: no(), delTo: str(), delDrop: no(), delPack: no(),
 		itemDel: ui.NewSignal(itemDel{}), itemOpen: no(),
 		reveal: str(),
 		rs:     newRuleSetDraft(),
@@ -673,7 +678,7 @@ func (u *UI) byMenu(p *pal, rid string, q routes.Policy) scopeField {
 // exitWord is where a group leaves now, in a few words. Read in a binding,
 // it follows the nodes.
 func (u *UI) exitWord(r RouteView) string {
-	if r.Direct {
+	if r.Direct || r.Ends != "" {
 		return noNodeWord(r)
 	}
 	switch r.Broken {
@@ -888,6 +893,10 @@ func (u *UI) testerPath(p *pal) {
 			if v.Direct {
 				to = noNodeWord(v)
 			}
+			if im := u.snap.Get().Below; im != nil {
+				quiet(fmt.Sprintf(i18n.T("按「%s」的规则", "By the rules of %s"), im.Name), i18n.T("你的规则没有命中它。实际命中了哪条规则，可以在「活动」里看。", "None of your rules takes it. Activity shows which rule a connection matched."), p.ink2)
+				return
+			}
 			word := fmt.Sprintf(i18n.T("兜底：%s", "Fallback: %s"), to)
 			tip := fmt.Sprintf(i18n.T("连接时若仍未命中其他规则，将走「%s」。当前出口：%s", "If no other rule matches at connection time, traffic uses %s. Current exit: %s"), v.Name, u.exitWord(v))
 			quiet(word, tip, p.ink2)
@@ -900,27 +909,33 @@ func (u *UI) testerPath(p *pal) {
 			return
 		}
 		var sv routes.Service
-		found := false
+		found, excepted := false, false
 		if !seen {
 			if set != "" {
 				sv, found = routes.FindMatched(all, "RuleSet", routes.RuleSetProvider(set))
-			} else {
-				sv, found = routes.FindRule(all, rule)
+			} else if sv, found = routes.FindRule(all, rule); !found {
+				sv, excepted = routes.FindExcept(all, rule)
 			}
 		}
 		tip := v.Name
 		if found {
 			tip += " / " + routes.ServiceTitle(sv)
 		}
+		if excepted {
+			tip += " / " + fmt.Sprintf(i18n.T("「%s」的例外", "an exception of %s"), routes.ServiceTitle(sv))
+		}
 		tip += " / " + rule
-		svc := ""
-		if found {
+		home, svc := id, ""
+		switch {
+		case found:
 			svc = sv.ID
+		case excepted: // the exception is shown with its service, in the service's group
+			home, svc = sv.Group, sv.ID
 		}
 		node := u.exitWord(v)
 		ui.ButtonBase().Key("see").Style(style.Direction(style.Horizontal), style.Gap(6), style.Align(style.Center), style.Padding(3, 8), style.Radius(p.r(radiusInner)), style.Background(p.paper), style.Shrink(1), style.MinWidth(0)).
 			Label(fmt.Sprintf(i18n.T("查看 %s：%s", "View %s: %s"), v.Name, node)).Tooltip(tip).
-			OnClick(func() { u.openRoutes(id, svc) }).Children(func() {
+			OnClick(func() { u.openRoutes(home, svc) }).Children(func() {
 			swatch(p.routeColor(id), 8).Style(style.NoShrink(true))
 			ui.Text(node).Style(style.FontSize(textBody), style.FontWeight(600), style.TextColor(p.ink), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 			ui.Icon(nextIcon).Style(style.Width(11), style.Height(11), style.NoShrink(true), style.TextColor(p.faint))
@@ -987,9 +1002,12 @@ func (u *UI) groupName(p *pal, all []routes.Route, r routes.Route, size float32)
 func (u *UI) groupServices(p *pal, all []routes.Route, r routes.Route, mineUp bool) {
 	st := &u.routes
 	rid := r.ID
-	if routes.Pointless(rid) {
+	if im := u.snap.Peek().Below; im != nil && routes.Pointless(rid) {
+		detailNote(p, fmt.Sprintf(i18n.T("上面的规则都没命中时，按「%s」自带的 %d 条规则分流 · 只读，在配置文件里修改。", "What no rule above matched goes by the %[2]d rules %[1]s comes with · read-only, changed in the config."), im.Name, im.Rules)).Style(style.Margin(0, 0, 10, 0))
+	} else if routes.Pointless(rid) {
 		ui.Text(pointlessNote()).Style(style.FontSize(textMeta), style.TextColor(p.mute), style.Padding(9, 12), style.Radius(p.r(radiusBox)), style.Background(p.hair2), style.Margin(0, 0, 10, 0))
 	}
+	u.packGroupHead(p, rid)
 	u.servicesHead(p, r)
 	ui.Show(st.rs.open, func() { u.ruleSetImport(p, all, r) })
 	mineAt := func(s routes.Service) int {
@@ -1054,6 +1072,7 @@ func (u *UI) servicesHead(p *pal, r routes.Route) {
 		})
 		// As tall as the menu beside them: one row of controls.
 		button(p, i18n.T("＋ 导入规则集", "＋ Import rule set"), ctlPlain, ctlM).Key("import-set").OnClick(u.openRuleSetImport)
+		button(p, i18n.T("＋ 导入服务包", "＋ Import service pack"), ctlPlain, ctlM).Key("import-pack").OnClick(func() { u.openPackImport(rid) })
 		button(p, i18n.T("＋ 新建服务", "＋ New service"), ctlPlain, ctlM).Key("new-service").OnClick(func() { u.newService(rid) })
 	})
 }
@@ -1099,8 +1118,12 @@ func (u *UI) serviceRow(p *pal, rid string, s routes.Service) {
 		switch {
 		case s.Source != "":
 			return u.ruleSetRowWord(s)
+		case s.Pack != "":
+			return u.packRowWord(s)
 		case s.Off:
 			return i18n.T("已停用，这些流量回到「其他流量」", "Off: its traffic goes back to Other"), false
+		case s.Aside && len(live) == 0:
+			return asideWord(), false
 		case len(live) > 0:
 			shown := ruleNames(live[:min(2, len(live))])
 			w := fmt.Sprintf(i18n.T("%d 条规则 · %s", "%d rules · %s"), len(live), strings.Join(shown, i18n.T("、", ", ")))
@@ -1202,7 +1225,7 @@ func (u *UI) serviceHead(p *pal, s routes.Service, sub func() (string, bool)) ui
 		// It would take this one's place.
 		b.Style(style.When(over, style.Background(p.hair), style.Hover(style.Background(p.hair))))
 	}
-	if s.Off {
+	if s.Off || s.Aside && len(s.Live()) == 0 {
 		b.Style(style.Opacity(.5))
 	}
 	// A press goes on to the service's own page (servicePage), with a
@@ -1231,15 +1254,18 @@ func (u *UI) serviceEditor(p *pal, s routes.Service) {
 	sid := s.ID
 	ed := ui.Column().Key("editor").Style(style.Gap(8), style.Padding(2, 0, 12, 0))
 	ed.Children(func() {
-		if !s.Builtin && !s.Mine {
+		if !s.Builtin && !s.Mine && s.Pack == "" {
 			u.serviceName(p, s)
 		}
 		if s.Source != "" {
 			u.ruleSetBody(p, s)
 			return
 		}
+		if s.Pack != "" { // where it comes from, over its rules, which can't be added to
+			u.packBody(p, s)
+		}
 		// Adding comes first, over the rules it adds to.
-		if !routes.Pointless(s.Group) {
+		if !routes.Pointless(s.Group) && s.Pack == "" {
 			u.ruleInput(p, s)
 		}
 		if s.Mine {
@@ -1264,7 +1290,7 @@ func (u *UI) serviceEditor(p *pal, s routes.Service) {
 				return out
 			}, func(it ruleItem) string { return it.l.Text }, func(it ruleItem) { u.ruleLine(p, it.s, it.l) })
 		})
-		exceptNote(p, s)
+		exceptNote(p, s, now)
 		// Moving it, its own group, 停用 and deleting it are in the group's
 		// title (serviceToggle, groupMore).
 	})
@@ -1340,7 +1366,7 @@ const ruleEdge = paneX
 func (u *UI) ruleRow(p *pal, s routes.Service, l routes.Rule) {
 	st := &u.routes
 	off := func() bool {
-		if l.Off || s.Off {
+		if l.Off || s.Off || s.Aside && l.Builtin {
 			return true
 		}
 		_, hid := u.routes.order.Get().shadows[routes.ShadowKey(s.ID, l.Text)]
@@ -1469,32 +1495,36 @@ func (u *UI) ruleEdit(p *pal, s routes.Service, l routes.Rule) {
 	}
 	escAway(stop)
 	ui.Column().Key(l.Text).Style(style.Gap(4), style.Padding(6, 0), style.BorderColor(p.hair2), ruleB(p)).Children(func() {
-		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+		// A phone has no room for all of it in one line: the field keeps
+		// enough for a domain and the rest goes under it.
+		ui.Row().Style(style.Wrap(true), style.Gap(8), style.Align(style.Center)).Children(func() {
 			bad := func() bool {
 				_, err := parsed()
 				return st.editErr.Get() != "" || typed() && err != nil
 			}
 			in := ui.TextInput(st.editVal).OnSubmit(save)
 			ctlField(in.Key("edit").Label(i18n.T("编辑规则", "Edit rule")).AutoFocus(), p, ctlM).
-				Style(style.Font(actMono), style.Grow(1), style.Basis(0), style.MinWidth(0), style.When(bad, style.BorderColor(p.signal))).
+				Style(style.Font(actMono), style.Grow(1), style.Basis(0), style.MinWidth(200), style.When(bad, style.BorderColor(p.signal))).
 				OnChange(func() { st.editErr.Set("") })
 			kindSelect(p, st.editKind, func() { st.editErr.Set("") })
-			ui.Text(i18n.T("走", "via")).Style(style.FontSize(textMeta), style.TextColor(p.mute), style.NoWrap(true), style.NoShrink(true))
-			// In the sidebar's order; 其他流量 only for a rule already there.
-			chosen := func() string {
-				gl, gids := groupChoices(u.built(), old.Route)
-				return gl[max(0, slices.Index(gids, st.editRoute.Get()))]
-			}
-			sel := selectBtn(p, chosen, ctlM, false).Key("route")
-			sel.Label(i18n.T("路由组", "Route group")).Style(style.Width(130))
-			sel.Menu(func(m *ui.Menu) {
-				gl, gids := groupChoices(u.builtNow(), old.Route)
-				for i, id := range gids {
-					m.Item(gl[i]).Radio(id == st.editRoute.Peek()).OnClick(func() {
-						st.editRoute.Set(id)
-						st.editErr.Set("")
-					})
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Text(i18n.T("走", "via")).Style(style.FontSize(textMeta), style.TextColor(p.mute), style.NoWrap(true), style.NoShrink(true))
+				// In the sidebar's order; 其他流量 only for a rule already there.
+				chosen := func() string {
+					gl, gids := groupChoices(u.built(), old.Route)
+					return gl[max(0, slices.Index(gids, st.editRoute.Get()))]
 				}
+				sel := selectBtn(p, chosen, ctlM, false).Key("route")
+				sel.Label(i18n.T("路由组", "Route group")).Style(style.Width(130))
+				sel.Menu(func(m *ui.Menu) {
+					gl, gids := groupChoices(u.builtNow(), old.Route)
+					for i, id := range gids {
+						m.Item(gl[i]).Radio(id == st.editRoute.Peek()).OnClick(func() {
+							st.editRoute.Set(id)
+							st.editErr.Set("")
+						})
+					}
+				})
 			})
 			b := btn(p, i18n.T("保存", "Save")).Key("save")
 			b.Style(ui.LiveOpacity(func() float32 {
@@ -1757,6 +1787,7 @@ func (u *UI) askDeleteGroup(rid string) {
 	st := &u.routes
 	st.delOf.Set(rid)
 	st.delDrop.Set(false)
+	st.delPack.Set(true) // a group pack goes with its group unless the user says not
 	st.delTo.Set(routes.Default)
 	st.delOpen.Set(true)
 }
@@ -1785,17 +1816,47 @@ func (u *UI) groupDeleteDialog(p *pal) {
 			}
 		}
 		rules, services := routes.Own(r, u.settingsNow().Rules)
-		builtins := slices.ContainsFunc(r.Services, func(s routes.Service) bool { return s.Builtin })
+		// What is handed on: the group's services, less those that go with
+		// the group pack and, with drop, those the user made.
+		hands := func(drop, pack bool) bool {
+			return slices.ContainsFunc(r.Services, func(s routes.Service) bool {
+				switch pk, _, part := routes.PackPart(s.ID); {
+				case part && pk == r.Pack:
+					return !pack
+				case s.Mine:
+					return !drop && (r.Pack == "" || len(s.Rules) > 0)
+				case part || s.Builtin:
+					return true
+				}
+				return !drop
+			})
+		}
 		drop := func() bool { return st.delDrop.Get() && rules+services > 0 }
+		withPack := func() bool { return r.Pack != "" && st.delPack.Get() }
 		dialogBox(panel, p, 400, func() {
 			dialogTitle(p, fmt.Sprintf(i18n.T("删除「%s」？", "Delete “%s”?"), routes.Title(r)))
 			text := i18n.T("分组的服务和规则会交给另一个分组，流量从那里出去。", "The group's services and rules go to another group, and their traffic leaves from there.")
 			if len(r.Services) == 0 {
 				text = i18n.T("这个分组里没有服务，删除不影响现在的流量。", "This group has no services; deleting it doesn't change current traffic.")
 			}
+			if r.Pack != "" {
+				text = i18n.T("删除后 90 天内可以恢复，节点策略和设置一起回来。", "It can be restored for 90 days, with its node strategy and settings.")
+			}
 			dialogText(p, text)
+			if all, away := u.settingsNow().Routing.PackParts(r.Pack, r.ID); r.Pack != "" {
+				say := fmt.Sprintf(i18n.T("连同分组包一起删除（%d 个服务）", "Also delete the group pack (%d services)"), all)
+				if away > 0 {
+					say = fmt.Sprintf(i18n.T("连同分组包一起删除（%d 个服务，其中 %d 个在别的分组里）", "Also delete the group pack (%d services, %d of them in other groups)"), all, away)
+				}
+				ui.Checkbox(st.delPack, say).Key("del-pack")
+				ui.Show(withPack, func() {
+					packNote(p, i18n.T("导入时从其他服务拿来的规则还给它们。", "The rules it took from other services when imported go back to them."), false)
+				}, func() {
+					packNote(p, i18n.T("包里的服务留下，交给另一个分组，照旧更新。", "The pack's services stay, go to another group, and keep updating."), false)
+				})
+			}
 			if len(r.Services) > 0 {
-				ui.Show(func() bool { return builtins || !drop() }, func() {
+				ui.Show(func() bool { return hands(drop(), withPack()) }, func() {
 					ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
 						ui.Text(i18n.T("服务交给", "Hand services to")).Style(style.FontSize(textBody), style.TextColor(p.mute), style.NoWrap(true))
 						sel := selectBtn(p, func() string { return names[max(0, slices.Index(ids, st.delTo.Get()))] }, ctlM, false).Key("del-to")
@@ -1815,10 +1876,13 @@ func (u *UI) groupDeleteDialog(p *pal) {
 				button(p, i18n.T("取消", "Cancel"), ctlPlain, ctlM).Key("del-cancel").OnClick(func() { st.delOpen.Set(false) })
 				button(p, i18n.T("删除", "Delete"), ctlDangerArmed, ctlM).Key("del-yes").OnClick(func() {
 					st.delOpen.Set(false)
-					to, dropped := st.delTo.Peek(), ui.Untrack(drop)
+					to, dropped, pack := st.delTo.Peek(), ui.Untrack(drop), ui.Untrack(withPack)
 					var gone []string
 					u.changeRouting(func(s *settings.Settings) {
 						ok := false
+						if pack {
+							s.Rules, _ = s.Routing.RemovePackParts(s.Rules, r.Pack)
+						}
 						if dropped {
 							s.Rules, gone, ok = s.Routing.DropGroup(s.Rules, r.ID, to)
 						} else {
@@ -1828,9 +1892,7 @@ func (u *UI) groupDeleteDialog(p *pal) {
 							delete(s.RouteTargets, r.ID)
 						}
 					}, func() {
-						for _, id := range gone {
-							u.app.ruleSets.Delete(id) // once the core no longer reads it
-						}
+						u.app.dropGone(gone...) // once the core no longer reads them
 					})
 					u.selectGroup(to)
 				})
@@ -1882,7 +1944,26 @@ func (u *UI) itemDeleteDialog(p *pal) {
 				body = fmt.Sprintf(i18n.T("它的 %d 条规则会一起删除，匹配它们的连接改按其他规则走。", "Its %d rules go with it; what they matched follows the other rules."), n)
 			}
 			yes = i18n.T("删除服务", "Delete service")
+			if s.Pack != "" {
+				title = fmt.Sprintf(i18n.T("删除服务包「%s」？", "Delete service pack “%s”?"), routes.ServiceTitle(s))
+				body = i18n.T("服务包的文件、规则和规则集一起删除，匹配它们的连接改按其他规则走。导入时从其他服务拿来的规则还给它们。", "The pack's file, rules and rule sets go; what they matched follows the other rules. The rules it took from other services when imported go back to them.")
+				yes = i18n.T("删除服务包", "Delete service pack")
+			}
+			if packPart(s) {
+				title = fmt.Sprintf(i18n.T("删除分组包「%s」？", "Delete group pack “%s”?"), u.snapNow().Packs[s.Pack].Name)
+				body = i18n.T("分组和包里的所有服务一起删除，从其他服务拿来的规则还给它们。你自己加的规则和服务交给「其他流量」。删除后 90 天内可以恢复。", "The group and every service of the pack go, and the rules it took from other services go back to them. Rules and services of your own go to Other. It can be restored for 90 days.")
+				yes = i18n.T("删除分组包", "Delete group pack")
+			}
 			del = func() {
+				if s.Pack != "" {
+					u.popService()
+					go func() {
+						if err := u.app.removePack(s.ID); err != nil {
+							u.toast(err.Error())
+						}
+					}()
+					return
+				}
 				u.popService()
 				var after func()
 				if s.Source != "" {

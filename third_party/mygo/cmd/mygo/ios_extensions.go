@@ -22,6 +22,7 @@ type iosExtension struct {
 	id     string // its identifier in the app, which a development app's changes
 	config IOSExtension
 	prof   *profile // what signs it for devices
+	claims string   // the property list of what the release's claims, "" for all prof allows
 }
 
 // iosExtensions reads the extensions of c's ios.extensions for the app dc
@@ -94,12 +95,18 @@ func pickExtensionProfiles(c *Config, exts []*iosExtension, dist, device string,
 		want := profileWant{team: c.IOS.Team, identifier: e.id, dist: dist, device: device}
 		if dist == c.IOS.Distribution {
 			want.name = e.config.ProvisioningProfile // the release's, as ios.provisioningProfile
+			if e.config.Entitlements != "" {
+				e.claims = c.path(e.config.Entitlements)
+			}
 		}
 		p, err := findProfile(c, want, ids, fmt.Sprintf("ios.extensions[%d].provisioningProfile", i))
 		if err != nil {
 			return fmt.Errorf("%s: %v", e.name, err)
 		}
 		e.prof = p
+		if _, err := e.entitlements(); err != nil {
+			return err // now, not once the app is built
+		}
 	}
 	return nil
 }
@@ -117,6 +124,20 @@ func (p *profile) extensionEntitlements(id string) map[string]any {
 	return ent
 }
 
+// entitlements are those e is signed with: its profile's, or those of them
+// its property list claims.
+func (e *iosExtension) entitlements() (map[string]any, error) {
+	ent := e.prof.extensionEntitlements(e.id)
+	if e.claims == "" {
+		return ent, nil
+	}
+	ent, err := e.prof.claim(ent, e.claims)
+	if err != nil {
+		return nil, fmt.Errorf("%s's entitlements: %w", e.name, err)
+	}
+	return ent, nil
+}
+
 // signExtensions signs the extensions in the bundle's PlugIns for devices,
 // each with its profile embedded and its entitlements, after its own
 // frameworks.
@@ -131,7 +152,11 @@ func signExtensions(work, bundle string, exts []*iosExtension) error {
 			return err
 		}
 		ent := filepath.Join(work, "entitlements-"+strings.TrimSuffix(e.name, ".appex")+".plist")
-		if err := os.WriteFile(ent, plistBytes(e.prof.extensionEntitlements(e.id)), 0o644); err != nil {
+		entitlements, err := e.entitlements()
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(ent, plistBytes(entitlements), 0o644); err != nil {
 			return err
 		}
 		if err := signFrameworks(dir, e.prof.identity); err != nil {

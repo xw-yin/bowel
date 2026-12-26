@@ -125,6 +125,12 @@ export interface Config {
   resourcesExclude?: string[];
   /** The URL schemes the app opens, such as `myapp` for `myapp://…`, which reach `App.OnOpenURL`. */
   urlSchemes?: string[];
+  /**
+   * URL schemes other apps have too, which the app takes only once it calls
+   * `App.RegisterURLScheme`, as when its user asks for it. On macOS they are
+   * declared below every other app's claim (`LSHandlerRank` `Alternate`).
+   */
+  optionalUrlSchemes?: string[];
   /** The types of files the app opens, which reach `App.OnOpenFile`. */
   fileAssociations?: FileAssociation[];
   /**
@@ -371,6 +377,8 @@ export interface IOSConfig {
    * provisioning profile needs the capability Associated Domains.
    */
   associatedDomains?: string[];
+  /** An Icon Composer `.icon` in place of the default icon, with its own dark and tinted appearances. Needs Xcode 26 or later. */
+  icon?: string;
   /** A PNG for the dark Home Screen appearance on iOS 18 and later. Requires a default icon. */
   darkIcon?: string;
   /** A grayscale PNG for the tinted Home Screen appearance on iOS 18 and later. Requires a default icon. */
@@ -385,6 +393,8 @@ export interface IOSConfig {
    * provisioning profile before the app.
    */
   extensions?: IOSExtension[];
+  /** A property list of the entitlements the released app claims, which the profile must allow (default: all the profile allows). */
+  entitlements?: string;
 }
 
 /** A prebuilt app extension of the iOS app. */
@@ -393,6 +403,8 @@ export interface IOSExtension {
   path: string;
   /** The profile to sign it with for `distribution`: its name, UUID or the path of a `.mobileprovision` (default: the installed profile that best fits its identifier and the distribution, with the app's certificate). */
   provisioningProfile?: string;
+  /** A property list of the entitlements it claims in the released app, which the profile must allow (default: all the profile allows). */
+  entitlements?: string;
 }
 
 /** The launch screen of the iOS app: at least one of its fields. */

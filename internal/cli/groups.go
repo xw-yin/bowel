@@ -1,7 +1,7 @@
 package cli
 
 // Route groups without the window: `bowel route new`, `move`, `strategy`,
-// `order`, `scope`, `direct`, `follow`, `sites`, `rename`, `remove` and `show`, and
+// `order`, `scope`, `direct`, `follow`, `quic`, `sites`, `rename`, `remove` and `show`, and
 // `bowel routing`, which says whose groups are used. Each is a call of a
 // tool of the app's (app_mcp_groups.go), the ones agents call.
 
@@ -32,6 +32,7 @@ type groupView struct {
 	Follow    bool   `json:"follow"`
 	Reject    bool   `json:"reject"`
 	Locked    bool   `json:"locked"`
+	BlockQuic bool   `json:"blockQuic"`
 	Node      string `json:"node"`
 	NodeLabel string `json:"nodeLabel"`
 	Broken    string `json:"broken"`
@@ -64,11 +65,21 @@ type groupsAnswer struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
 	} `json:"restorable"`
+	// Group is the group asked for when it is one of an imported config's,
+	// which Imported has.
+	Group    string `json:"group"`
+	Imported struct {
+		Groups []struct {
+			Name    string `json:"name"`
+			TestURL string `json:"testUrl"`
+		} `json:"groups"`
+	} `json:"imported"`
 	Created string `json:"created"`
 	Changed *bool  `json:"changed"`
 	Routing struct {
-		Source string `json:"source"`
-		Name   string `json:"name"`
+		Source   string `json:"source"`
+		Name     string `json:"name"`
+		WithMine bool   `json:"merge"`
 	} `json:"routing"`
 }
 
@@ -80,6 +91,16 @@ func (g groupsAnswer) group(id string) (groupView, bool) {
 		}
 	}
 	return groupView{}, false
+}
+
+// testURL is the test URL the user gave Group, "" for none.
+func (g groupsAnswer) testURL() string {
+	for _, v := range g.Imported.Groups {
+		if v.Name == g.Group {
+			return v.TestURL
+		}
+	}
+	return ""
 }
 
 func groupCommands() []*Command {
@@ -100,11 +121,12 @@ func groupCommands() []*Command {
 			Examples: []string{`bowel route rename media "Video"`}, Run: runRouteRename},
 		{Name: "remove", Aliases: []string{"rm"}, Args: i18n.T("<路由>", "<route>"), Min: 1, Max: 1,
 			Flags: []Flag{{Name: "to", Kind: "string", Help: words{"接收它的服务和规则的路由组（默认 default）", "The group that takes its services and rules (default: default)"}},
-				{Name: "drop-rules", Kind: "bool", Help: words{"连同我加的规则和服务一起删除，只把内置服务交出去", "Delete my rules and services in it too; only its built-in services move"}}},
+				{Name: "drop-rules", Kind: "bool", Help: words{"连同我加的规则和服务一起删除，只把内置服务交出去", "Delete my rules and services in it too; only its built-in services move"}},
+				{Name: "delete-pack", Kind: "bool", Help: words{"它来自分组包时，连同分组包和包里的服务一起删除", "When it came with a group pack, delete the pack and its services too"}}},
 			Short:    words{"删除路由组，它的服务和规则交给另一个", "Delete a route group; its services and rules go to another"},
 			Examples: []string{"bowel route remove Netflix", "bowel route remove Netflix --to media", "bowel route remove work --drop-rules"}, Run: runRouteRemove},
 		{Name: "restore", Args: i18n.T("[路由]", "[route]"), Max: 1,
-			Short:    words{"恢复删掉的内置路由组（ai、media、dev）和它的内置服务；不写路由时列出能恢复的", "Bring back a deleted built-in route group (ai, media, dev) with its built-in services; with no route, list the ones that can come back"},
+			Short:    words{"恢复删掉的路由组（ai、media、dev 和分组包的分组）和它的服务；不写路由时列出能恢复的", "Bring back a deleted route group (ai, media, dev, or a group pack's) with its services; with no route, list the ones that can come back"},
 			Examples: []string{"bowel route restore", "bowel route restore media"}, Run: runRouteRestore},
 		{Name: "move", Args: i18n.T("<路由>", "<route>"), Min: 1, Max: 1, Flags: place,
 			Short:    words{"调整路由组的顺序：从上到下匹配，排在前面的先接走流量", "Reorder the route groups: they are tried from the top, and the one above takes the traffic first"},
@@ -140,17 +162,21 @@ func groupCommands() []*Command {
 		{Name: "follow", Args: i18n.T("<路由> <on|off>", "<route> <on|off>"), Min: 2, Max: 2,
 			Short:    words{"让路由组跟随默认路由当前的出口（节点策略保留），或改回用自己的", "Send a route group's traffic out the way the default route goes now (its strategy is kept), or back by its own"},
 			Examples: []string{"bowel route follow media on", "bowel route follow media off"}, Run: runRouteFollow},
+		{Name: "quic", Args: i18n.T("<路由> <on|off>", "<route> <on|off>"), Min: 2, Max: 2,
+			Short:    words{"拦下路由组的 QUIC（UDP 443），网页改用 TCP 走节点；部分语音、实时功能可能受影响。直接连接时不起作用", "Block a route group's QUIC (UDP 443), so its sites fall back to TCP through its node; some voice and real-time features may be affected. No effect while it goes direct"},
+			Examples: []string{"bowel route quic ai on", "bowel route quic ai off"}, Run: runRouteQUIC},
 		{Name: "sites", Aliases: []string{"targets"}, Args: i18n.T("<路由> [地址...]", "<route> [url...]"), Min: 1, Max: -1,
 			Flags:    []Flag{{Name: "reset", Kind: "bool", Help: words{"恢复默认的测速站点", "Put the default test sites back"}}},
 			Short:    words{"查看或设置测速站点：第一个是主目标，延迟和自动选择都按它", "Show or set the test sites: the first is the main one, which delays and auto go by"},
-			Examples: []string{"bowel route sites ai", "bowel route sites ai https://api.openai.com/v1/models claude.ai", "bowel route sites ai --reset"}, Run: runRouteSites},
+			Examples: []string{"bowel route sites ai", "bowel route sites ai https://api.openai.com/v1/models claude.ai", "bowel route sites ai --reset", "bowel route sites MESH http://10.0.0.2/"}, Run: runRouteSites},
 	}
 }
 
 func routingCommand() *Command {
 	return &Command{Name: "routing", Args: i18n.T("[bowel|<Provider>]", "[bowel|<provider>]"), Max: 1,
 		Short:    words{"查看或切换使用谁的路由：Bowel 自己的路由组和规则，或某个 Provider 配置自带的", "Show or choose whose routing is used: Bowel's own route groups and rules, or those a Provider's config has"},
-		Examples: []string{"bowel routing", "bowel routing a1b2c3", "bowel routing bowel"}, Run: runRouting}
+		Examples: []string{"bowel routing", "bowel routing a1b2c3", "bowel routing a1b2c3 --merge", "bowel routing bowel"},
+		Flags:    []Flag{{Name: "merge", Kind: "bool", Help: words{"合并：保留我的规则，没命中的按它的走", "Merge: keep my rules, and use its for what they do not match"}}}, Run: runRouting}
 }
 
 // listArg reads a list as typed: a JSON list, or names separated by
@@ -364,6 +390,13 @@ func (c *Ctx) printGroup(g groupView) {
 			now += " · " + c.paint(red, i18n.T("现在连不上", "can't connect now"))
 		}
 		add(i18n.T("现在", "Now"), now)
+		if g.BlockQuic {
+			v := i18n.T("开：QUIC 改用 TCP 走节点", "On: QUIC falls back to TCP through the node")
+			if g.Direct {
+				v = c.paint(gray, i18n.T("开（直接连接时不起作用）", "On (no effect while it goes direct)"))
+			}
+			add(i18n.T("拦下 QUIC", "Block QUIC"), v)
+		}
 	}
 	for i, s := range g.Sites {
 		k := ""
@@ -443,6 +476,9 @@ func runRouteRemove(c *Ctx) error {
 	if drop {
 		args["drop_rules"] = true
 	}
+	if c.has("delete-pack") {
+		args["delete_pack"] = true
+	}
 	var out struct {
 		MovedTo  string `json:"movedTo"`
 		Rules    int    `json:"droppedRules"`
@@ -468,7 +504,7 @@ func runRouteRestore(c *Ctx) error {
 			return err
 		}
 		if len(out.Restorable) == 0 {
-			c.done(raw, i18n.T("没有可以恢复的内置路由组", "No built-in route group to restore"))
+			c.done(raw, i18n.T("没有可以恢复的路由组", "No route group to restore"))
 			return nil
 		}
 		var names []string
@@ -485,7 +521,7 @@ func runRouteRestore(c *Ctx) error {
 	if err != nil {
 		return err
 	}
-	c.done(raw, fmt.Sprintf(i18n.T("已恢复路由组 %s 和它的内置服务", "Restored route group %s with its built-in services"), out.Restored))
+	c.done(raw, fmt.Sprintf(i18n.T("已恢复路由组 %s 和它的服务", "Restored route group %s with its services"), out.Restored))
 	return nil
 }
 
@@ -598,6 +634,31 @@ func runRouteFollow(c *Ctx) error {
 	return c.setStrategy(map[string]any{"route": c.args[0], "follow": on == "on"})
 }
 
+func runRouteQUIC(c *Ctx) error {
+	on := c.args[1]
+	if on != "on" && on != "off" {
+		return usagef(c.path, i18n.T("只能是 on 或 off，不是 %s", "It is on or off, not %s"), on)
+	}
+	var out groupsAnswer
+	raw, err := c.get("set_route_strategy", map[string]any{"route": c.args[0], "blockQuic": on == "on"}, &out)
+	if err != nil {
+		return err
+	}
+	msg := ""
+	if g, ok := out.group(""); ok {
+		switch {
+		case !g.BlockQuic:
+			msg = g.Name + ": " + i18n.T("不再拦下 QUIC", "QUIC no longer blocked")
+		case g.Direct:
+			msg = g.Name + ": " + i18n.T("已拦下 QUIC；它现在直接连接，改回走节点后生效", "QUIC blocked; it goes direct now, so this applies once it goes by a node again")
+		default:
+			msg = g.Name + ": " + i18n.T("已拦下 QUIC，网页改用 TCP 走节点", "QUIC blocked: its sites fall back to TCP through the node")
+		}
+	}
+	c.changed(raw, "", msg)
+	return nil
+}
+
 func runRouteSites(c *Ctx) error {
 	sites, reset := c.args[1:], c.has("reset")
 	if reset && len(sites) > 0 {
@@ -610,8 +671,12 @@ func runRouteSites(c *Ctx) error {
 			return err
 		}
 		g, ok := out.group("")
-		if c.json || !ok {
+		if c.json || !ok && out.Group == "" {
 			c.printJSON(raw, false)
+			return nil
+		}
+		if out.Group != "" {
+			c.printTestURL(out)
 			return nil
 		}
 		if len(g.Sites) == 0 {
@@ -644,7 +709,12 @@ func runRouteSites(c *Ctx) error {
 		return err
 	}
 	msg := ""
-	if g, ok := out.group(""); ok && len(g.Sites) > 0 {
+	if out.Group != "" {
+		if (out.Changed == nil || *out.Changed) && !c.json {
+			c.printTestURL(out)
+			return nil
+		}
+	} else if g, ok := out.group(""); ok && len(g.Sites) > 0 {
 		var names []string
 		for _, s := range g.Sites {
 			names = append(names, s.Name)
@@ -655,19 +725,33 @@ func runRouteSites(c *Ctx) error {
 	return nil
 }
 
+// printTestURL says what a group of an imported config is tested against.
+func (c *Ctx) printTestURL(out groupsAnswer) {
+	if u := out.testURL(); u != "" {
+		fmt.Fprintf(c.out, i18n.T("%s 的测速地址：%s", "%s's test URL: %s")+"\n", out.Group, u)
+		return
+	}
+	fmt.Fprintf(c.out, i18n.T("%s 使用默认的测速地址。", "%s uses the default test URL.")+"\n", out.Group)
+}
+
 func runRouting(c *Ctx) error {
 	if len(c.args) == 0 {
 		var out struct {
 			Imported *struct {
 				Provider string `json:"provider"`
 			} `json:"imported"`
+			Below *struct {
+				Provider string `json:"provider"`
+			} `json:"below"`
 		}
 		if _, err := c.get("list_routes", nil, &out); err != nil {
 			return err
 		}
-		v := map[string]string{"source": "bowel", "name": "bowel"}
+		v := map[string]any{"source": "bowel", "name": "bowel"}
 		if out.Imported != nil {
-			v = map[string]string{"source": "provider", "name": out.Imported.Provider}
+			v = map[string]any{"source": "provider", "name": out.Imported.Provider}
+		} else if out.Below != nil {
+			v = map[string]any{"source": "provider", "name": out.Below.Provider, "merge": true}
 		}
 		if c.json {
 			b, _ := json.Marshal(map[string]any{"routing": v})
@@ -676,18 +760,28 @@ func runRouting(c *Ctx) error {
 		}
 		if out.Imported != nil {
 			fmt.Fprintf(c.out, i18n.T("正在使用 %s 配置自带的路由组和规则", "Using the route groups and rules of %s's config")+"\n", out.Imported.Provider)
+		} else if out.Below != nil {
+			fmt.Fprintf(c.out, i18n.T("先用你的规则，没命中的按 %s 配置的规则", "Using your rules first, then those of %s's config")+"\n", out.Below.Provider)
 		} else {
 			fmt.Fprintln(c.out, i18n.T("正在使用 Bowel 自己的路由组和规则", "Using Bowel's own route groups and rules"))
 		}
 		return nil
 	}
 	var out groupsAnswer
-	raw, err := c.get("set_routing_source", map[string]any{"source": c.args[0]}, &out)
+	args := map[string]any{"source": c.args[0]}
+	if c.has("merge") {
+		args["merge"] = true
+	}
+	raw, err := c.get("set_routing_source", args, &out)
 	if err != nil {
 		return err
 	}
 	if out.Changed != nil && !*out.Changed && !c.json {
 		fmt.Fprintln(c.out, i18n.T("本来就是这样，没有改动", "Already so; nothing changed"))
+		return nil
+	}
+	if out.Routing.WithMine {
+		c.done(raw, fmt.Sprintf(i18n.T("现在先用你的规则，没命中的按 %s 的规则", "Now using your rules first, then %s's"), out.Routing.Name))
 		return nil
 	}
 	c.done(raw, fmt.Sprintf(i18n.T("现在使用 %s 的路由", "Now using %s's routing"), out.Routing.Name))

@@ -4,14 +4,7 @@ package i18n
 // (#338), kept apart from the main tables so that work on other parts
 // merges cleanly.
 
-func init() {
-	for k, v := range jaHotkey {
-		jaTable[k] = v
-	}
-	for k, v := range hantHotkey {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaHotkey, hantHotkey) }
 
 var jaHotkey = map[string]string{
 	"显示或隐藏 Bowel":              "Bowel を表示または非表示",

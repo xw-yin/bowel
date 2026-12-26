@@ -4,14 +4,7 @@ package i18n
 // 让新设备自动接入 dialog), kept apart from the main tables so that work on
 // other parts merges cleanly.
 
-func init() {
-	for k, v := range jaLanSetup {
-		jaTable[k] = v
-	}
-	for k, v := range hantLanSetup {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaLanSetup, hantLanSetup) }
 
 var jaLanSetup = map[string]string{
 	"本地端口 %d · 现在只有这台 Mac 能用":          "ローカルポート %d · 今はこの Mac だけが使えます",

@@ -3,14 +3,7 @@ package i18n
 // The strings of choosing a node by download speed (issue 267), kept apart
 // from the main tables so that work on other parts merges cleanly.
 
-func init() {
-	for k, v := range jaBandwidthAuto {
-		jaTable[k] = v
-	}
-	for k, v := range hantBandwidthAuto {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaBandwidthAuto, hantBandwidthAuto) }
 
 var jaBandwidthAuto = map[string]string{
 	"选法":   "選び方",

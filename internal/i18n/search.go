@@ -3,14 +3,7 @@ package i18n
 // The strings of the settings window's search, kept apart from the main
 // tables so that work on other parts merges cleanly.
 
-func init() {
-	for k, v := range jaSearch {
-		jaTable[k] = v
-	}
-	for k, v := range hantSearch {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaSearch, hantSearch) }
 
 var jaSearch = map[string]string{
 	"搜索":      "検索",

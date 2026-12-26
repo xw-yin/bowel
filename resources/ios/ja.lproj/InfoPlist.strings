@@ -1,0 +1,2 @@
+"NSCameraUsageDescription" = "サブスクリプションやノードの QR コードを読み取るときだけ、カメラを使います。";
+"NSLocalNetworkUsageDescription" = "同じネットワーク上の Bowel を見つけて、設定を送受信します。";

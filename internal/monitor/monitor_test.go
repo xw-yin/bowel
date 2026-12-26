@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -654,6 +655,7 @@ func TestUnnamed(t *testing.T) {
 // catch, doesn't; and a flood leaves the other connections and the events be.
 func TestRejectedConnections(t *testing.T) {
 	m := New(filepath.Join(t.TempDir(), "stats.json"))
+	m.Why = func(group, rule, payload string) (string, string) { return group, rule + "/" + payload }
 	m.FindProcess = func(network string, src netip.AddrPort) string {
 		if src.Port() == 53631 {
 			return "/Applications/Arc.app/Contents/MacOS/Arc"
@@ -675,13 +677,23 @@ func TestRejectedConnections(t *testing.T) {
 	for _, c := range m.Conns() {
 		byHost[c.Host] = c
 	}
-	if len(byHost) != 3 {
+	if len(byHost) != 4 {
 		t.Fatalf("conns %+v", byHost)
 	}
 	c := byHost["x.example.com"]
 	if c.Status != "blocked" || c.App != "curl" || c.Port != 80 || c.Network != "tcp" || c.Rule != "DomainSuffix" || c.Payload != "example.com" ||
 		!slices.Equal(c.Chains, []string{Reject}) || c.Error != "" {
 		t.Errorf("tcp: %+v", c)
+	}
+	if c.Route != Reject || c.Why != "DomainSuffix/example.com" {
+		t.Errorf("why: %+v", c)
+	}
+	// A group with REJECT alone to go by.
+	if n := byHost["y.example.com"]; n.Status != "blocked" || n.Route != "AI 服务" || n.Rule != "Match" {
+		t.Errorf("no node: %+v", n)
+	}
+	if l := m.Logs(0); l[0].Route != Reject || l[0].Why == "" || l[len(l)-1].Why != "" {
+		t.Errorf("logs: %+v", l)
 	}
 	if u := byHost["192.0.2.7"]; u.Status != "blocked" || u.App != "Arc" || u.IP != "192.0.2.7" || u.Network != "udp" {
 		t.Errorf("udp: %+v", u)
@@ -704,6 +716,33 @@ func TestRejectedConnections(t *testing.T) {
 	}
 	if blocked != maxClosed || !kept {
 		t.Errorf("after a flood: %d blocked, failed kept %v", blocked, kept)
+	}
+}
+
+// TestDroppedConnections: REJECT-DROP, which an imported config's rules and
+// groups can name, blocks as REJECT does.
+func TestDroppedConnections(t *testing.T) {
+	m := New(filepath.Join(t.TempDir(), "stats.json"))
+	now := time.Now()
+	for _, s := range []string{
+		"[TCP] 127.0.0.1:52018(curl) --> rule.example:443 match Domain(rule.example) using REJECT-DROP",
+		"[UDP] 127.0.0.1:50314(curl) --> udp.example:53 match Domain(udp.example) using REJECT-DROP",
+		"[TCP] 127.0.0.1:52062(curl) --> group.example:443 match Domain(group.example) using Ads[REJECT-DROP]",
+	} {
+		m.addLog(mihomo.Log{Type: "info", Payload: s}, now)
+	}
+	m.apply(mihomo.Snapshot{Connections: []mihomo.Connection{fakeConn("flash", 0, 0, now, "REJECT-DROP")}}, now)
+
+	got := map[string]string{}
+	for _, c := range m.Conns() {
+		got[c.Host] = c.Status + " " + strings.Join(c.Chains, ",")
+	}
+	want := map[string]string{"rule.example": "blocked REJECT", "udp.example": "blocked REJECT", "group.example": "blocked Ads"}
+	if !maps.Equal(got, want) {
+		t.Errorf("conns %v, want %v", got, want)
+	}
+	if n := m.Usage(time.Hour, 0).Blocked; n != 3 {
+		t.Errorf("%d counted as blocked, want 3", n)
 	}
 }
 

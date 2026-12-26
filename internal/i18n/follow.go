@@ -3,14 +3,7 @@ package i18n
 // The strings of following the default route (routes.Policy.Follow), kept
 // apart from the main tables so that work on other parts merges cleanly.
 
-func init() {
-	for k, v := range jaFollow {
-		jaTable[k] = v
-	}
-	for k, v := range hantFollow {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaFollow, hantFollow) }
 
 var jaFollow = map[string]string{
 	"跟随默认":       "その他と同じ",

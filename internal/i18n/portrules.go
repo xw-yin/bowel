@@ -3,14 +3,7 @@ package i18n
 // The strings of rules for ports (#372), kept apart from the main tables
 // so that work on other parts merges cleanly.
 
-func init() {
-	for k, v := range jaPortRules {
-		jaTable[k] = v
-	}
-	for k, v := range hantPortRules {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaPortRules, hantPortRules) }
 
 var jaPortRules = map[string]string{
 	"端口":    "ポート",

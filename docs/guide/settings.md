@@ -17,7 +17,9 @@ Bowel's own preferences; the core doesn't see them.
 | Setting | What it does | Default |
 | --- | --- | --- |
 | Language | The interface's language: 简体中文, 繁體中文, English, 日本語 | 简体中文 |
-| Skin | The whole interface's colors, type, corners and texture. Picking a skin also changes the theme color to the skin's own | Paper |
+| Skin | The whole interface's colors, type, corners and texture. In Skin gallery, press a skin to download it, and press it again to put it on; the theme color changes to the skin's own | Paper |
+| Your skins | The skins on this device: press one to put it on, or Remove to delete it. Remove the one in use and Paper takes its place; Paper itself stays. A skin from the gallery can be downloaded again; one you made can't, so its Remove asks you to press again. These work offline | Paper |
+| Make your own | Under Your skins. On a computer, Copy prompt copies a request to have an agent such as Claude Code make one: say what you want in it and send it. The agent draws the skin for you to look at, then puts it on. "Load from folder…" takes a skin from a folder; a phone keeps a copy of it. Backups don't hold skins you made | |
 | Skin motion | The decorations in a skin that move, such as Christmas's falling snow and twinkling lights, and Mr. Robot's blinking cursor. Off, they hold still and use no CPU. They also hold still while another app is in front, and when the system asks for reduced motion. This machine's own setting | On |
 | Text size (desktop) | 100% or 125%. Changes text immediately, not icons or the whole window. The choice stays on this computer after restart. Select 100% to reset. | 100% |
 | Text size (Android TV) | Standard or Large. Standard fits more on a screen, Large is the size TVs had before. The choice stays on this TV after restart. | Standard |
@@ -29,6 +31,7 @@ Bowel's own preferences; the core doesn't see them.
 | Start hidden | When opened at login, stay in the menu bar without a window | Off |
 | Show network speed in the menu bar | While taken over, the live download and upload rates stand beside the icon. On Windows it is "Show network speed on the tray icon", shown when you hover the icon; on Linux "Show network speed beside the tray icon", which some desktops' panels don't show | Off |
 | Show the speed on two lines | macOS only: upload on top and download below, which takes less room in the menu bar. Needs the setting above | Off |
+| Lightweight mode | A few seconds after the window closes, let the whole interface go instead of only hiding it, so Bowel uses less memory in the background. The menu bar or tray icon, the core, the command line and MCP keep running. Opening it loads the interface again, on the home page; anything typed and not saved is gone. Nothing is let go while the settings window or the menu bar panel is open. This machine's own setting | Off |
 
 ## Inbound
 
@@ -46,9 +49,9 @@ Ports are between 1 and 65535 (the HTTP and SOCKS ports may be 0), and no two ma
 
 | Setting | What it does | mihomo | Default |
 | --- | --- | --- | --- |
-| Gateway mode | Phones, TVs and consoles use this Mac as their gateway and follow Bowel's rules. Turns TUN on too. macOS and Linux only; see [gateway mode](../gateway.md) | — | Off |
+| Gateway mode | Phones, TVs and consoles use this Mac as their gateway and follow Bowel's rules. Turns TUN on too. On macOS, Linux and Windows (manual only on Windows); see [gateway mode](../gateway.md) | — | Off |
 | Allow LAN connections | Devices on the same network can use Bowel as their proxy. Once on, the row gives the address they connect to | `allow-lan` | Off |
-| Allowed addresses | Only devices in these networks may connect, as `192.168.0.0/16`. Written to the config only while LAN connections are allowed | `lan-allowed-ips` | `0.0.0.0/0`, `::/0` (any address) |
+| Allowed addresses | Only devices in these networks may connect, as `192.168.0.0/16`; this computer always may. Written to the config only while LAN connections are allowed | `lan-allowed-ips` | `0.0.0.0/0`, `::/0` (any address) |
 | Authentication | One `user:password` per entry; LAN devices sign in first, this Mac never does | `authentication`, with this machine's addresses in `skip-auth-prefixes` | Empty |
 
 When you allow LAN connections, narrow the allowed addresses to your own network, or set up authentication.
@@ -105,12 +108,19 @@ When a rule matches by app (such as the app rules under Settings › Rules), the
 | --- | --- | --- | --- |
 | Test URL | Used for provider health checks, and as the main target of Other and of groups you made unless you changed their test sites. Other groups set theirs in their node list; see [test sites](routes.md#test-sites) | the provider's `health-check.url` | `http://cp.cloudflare.com/generate_204` |
 | Download test file | The file Downloads fetches through each node. It should be big enough to take a few seconds; your usual download source works too. Empty uses the default. See [download test](routes.md#download-test) | — | `https://speed.cloudflare.com/__down?bytes=50000000` |
-| Subscription User-Agent | The client identity sent when downloading subscriptions. Some services use it to allow access | — | `clash.meta/v1.19.34` |
+| Subscription User-Agent | The client identity sent when downloading subscriptions. Some services use it to allow access | — | `clash.meta/v1.19.35` |
+| Download subscriptions through Bowel | Adding and updating subscriptions, by hand or automatically, goes through the mixed port, even with takeover off. See below the table. Not on Android and iOS | — | Off |
 | Test interval | How often Auto tests every node, 10 to 86400 seconds | the url-test groups' `interval` | 300 s |
 | Tolerance | How much faster another node must be before Auto switches, 0 to 5000 ms | the url-test groups' `tolerance` | 30 ms |
 | Health check interval | How often providers check that their nodes work, 10 to 86400 seconds | the provider's `health-check.interval` | 600 s |
 
 With many nodes and Auto switching back and forth, raise the tolerance; with a subscription billed by traffic, lengthen the two intervals.
+
+Download subscriptions through Bowel is for subscription addresses that can't be reached directly:
+
+- Where the download goes is up to the current mode and rules, as for other traffic. In rule mode the subscription's domain has to match a rule that uses a node, or fall to Other while Other uses one; in direct mode it still goes direct.
+- When the core isn't running, there is no working node yet, or the download doesn't get through the proxy, Bowel does what it does with this off: it follows the system's proxy settings, or connects directly. So the first subscription can be added, and one whose nodes have all expired can be updated. A status from the subscription's server, such as `403` or `404`, is not tried again.
+- With takeover off while a route group has the [exit lock](takeover.md#exit-lock), the core sends all other traffic direct, and this setting has no effect.
 
 ## DNS
 
@@ -121,7 +131,7 @@ How domains resolve to IPs. While TUN is on, the top of this page says "TUN is o
 | Built-in DNS | Let mihomo resolve domains instead of the system, even without TUN | `dns.enable` | Off (always on with TUN) |
 | Enhanced mode | fake-ip or redir-host; see below | `dns.enhanced-mode` | fake-ip |
 | Fake-IP range | Where the fake addresses for domains come from. Shown with fake-ip only | `dns.fake-ip-range` | `198.18.0.1/16` |
-| Fake-IP filter | These domains get real IPs, as `+.lan` or `time.*.com`. Shown with fake-ip only | `dns.fake-ip-filter` | `*.lan`, `*.local`, `localhost.ptlogin2.qq.com`, `+.stun.*.*`, `+.msftconnecttest.com`, `+.msftncsi.com`, `time.*.com`, `+.ntp.org` |
+| Fake-IP filter | These domains get real IPs, as `+.lan` or `time.*.com`. Shown with fake-ip only | `dns.fake-ip-filter` | `*.lan`, `*.local`, `localhost.ptlogin2.qq.com`, `+.stun.*.*`, `+.msftconnecttest.com`, `+.msftncsi.com`, `time.*.com`, `+.ntp.org`, `+.argotunnel.com` |
 
 ### With the built-in DNS off
 
@@ -138,8 +148,8 @@ With the built-in DNS off and TUN off, the core still has a resolver, because no
 
 | Setting | What it does | mihomo | Default |
 | --- | --- | --- | --- |
-| Upstream servers | The servers that resolve names as a rule: DoH or DoT links, or IPs; at least one | `dns.nameserver` | `https://cloudflare-dns.com/dns-query`, `https://dns.google/dns-query` |
-| Bootstrap servers | Resolve the servers above by name; must be IPs, at least one | `dns.default-nameserver` | `1.1.1.1`, `8.8.8.8` |
+| Upstream servers | The servers that resolve names as a rule: DoH or DoT links, or IPs; at least one | `dns.nameserver` | `https://doh.pub/dns-query`, `https://dns.alidns.com/dns-query` |
+| Bootstrap servers | Resolve the servers above by name; must be IPs, at least one | `dns.default-nameserver` | `223.5.5.5`, `119.29.29.29` |
 | Fallback servers | Asked when the upstream answer looks wrong, as a foreign IP; may be empty | `dns.fallback` | Empty |
 | Servers for node names | Only resolve the nodes' addresses; may be empty | `dns.proxy-server-nameserver` | Empty |
 | Policy for node names | One `domain=server` per entry, only for those nodes' addresses, as `+.example.com=https://dns.example/dns-query`; other nodes stay as they are | `dns.proxy-server-nameserver-policy` | Empty |
@@ -151,10 +161,11 @@ With the built-in DNS off and TUN off, the core still has a resolver, because no
 Each set of servers has one job:
 
 - **Upstream servers** answer nearly every query. The defaults are DoH servers in mainland China: fast, but they answer with the addresses seen from there.
-- **Bootstrap servers** break the chicken-and-egg: an upstream given by name (`dns.google`) has to be found by IP before it can be asked, so these must be IPs.
+- **Bootstrap servers** break the chicken-and-egg: an upstream given by name (`doh.pub`) has to be found by IP before it can be asked, so these must be IPs.
 - **Fallback servers** are asked again when the upstream's answer looks wrong, such as a foreign IP. Also, the names of a route group with the exit lock are asked of the fallback servers through that group's node; with none, of `1.1.1.1` and `8.8.8.8` over DoH, not of the upstream, since servers in mainland China asked from abroad are slow and answer for the wrong place.
 - **Servers for node names** only resolve the nodes' own addresses. Fill them in when your provider's node names are poisoned upstream, or when Respect rules is on: that sends DNS queries through the proxy, and a node has to be resolved before it can be reached, so that one lookup can't go through the proxy.
 - **Policy for node names** gives the nodes under some domains servers of their own and leaves every other node as it is. Use it when one provider's node names resolve only through its own DoH: `+.example.com=https://dns.example/dns-query` sends that provider's nodes to its DoH, and your other providers' nodes are not asked of it. Nodes the policy doesn't match go to the servers for node names, or to the upstream servers when those are empty.
+- The **Ping** of a node follows both: it pings the address these servers give for the node, which is the one the core connects to. On Windows with TUN on, it still pings the address the upstream servers give.
 - **Servers for direct connections** resolve the names that the rules send direct. On a company network, some sites are only reachable at the addresses its own DNS gives: write `system`. While TUN is on, Bowel changes the system's DNS for a while (see Take over system DNS below), and `system` still means the network's own DNS.
 
 ### Hosts
@@ -236,7 +247,7 @@ Keeps local development, the LAN, containers, Tailscale and company VPNs clear o
 | Containers and VMs | `host.docker.internal`, Kubernetes `.svc` and OrbStack `.orb.local` |
 | Public names for local addresses | Services such as `nip.io`, `sslip.io` and `lvh.me` that resolve to local addresses |
 | Tailscale and mesh networks | Peers, MagicDNS, subnet routes and short names, detected as they change |
-| Other VPNs and split DNS | Reads this Mac's VPN routes and split DNS, such as `/etc/resolver` |
+| Other VPNs and split DNS | Reads this Mac's VPN routes and split DNS, such as `/etc/resolver`. A VPN interface that changes more than 4 times in 30 minutes is updated only after it has stayed the same for 5 minutes |
 
 Turn a scenario off only when you do want that kind of internal traffic to go through the proxy (such as reaching a service in `100.64.0.0/10` through a node).
 
@@ -343,7 +354,7 @@ On Android the settings are the Settings tab; on a tablet, or a phone turned on 
   - Hide from recent apps: Bowel doesn't show when switching apps.
   - Apps that skip Bowel: these apps go online directly, outside the VPN, where no rule reaches them. A change applies the next time the VPN connects; while it is on, the VPN reconnects at once. See [Android](android.md#apps-that-skip-bowel).
 - **Devices & data** has one more page, **Tailscale**: Bowel's own Tailscale node; see [Mesh networks and VPNs](headscale.md#on-android).
-- **General** has Language, and under Notification, Show network speed in the notification (on by default). There is no Open at login, Start hidden or global shortcut.
+- **General** has Language, and under Notification, Show network speed in the notification (on by default). There is no Open at login, Start hidden, Lightweight mode or global shortcut.
 - **Inbound**: there is no gateway mode. On a phone, Allow LAN connections always comes with a login: turning it on adds a user name and password under Authentication and shows them; without one, the phone doesn't share.
 - There is no **MCP** page.
 

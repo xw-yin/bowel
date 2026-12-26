@@ -3,14 +3,7 @@ package i18n
 // The words of the built-in Tailscale page on Android (ui_tailnet.go,
 // app_tailnet.go): most are the Flutter app's, which had the page first.
 
-func init() {
-	for k, v := range jaTailnet {
-		jaTable[k] = v
-	}
-	for k, v := range hantTailnet {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaTailnet, hantTailnet) }
 
 var jaTailnet = map[string]string{
 	"Headscale 配置里的 base_domain。这个域名下的名字在所有模式下都走内置节点；不填的话只能用 100.x 地址访问。": "Headscale の設定の base_domain です。このドメインの名前はどのモードでも内蔵ノードを通ります。空欄だと 100.x のアドレスでしかアクセスできません。",

@@ -370,7 +370,9 @@ func TestPhoneNodeLongPress(t *testing.T) {
 // Picking a range by hand on a phone ticks the nodes chosen, after their
 // numbers, and strikes through those left out.
 func TestPhoneNodePicking(t *testing.T) {
-	u, tt, _ := phoneRowsPage(t, "auto", 360, 1200, false)
+	// Tall enough that nothing scrolls: a scroll bar would be ink where
+	// the tick goes.
+	u, tt, _ := phoneRowsPage(t, "auto", 360, 1300, false)
 	u.home.picking.Set("media")
 	phoneSettle(tt)
 	// ink counts the pixels of r that aren't its corner's color.
@@ -480,6 +482,28 @@ func TestPhoneOrderNamesWhole(t *testing.T) {
 			t.Errorf("%v wide: no ×", w)
 		}
 		noUntracked(t, tt)
+	}
+}
+
+// Whether an order's rows keep ↑ and ↓ is the phone's width to say, not
+// the face its numbers are set in: in the skins' bundled ones, the same on
+// every computer, a phone 360 wide lost them for a pixel.
+func TestPhoneOrderArrowsInEveryFace(t *testing.T) {
+	was := themeSkin
+	t.Cleanup(func() { themeSkin = was })
+	for _, skin := range []string{"paper", "machine", "samaritan", "mrrobot", "phosphor"} {
+		for _, w := range []float32{320, 360, 412} {
+			u, tt, _, _ := phoneOrderUI(t, w, false)
+			u.editSnap(func(s *Snapshot) { s.Settings.Skin = skin })
+			phoneSettle(tt)
+			phoneShots(t, tt, fmt.Sprintf("order-%s-%v", skin, w))
+			if themeSkin != skin {
+				t.Fatalf("drawn in %s, not %s", themeSkin, skin)
+			}
+			if arrows := tt.HasText("上移") && tt.HasText("下移"); arrows != (w > 320) {
+				t.Errorf("%s, %v wide: ↑ and ↓ show: %v", skin, w, arrows)
+			}
+		}
 	}
 }
 
@@ -595,6 +619,10 @@ func TestPhoneNodeHeadTakesTaps(t *testing.T) {
 		if !ok || head.Y < 0 {
 			t.Fatalf("%s: no head: %q", page, tt.Texts())
 		}
+		// The pointer that scrolled may rest on a row whose name is cut,
+		// whose whole name then shows: off it, as the taps leave it.
+		tt.MoveTo(ui.Point{X: 180, Y: head.Y})
+		phoneSettle(tt)
 		for _, a := range tt.AccessAll() { // a row under it takes the focus, the head doesn't
 			if b := a.Bounds; a.Name == "" && !a.Focusable && b.H < 60 && b.Y <= head.Y && b.Y+b.H >= head.Y+head.H && b.X <= head.X && b.X+b.W >= head.X+head.W {
 				t.Errorf("%s: a screen reader stops at the head with nothing to say: %+v", page, a)

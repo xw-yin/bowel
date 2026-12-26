@@ -3,14 +3,7 @@ package i18n
 // The strings about the nodes a 自动最快 range leaves out (#377), kept apart
 // from the main tables so that work on other parts merges cleanly.
 
-func init() {
-	for k, v := range jaOutOfRange {
-		jaTable[k] = v
-	}
-	for k, v := range hantOutOfRange {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaOutOfRange, hantOutOfRange) }
 
 var jaOutOfRange = map[string]string{
 	"范围外还有 %d 个节点：%s":      "範囲外のノードがあと %d 件：%s",

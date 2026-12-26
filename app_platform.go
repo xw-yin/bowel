@@ -28,6 +28,11 @@ func desktopServices() bool { return !onMobile }
 // offers one.
 func corePorts() bool { return !onIOS }
 
+// namesApps is whether the system tells which app a connection is of. iOS
+// tells a VPN of none, so there the traffic goes by its sites, and nothing
+// offers to look for an app.
+func namesApps() bool { return !onIOS }
+
 // onIOS is whether the app runs on an iPhone or an iPad, where the core
 // is the VPN's tunnel's (app_ios.go). A var, for the tests.
 var onIOS = runtime.GOOS == "ios"

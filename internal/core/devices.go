@@ -37,12 +37,13 @@ func heldFor(all []routes.Route, id string) bool {
 }
 
 // heldLine is a line of a held group's part of the list, below the first
-// group that is not held, with the target it was given and whether a UDP
-// hold went after it.
+// group that is not held, with the target it was given, whether a UDP
+// hold went after it and whether its QUIC was refused before it.
 type heldLine struct {
 	line   routes.Line
 	target string
 	hold   bool
+	quic   bool
 }
 
 // deviceRules are the lines of the devices: top goes before every other
@@ -64,6 +65,11 @@ func deviceRules(in Input, held []heldLine, guard bool) (top, section []string) 
 		src := "SRC-IP-CIDR," + ip.String() + "/32"
 		if target == "REJECT" {
 			top = append(top, src+",REJECT")
+			why := refusedWhy(in.Routes, d.Route, guard)
+			if why.Why == WhyRule {
+				why.Why = WhyDevice
+			}
+			in.Refused.add(top[len(top)-1], why)
 			continue
 		}
 		for _, h := range held {
@@ -84,15 +90,30 @@ func deviceRules(in Input, held []heldLine, guard bool) (top, section []string) 
 			if t == target {
 				continue // it goes there anyway, and the device's own hold holds it
 			}
+			if h.quic {
+				section = append(section, "AND,(("+src+"),(NETWORK,UDP),(DST-PORT,"+quicPort+"),("+sub+")),REJECT")
+				in.Refused.add(section[len(section)-1], Refusal{h.line.Route, WhyQUIC})
+			}
 			section = append(section, "AND,(("+src+"),("+sub+")),"+t)
+			in.Refused.add(section[len(section)-1], refusedWhy(in.Routes, h.line.Route, guard))
 			if h.hold {
 				section = append(section, "AND,(("+src+"),(NETWORK,UDP),("+sub+")),REJECT")
+				in.Refused.add(section[len(section)-1], Refusal{h.line.Route, WhyUDP})
+			}
+		}
+		// The device is one of the group's members: its QUIC is the
+		// group's, refused before its rule as a rule's is.
+		if blocksQUIC(in.Routes, d.Route, target) {
+			if block, ok := quicBlock(src); ok {
+				section = append(section, block)
+				in.Refused.add(block, Refusal{d.Route, WhyQUIC})
 			}
 		}
 		section = append(section, src+","+target)
 		if locked {
 			if hold, ok := udpHold(src); ok {
 				section = append(section, hold)
+				in.Refused.add(hold, Refusal{d.Route, WhyUDP})
 			}
 		}
 	}

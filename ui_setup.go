@@ -186,6 +186,20 @@ func (u *UI) setupAdd(p *pal) {
 		i18n.T("添加一个节点来源，就可以开始使用。", "Add a source of nodes to get started."))
 	u.setupCard(p)
 	u.setupNote(p)
+	if onIOS {
+		u.setupPrivacy(p)
+	}
+}
+
+// setupPrivacy says what happens to the user's data, before anything can be
+// done with the app: the App Store asks it of every VPN app (guideline 5.4).
+func (u *UI) setupPrivacy(p *pal) {
+	ui.Column().Key("privacy").Style(style.Gap(8), style.Margin(14, 2, 0, 2), style.Align(style.Start)).Children(func() {
+		ui.Text(i18n.T("Bowel 不收集你的数据，也不运营代理服务器。订阅和设置只留在这台设备上，流量发往你自己添加的节点。查询域名、测试节点时，会连接 DNS 服务器和 Cloudflare 等第三方服务。",
+			"Bowel collects no data about you and runs no proxy servers. Your subscriptions and settings stay on this device, and your traffic goes to the nodes you add. To look up names and test nodes, it connects to third parties such as DNS servers and Cloudflare.")).
+			Style(style.FontSize(textMeta), style.TextColor(p.ink2))
+		link(p, i18n.T("隐私政策", "Privacy policy"), func() { u.browse(privacyURL()) })
+	})
 }
 
 // setupCard is the add bar at the size of the page: the text, and under it
@@ -282,19 +296,19 @@ func (u *UI) setupReady(p *pal) {
 	})
 	// A complete config is asked about here too: someone who added one for
 	// its routing would otherwise leave this page on bowel's. Made anew as
-	// what the line says changes: the source, its routing, the question.
+	// what the line says changes: the source and its routing.
 	type routingLine struct {
-		id      string
-		r       ProviderRouting
-		on, ask bool
+		id string
+		r  ProviderRouting
+		on bool
 	}
 	ui.Column().Key("routing").Style(style.Margin(10, 0, 0, 0)).Children(func() {
 		ui.DynamicOn(func() routingLine {
 			pv := first()
-			return routingLine{pv.ID, pv.Routing, pv.Enabled, u.prov.offer.Get() == pv.ID}
+			return routingLine{pv.ID, pv.Routing, pv.Enabled}
 		}, func(routingLine) { u.provRouting(p, ui.Untrack(first), true) })
 	})
-	u.provUseDialog(p) // 使用它们 asks there before pausing the rules
+	u.provUseDialog(p)
 	u.setupOnBtn(p)
 }
 

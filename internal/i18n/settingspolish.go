@@ -3,14 +3,7 @@ package i18n
 // The words of the settings' groups, the TV's settings pages and their
 // panels (ui_settings.go, ui_tv_settings.go).
 
-func init() {
-	for k, v := range jaSettingsPolish {
-		jaTable[k] = v
-	}
-	for k, v := range hantSettingsPolish {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaSettingsPolish, hantSettingsPolish) }
 
 var jaSettingsPolish = map[string]string{
 	"Bowel 现在没有接管流量。开启接管后，经过 Bowel VPN 的应用会出现在这里。": "Bowel は現在トラフィックをテイクオーバーしていません。テイクオーバーをオンにすると、Bowel の VPN を通るアプリがここに表示されます。",

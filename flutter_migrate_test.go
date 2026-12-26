@@ -183,9 +183,9 @@ func TestMoveFlutterDataLeavesWhatStayed(t *testing.T) {
 // settings hold the color. A list of apps is not added twice.
 func TestFlutterPrefsSkinColor(t *testing.T) {
 	var other *skin
-	for i := range skins {
-		if skins[i].accent != settings.Defaults.Accent {
-			other = &skins[i]
+	for _, k := range allSkins() {
+		if k.accent != settings.Defaults.Accent {
+			other = k
 			break
 		}
 	}

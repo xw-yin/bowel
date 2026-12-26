@@ -6,7 +6,7 @@ import NetworkExtension
 // iOS asks the user, and loaded again after saving or starting it fails.
 
 /// The App Group the app and the extension share (their entitlements).
-let groupID = "group.com.oboo.bowel"
+let groupID = "group.com.willingforce.bowel"
 
 /// Where the Flutter app kept its choices, in the app's own UserDefaults
 /// (mobile/flutter/ios/Runner/ShellController.swift).
@@ -24,7 +24,7 @@ final class TunnelVPN: VPN, @unchecked Sendable {
 
     /// The extension's identifier: the app's and ".tunnel", as mygo names it
     /// in the development app too (<app>.dev.tunnel).
-    private var tunnelID: String { (Bundle.main.bundleIdentifier ?? "com.oboo.bowel") + ".tunnel" }
+    private var tunnelID: String { (Bundle.main.bundleIdentifier ?? "com.willingforce.bowel") + ".tunnel" }
 
     func groupDir() -> String {
         #if targetEnvironment(simulator)

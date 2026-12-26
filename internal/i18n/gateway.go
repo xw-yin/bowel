@@ -4,14 +4,7 @@ package i18n
 // that use it, kept apart from the main tables so that work on other parts
 // merges cleanly.
 
-func init() {
-	for k, v := range jaGateway {
-		jaTable[k] = v
-	}
-	for k, v := range hantGateway {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaGateway, hantGateway) }
 
 var jaGateway = map[string]string{
 	"这台电脑的地址是自动获取的（DHCP）。先在系统的网络设置里给它设一个手动的固定地址，再开启：路由器的 DHCP 关掉后，自动获取的地址到期就会丢，整个局域网跟着断网": "このコンピュータのアドレスは自動取得（DHCP）です。先にシステムのネットワーク設定で手動の固定アドレスを設定してから、オンにしてください。ルーターの DHCP を止めると、自動取得のアドレスは期限切れで失われ、LAN 全体が通信できなくなります",

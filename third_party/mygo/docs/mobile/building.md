@@ -72,6 +72,14 @@ app's certificate: its profile goes in it as `embedded.mobileprovision`, and
 it is signed with that profile's entitlements. `provisioningProfile` is its
 name, UUID or the path of a `.mobileprovision`; without one, the installed
 profile that best fits the extension's identifier and `ios.distribution`.
+
+A profile allows every kind of a capability: one with Network Extensions has
+packet tunnels, app proxies, content filters and more, and the keychain groups
+of the whole team. To claim only what the app uses, name a property list of it
+as `ios.entitlements`, and as an extension's own `entitlements`: the released
+app is signed with those and with what says whose it is. The build stops when
+the profile doesn't allow one of them.
+
 The identifier must start with the app's and a dot, as
 `com.example.vpn.tunnel`, or iOS refuses to install it, and its version and
 build number should be the app's, which App Store Connect checks. The
@@ -152,6 +160,12 @@ dev server's host, and release builds don't unless the app asks.
 and later, a PNG of 432×432 or more over a color. Launchers crop to the middle
 72/108 of it and may move it, so keep what matters there. `icon` stays what
 older systems show.
+
+**iOS's icon** is square and opaque, and iOS cuts its corners: a PNG `icon`
+with room around it or corners of its own, as a desktop's, is drawn over white
+and shows a white edge. Set `ios.icon` to an Icon Composer `.icon`, the one
+`macos.icon` takes, to use that instead; it has its own dark and tinted
+appearances and needs Xcode 26 or later.
 
 Set `ios.darkIcon` or `ios.tintedIcon` to add Home Screen appearances
 on iOS and iPadOS 18 or later. Both are optional PNG paths relative to

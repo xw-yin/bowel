@@ -3,14 +3,7 @@ package i18n
 // The strings of testing a Provider's nodes from its row, kept apart from
 // the main tables so that work on other parts merges cleanly.
 
-func init() {
-	for k, v := range jaProvTest {
-		jaTable[k] = v
-	}
-	for k, v := range hantProvTest {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaProvTest, hantProvTest) }
 
 var jaProvTest = map[string]string{
 	"这个来源没有可测的节点":         "このソースにはテストできるノードがありません",

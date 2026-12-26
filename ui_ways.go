@@ -37,6 +37,9 @@ func (u *UI) modeIcon(m string, size float32, col style.Color) ui.Element {
 // wayWord is what a way is called.
 func wayWord(id string) string {
 	if id == "tun" {
+		if onIOS { // the system's settings call it that, the one way there is
+			return "VPN"
+		}
 		return "TUN"
 	}
 	return i18n.T("系统代理", "System proxy")

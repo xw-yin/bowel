@@ -1,10 +1,13 @@
 {
   "name": "bowel",
   "identifier": "dev.moho.app",
-  "version": "0.5.7",
+  "version": "0.5.11",
   "out": "build",
   "urlSchemes": [
     "bowel"
+  ],
+  "optionalUrlSchemes": [
+    "clash"
   ],
   "updates": {
     "publicKey": "WTpegRg8Q8jiYwsi9lcI/Ldk9VrnI+8dIsj5oDh8zXQ=",
@@ -16,17 +19,24 @@
   },
   "macos": {
     "icon": "assets/icon/AppIcon.icon",
-    "signingIdentity": "Developer ID Application: Cheng Aobo (R54TY86R4C)",
+    "signingIdentity": "Developer ID Application: Willingforce LLC (939CP8MJL6)",
     "entitlements": "entitlements.plist",
+    "helperEntitlements": {
+      "bin/dev.moho.app.core.bin": "core.entitlements.plist"
+    },
     "infoPlist": {
       "NSCameraUsageDescription": "bowel 用摄像头扫描订阅或节点的二维码。"
     }
   },
   "ios": {
-    "identifier": "com.oboo.bowel",
+    "identifier": "com.willingforce.bowel",
+    "icon": "assets/icon/AppIcon.icon",
+    "team": "939CP8MJL6",
+    "entitlements": "mobile/ios/Bowel.entitlements",
     "infoPlist": {
-      "NSCameraUsageDescription": "bowel 用摄像头扫描订阅或节点的二维码。",
-      "NSLocalNetworkUsageDescription": "找到同一网络里的 Bowel，互相发送配置。",
+      "ITSAppUsesNonExemptEncryption": null,
+      "NSCameraUsageDescription": "Scans the QR code of a subscription or a node, when you ask it to.",
+      "NSLocalNetworkUsageDescription": "Finds other devices running Bowel on this network, to send and receive settings.",
       "NSBonjourServices": [
         "_bowel._tcp"
       ]

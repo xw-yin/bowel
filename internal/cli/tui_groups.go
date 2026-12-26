@@ -2,7 +2,7 @@ package cli
 
 // The TUI's keys for route groups, on the overview's route rows: n makes
 // one, s sets its strategy, J and K move it down and up, e sets its test
-// sites, R renames and d deletes it; u brings back a built-in group that
+// sites, Q turns 拦下 QUIC on or off, R renames and d deletes it; u brings back a built-in group that
 // was deleted; in the node picker, o puts a node in
 // the backup order or takes it out. The tools are groups.go's.
 
@@ -20,7 +20,7 @@ func (t *tui) groupHints(all bool) []hint {
 	if _, _, ok := t.selectedRoute(); !ok && !all {
 		return nil // on a switch: n works, and the help says so
 	}
-	return []hint{{"s", i18n.T("节点策略", "Strategy")}, {"J K", i18n.T("下移/上移", "Move down/up")}, {"e", i18n.T("测速站点", "Test sites")},
+	return []hint{{"s", i18n.T("节点策略", "Strategy")}, {"J K", i18n.T("下移/上移", "Move down/up")}, {"e", i18n.T("测速站点", "Test sites")}, {"Q", i18n.T("拦下 QUIC", "Block QUIC")},
 		{"n", i18n.T("新路由组", "New group")}, {"u", i18n.T("恢复路由组", "Restore group")}, {"R", i18n.T("重命名", "Rename")}, {"d", i18n.T("删除路由组", "Delete group")}, {"D", i18n.T("连同我加的规则删除", "Delete with my rules")}}
 }
 
@@ -48,6 +48,25 @@ func (t *tui) groupOf(r route) (groupView, bool) {
 	return g, ok
 }
 
+// editTestURL asks for the test URL of route r where it is a group of an
+// imported config, and says whether it is one.
+func (t *tui) editTestURL(r route) bool {
+	var out groupsAnswer
+	if _, err := t.c.get("list_route_groups", map[string]any{"route": r.ID}, &out); err != nil || out.Group == "" {
+		return false
+	}
+	t.input = &prompt{label: i18n.T("测速地址（reset 恢复默认）", "Test URL (reset for the default)"), buf: []rune(out.testURL()), submit: func(s string) {
+		args := map[string]any{"route": r.ID}
+		if s = strings.TrimSpace(s); strings.EqualFold(s, "reset") {
+			args["reset"] = true
+		} else {
+			args["sites"] = []string{s}
+		}
+		t.call(i18n.T("正在试这个地址…", "Trying the address…"), fmt.Sprintf(i18n.T("%s 的测速地址已更新", "%s's test URL is set"), r.Name), "set_route_sites", args)
+	}}
+	return true
+}
+
 // groupKey takes a key of the overview's that is about route groups.
 func (t *tui) groupKey(k rune) {
 	applying := i18n.T("正在应用…", "Applying…")
@@ -61,7 +80,7 @@ func (t *tui) groupKey(k rune) {
 		t.chooseRestore()
 		return
 	}
-	if !strings.ContainsRune("sJKeRdD", k) {
+	if !strings.ContainsRune("sJKeQRdD", k) {
 		return
 	}
 	r, i, ok := t.selectedRoute()
@@ -91,6 +110,9 @@ func (t *tui) groupKey(k rune) {
 			return err
 		})
 	case 'e':
+		if t.editTestURL(r) {
+			return
+		}
 		g, ok := t.groupOf(r)
 		if !ok {
 			return
@@ -113,6 +135,20 @@ func (t *tui) groupKey(k rune) {
 				}
 				t.call(i18n.T("正在试主目标…", "Trying the main site…"), fmt.Sprintf(i18n.T("%s 的测速站点已更新", "%s's test sites are set"), r.Name), "set_route_sites", args)
 			}}
+	case 'Q':
+		g, ok := t.groupOf(r)
+		if !ok {
+			return
+		}
+		if !g.UsesNodes || g.Direct {
+			t.say(i18n.T("这条路由直接连接，拦下 QUIC 不起作用", "This route goes direct, so blocking QUIC does nothing"), true)
+			return
+		}
+		word := i18n.T("已拦下 QUIC，网页改用 TCP 走节点", "QUIC blocked: its sites fall back to TCP through the node")
+		if g.BlockQuic {
+			word = i18n.T("不再拦下 QUIC", "QUIC no longer blocked")
+		}
+		t.call(applying, r.Name+": "+word, "set_route_strategy", map[string]any{"route": r.ID, "blockQuic": !g.BlockQuic})
 	case 'R':
 		t.input = &prompt{label: fmt.Sprintf(i18n.T("把 %s 改名为", "Rename %s to"), r.Name), buf: []rune(r.Name), submit: func(name string) {
 			t.call(applying, fmt.Sprintf(i18n.T("已改名为 %s", "Renamed to %s"), name), "rename_route_group", map[string]any{"route": r.ID, "name": name})
@@ -128,7 +164,7 @@ func (t *tui) groupKey(k rune) {
 	}
 }
 
-// chooseRestore opens the list of the built-in groups that were deleted,
+// chooseRestore opens the list of the groups that were deleted,
 // to bring one back.
 func (t *tui) chooseRestore() {
 	var out groupsAnswer
@@ -137,15 +173,15 @@ func (t *tui) chooseRestore() {
 		return
 	}
 	if len(out.Restorable) == 0 {
-		t.say(i18n.T("没有可以恢复的内置路由组", "No built-in route group to restore"), false)
+		t.say(i18n.T("没有可以恢复的路由组", "No route group to restore"), false)
 		return
 	}
 	var ids, labels []string
 	for _, g := range out.Restorable {
 		ids, labels = append(ids, g.ID), append(labels, g.Name)
 	}
-	t.choose = &chooser{title: i18n.T("恢复内置路由组", "Restore a built-in group"), options: ids, labels: labels, current: -1, done: func(id string) {
-		t.call(i18n.T("正在应用…", "Applying…"), fmt.Sprintf(i18n.T("已恢复路由组 %s 和它的内置服务", "Restored route group %s with its built-in services"), id), "restore_route_group", map[string]any{"route": id})
+	t.choose = &chooser{title: i18n.T("恢复路由组", "Restore a route group"), options: ids, labels: labels, current: -1, done: func(id string) {
+		t.call(i18n.T("正在应用…", "Applying…"), fmt.Sprintf(i18n.T("已恢复路由组 %s 和它的服务", "Restored route group %s with its services"), id), "restore_route_group", map[string]any{"route": id})
 	}}
 }
 
@@ -196,9 +232,60 @@ func (t *tui) chooseStrategy(r route) {
 			} else if g.Direct {
 				args["direct"] = false
 			}
+			if o == "fixed" {
+				t.chooseFixed(r, g, args)
+				return
+			}
 		}
 		t.call(i18n.T("正在应用…", "Applying…"), g.Name+": "+word, "set_route_strategy", args)
 	}}
+}
+
+// chooseFixed opens the node list for group g, on route r, to choose the
+// node a change to a fixed node keeps to: Enter sends args with that node,
+// strategy and node in one call; Esc, or a list that can't be had, changes
+// nothing. The node saved from before is in front, to take again or not.
+func (t *tui) chooseFixed(r route, g groupView, args map[string]any) {
+	p := &picker{route: r}
+	t.pick = p
+	if err := t.loadNodes(false); err != nil {
+		t.pick = nil
+		t.say(err.Error(), true)
+		return
+	}
+	if len(p.nodes) == 0 {
+		t.pick = nil
+		t.say(i18n.T("没有可选的节点，节点策略没变", "No nodes to choose from; the strategy is unchanged"), true)
+		return
+	}
+	want := p.current
+	if g.Strategy != nil && g.Strategy.Fixed != "" {
+		want = g.Strategy.Fixed
+	}
+	for i, n := range p.nodes {
+		if n.Name == want {
+			p.sel = i
+		}
+	}
+	p.fix = func(n node) {
+		args["node"] = n.Name
+		t.call(i18n.T("正在应用…", "Applying…"), g.Name+": "+strategyName("fixed")+" · "+n.Label, "set_route_strategy", args)
+	}
+}
+
+// handleFixPicker takes a key in the node list of chooseFixed: the keys
+// that would change the route some other way (a, o) do nothing here.
+func (t *tui) handleFixPicker(k key) {
+	p := t.pick
+	switch {
+	case k.name == "esc" || k.name == "left" || k.name == "rune" && (k.r == 'q' || k.r == 'h'):
+		t.pick = nil
+	case k.name == "enter" && p.sel < len(p.nodes):
+		t.pick = nil
+		p.fix(p.nodes[p.sel])
+	case k.name == "rune" && k.r == 't' && !p.route.Direct:
+		t.act(i18n.T("正在测速…", "Testing…"), i18n.T("测速完成", "Tested"), func() error { return t.loadNodes(true) })
+	}
 }
 
 // loadOrder reads the picker's route's backup order.

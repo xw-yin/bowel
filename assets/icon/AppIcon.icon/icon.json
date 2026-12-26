@@ -17,6 +17,12 @@
               "value" : {
                 "solid" : "display-p3:0.83984,0.94336,0.30566,1.00000"
               }
+            },
+            {
+              "appearance" : "tinted",
+              "value" : {
+                "solid" : "display-p3:0.94000,0.94000,0.94000,1.00000"
+              }
             }
           ],
           "image-name" : "Image 2.svg",

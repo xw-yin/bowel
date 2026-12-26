@@ -523,6 +523,70 @@ func TestSigningEntitlements(t *testing.T) {
 	}
 }
 
+// ios.entitlements and an extension's name what each claims: a profile with
+// Network Extensions allows every kind of them, and the whole team's
+// keychain groups.
+func TestClaimedEntitlements(t *testing.T) {
+	const ne, groups = "com.apple.developer.networking.networkextension", "com.apple.security.application-groups"
+	dir := t.TempDir()
+	write := func(name string, ent map[string]any) string {
+		file := filepath.Join(dir, name)
+		writeBytes(t, file, plistBytes(ent))
+		return file
+	}
+	p := &profile{name: "Store", team: "TEAM", entitlements: map[string]any{
+		"application-identifier":              "TEAM.com.example.vpn",
+		"beta-reports-active":                 true,
+		"com.apple.developer.team-identifier": "TEAM",
+		"get-task-allow":                      false,
+		"keychain-access-groups":              []any{"TEAM.*", "com.apple.token"},
+		associatedDomainsKey:                  "*",
+		groups:                                []any{"group.com.example.vpn"},
+		ne:                                    []any{"app-proxy-provider", "packet-tunnel-provider"},
+	}}
+	const own = `"application-identifier":"TEAM.com.example.vpn","beta-reports-active":true,`
+	const tail = `"com.apple.developer.team-identifier":"TEAM",`
+	const vpn = `"com.apple.security.application-groups":["group.com.example.vpn"],"get-task-allow":false`
+	write("app.entitlements", map[string]any{ne: []any{"packet-tunnel-provider"}, groups: []any{"group.com.example.vpn"}})
+	c := &Config{Identifier: "com.example.vpn", root: dir}
+	c.IOS.Entitlements = "app.entitlements"
+	ent, err := p.signingEntitlements(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := json.Marshal(ent)
+	if want := "{" + own + `"com.apple.developer.networking.networkextension":["packet-tunnel-provider"],` + tail + vpn + "}"; string(got) != want {
+		t.Errorf("the app claims\n%s, want\n%s", got, want)
+	}
+	c.IOS.AssociatedDomains = []string{"example.com"}
+	if ent, err := p.signingEntitlements(c); err != nil || ent[associatedDomainsKey] == nil {
+		t.Errorf("ios.associatedDomains: %v, %v", ent, err)
+	}
+	if d := devConfig(c); d.IOS.Entitlements != "" || c.IOS.Entitlements == "" {
+		t.Error("the development app claims the release's entitlements")
+	}
+
+	ext := &iosExtension{name: "Tunnel.appex", id: "com.example.vpn.tunnel", prof: p}
+	if ent, err := ext.entitlements(); err != nil || len(ent[ne].([]any)) != 2 {
+		t.Errorf("without a list, an extension has its profile's: %v, %v", ent, err)
+	}
+	ext.claims = write("keychain.entitlements", map[string]any{"keychain-access-groups": []any{"TEAM.com.example.vpn"}})
+	if ent, err := ext.entitlements(); err != nil || ent[ne] != nil || ent["application-identifier"] != "TEAM.com.example.vpn.tunnel" {
+		t.Errorf("an extension's list: %v, %v", ent, err)
+	}
+	for name, ent := range map[string]map[string]any{
+		"another kind":  {ne: []any{"packet-tunnel-provider", "dns-proxy"}},
+		"another group": {groups: []any{"group.com.example.other"}},
+		"another team":  {"keychain-access-groups": []any{"OTHER.com.example.vpn"}},
+		"no capability": {"com.apple.developer.siri": true},
+	} {
+		ext.claims = write("bad.entitlements", ent)
+		if _, err := ext.entitlements(); err == nil || !strings.Contains(err.Error(), "does not allow") {
+			t.Errorf("%s: %v, want a refusal", name, err)
+		}
+	}
+}
+
 // android.extractNativeLibs reaches the host's Gradle build as a property,
 // which turns on the legacy packaging of jniLibs: AGP then writes
 // android:extractNativeLibs="true", which a module's manifest cannot.

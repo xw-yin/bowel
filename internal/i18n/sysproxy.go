@@ -3,14 +3,7 @@ package i18n
 // The strings of what Windows and macOS refuse of the system proxy, kept apart from
 // the main tables so that work on other parts merges cleanly.
 
-func init() {
-	for k, v := range jaSysproxy {
-		jaTable[k] = v
-	}
-	for k, v := range hantSysproxy {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaSysproxy, hantSysproxy) }
 
 var jaSysproxy = map[string]string{
 	"这台 Mac 要求输入管理员密码才能更改系统范围的设置。授权一次后，Bowel 和你账户下的其他程序都能不输密码更改系统代理和 DNS 服务器，别的设置不受影响；也可以到「系统设置 › 隐私与安全性 › 高级…」里关掉第一个选项。": "この Mac はシステム全体の設定を変更するのに管理者パスワードを求めます。一度認証すると、Bowel とこのアカウントのほかのプログラムが、パスワードなしでシステムプロキシと DNS サーバーを変更できるようになります（ほかの設定には影響しません）。または「システム設定 › プライバシーとセキュリティ › 詳細…」で最初の項目をオフにしてください。",

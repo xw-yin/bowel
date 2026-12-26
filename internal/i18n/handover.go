@@ -3,14 +3,7 @@ package i18n
 // The strings of handing the core over to the next version, kept apart
 // from the main tables so that work on other parts merges cleanly.
 
-func init() {
-	for k, v := range jaHandover {
-		jaTable[k] = v
-	}
-	for k, v := range hantHandover {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaHandover, hantHandover) }
 
 var jaHandover = map[string]string{
 	"Bowel 更新后没有重新打开，代理还在按更新前的配置运行。\n\n重新打开 Bowel 就能接着用。要停止代理并还原系统的网络设置吗？停止后流量不再经过代理。": "Bowel はアップデート後に再び開かれず、プロキシはアップデート前の設定のまま動作しています。\n\nbowel をもう一度開けばそのまま使えます。プロキシを停止して、システムのネットワーク設定を元に戻しますか？停止すると通信はプロキシを経由しなくなります。",

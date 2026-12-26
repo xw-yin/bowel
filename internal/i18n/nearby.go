@@ -5,14 +5,7 @@ package i18n
 // mobile/bridge/nearby.go and the app's pages/nearby.dart), kept apart from
 // the main tables so that work on other parts merges cleanly.
 
-func init() {
-	for k, v := range jaNearby {
-		jaTable[k] = v
-	}
-	for k, v := range hantNearby {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaNearby, hantNearby) }
 
 var jaNearby = map[string]string{
 	"附近的 Bowel":         "近くの Bowel",

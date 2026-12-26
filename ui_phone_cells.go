@@ -53,7 +53,7 @@ func (u *UI) phoneStrip(p *pal, id, v string) {
 			cellKicker(p, "", i18n.T("路由组", "Route groups")).Style(style.NoShrink(true))
 			value(func() string { return fmt.Sprintf(i18n.T("%d 组", "%d groups"), u.phoneBoardGroups()) }, p.mute)
 		case "apps":
-			cellKicker(p, "", i18n.T("谁在用", "Who's using it")).Style(style.NoShrink(true))
+			cellKicker(p, "", usingWord()).Style(style.NoShrink(true))
 			value(func() string { return fmt.Sprint(u.tick.Get().Active) }, p.ink)
 		case "events":
 			cellKicker(p, "", i18n.T("刚刚", "Just now")).Style(style.NoShrink(true))
@@ -253,7 +253,7 @@ func (u *UI) phoneGroupStrip(p *pal, sel func() string) {
 // phoneAppsExpanded is 谁在用 open: the apps, busiest first; a press opens
 // an app's row in its place, with what it moves and where.
 func (u *UI) phoneAppsExpanded(p *pal) {
-	u.detailHead(p, "apps", i18n.T("谁在用", "Who's using it"), func() { detailTitle(p, i18n.T("应用", "Apps")) }, func() {
+	u.detailHead(p, "apps", usingWord(), func() { detailTitle(p, appsWord()) }, func() {
 		btn(p, i18n.T("活动 →", "Activity →")).OnClick(func() { u.act.showAllConns(); u.page.Set("activity") })
 	})
 	apps := func() []AppRate { return u.tick.Get().Apps }
@@ -335,7 +335,10 @@ func (u *UI) phoneEventsExpanded(p *pal) {
 						phoneFactText(p, word)
 					})
 					node := ev.Node
-					if node == "" {
+					switch {
+					case ev.ExitUnknown:
+						node = exitUnknown()
+					case node == "":
 						node = i18n.T("直接连接", "Direct")
 					}
 					phoneFact(p, i18n.T("出口", "Exit"), func() { phoneFactText(p, node) })

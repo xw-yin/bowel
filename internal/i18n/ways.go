@@ -6,14 +6,7 @@ package i18n
 // is set to. Kept apart from the main tables so that work on other parts
 // merges cleanly.
 
-func init() {
-	for k, v := range jaWays {
-		jaTable[k] = v
-	}
-	for k, v := range hantWays {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaWays, hantWays) }
 
 var jaWays = map[string]string{
 	"接管后生效":         "引き継ぐと有効になります",

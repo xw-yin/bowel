@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
@@ -28,6 +29,7 @@ import (
 	"github.com/oboo/moho/internal/i18n"
 	"github.com/oboo/moho/internal/settings"
 	"github.com/oboo/moho/internal/skingallery"
+	"github.com/oboo/moho/internal/skinpack"
 	skinfiles "github.com/oboo/moho/skins"
 )
 
@@ -60,12 +62,14 @@ type testPack struct {
 	names, notes                      map[string]any
 	tags                              []any
 	// plain gives the pack previews of one color, galleryGreen, in place
-	// of look's, which draw the whole window.
-	plain bool
+	// of look's, which draw the whole window; thumbs gives it thumbnails
+	// too, galleryBlue, in every language.
+	plain, thumbs bool
 }
 
-// galleryGreen is the color of a plain pack's previews.
-var galleryGreen = color.RGBA{0, 0xff, 0, 0xff}
+// galleryGreen is the color of a plain pack's previews, galleryBlue of its
+// thumbnails.
+var galleryGreen, galleryBlue = color.RGBA{0, 0xff, 0, 0xff}, color.RGBA{0, 0, 0xff, 0xff}
 
 func newTestGallery(t *testing.T, packs []testPack) *testGallery {
 	t.Helper()
@@ -87,10 +91,15 @@ func newTestGallery(t *testing.T, packs []testPack) *testGallery {
 				p := filepath.Join(previews, "previews", pk.id, name+".png")
 				os.MkdirAll(filepath.Dir(p), 0o755)
 				if pk.plain {
-					writePlain(t, p)
+					writePlain(t, p, galleryGreen)
 				} else {
 					writePreview(t, p, pk.look, dark)
 				}
+			}
+		}
+		if pk.thumbs {
+			for _, name := range skingallery.ThumbNames() {
+				writePlain(t, filepath.Join(previews, "previews", pk.id, name+".png"), galleryBlue)
 			}
 		}
 	}
@@ -126,292 +135,16 @@ func writePreview(t *testing.T, path, look string, dark bool) {
 	png.Encode(f, tt.Image())
 }
 
-// writePlain writes a preview all galleryGreen.
-func writePlain(t *testing.T, path string) {
+// writePlain writes a preview all of one color.
+func writePlain(t *testing.T, path string, c color.Color) {
 	img := image.NewRGBA(image.Rect(0, 0, 320, 200))
-	draw.Draw(img, img.Bounds(), image.NewUniform(galleryGreen), image.Point{}, draw.Src)
+	draw.Draw(img, img.Bounds(), image.NewUniform(c), image.Point{}, draw.Src)
 	f, err := os.Create(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer f.Close()
 	png.Encode(f, img)
-}
-
-// TestSkinGalleryInstallRemove: from Settings → 皮肤, the gallery opens on
-// a signed index with its previews; a pack downloads, shows under
-// 下载的皮肤 and is removed; a pack for a newer Bowel can't be installed.
-// With MOHO_SHOTS set, it saves each step.
-func TestSkinGalleryInstallRemove(t *testing.T) {
-	g := newTestGallery(t, []testPack{
-		{id: "sakura-night", version: "1.2.0", minApp: "0.4.0", look: "sakura", accent: "#E85D8E",
-			names: map[string]any{"zh": "夜樱", "en": "Night Sakura", "ja": "夜桜", "zh-Hant": "夜櫻"},
-			notes: map[string]any{"zh": "樱花粉与飘落的花瓣，夜里更静", "en": "Cherry pink and falling petals, quieter at night"},
-			tags:  []any{"seasonal", "animated"}},
-		{id: "blueprint-pro", version: "2.0.1", minApp: "0.4.0", look: "blueprint", accent: "#3B7BFF",
-			names: map[string]any{"zh": "蓝图 Pro", "en": "Blueprint Pro"},
-			notes: map[string]any{"zh": "工程蓝底与网格", "en": "Drafting blue and a grid"},
-			tags:  []any{"cool", "grid"}},
-		{id: "far-future", version: "1.0.0", minApp: "9.0.0", look: "neon", accent: "#FF3FA4",
-			names: map[string]any{"zh": "未来", "en": "Far Future"},
-			notes: map[string]any{"zh": "要更新的 Bowel", "en": "Needs a newer Bowel"},
-			tags:  []any{"dark"}},
-	})
-
-	schema, _ := skingallery.CompileSchema(skinfiles.Schema)
-	reg := &packRegistry{}
-	st := &skingallery.Store{
-		Dir: filepath.Join(g.root, "config", "skins"), IndexURL: g.srv.URL + "/skins/index.json", PublicKey: g.pub,
-		AppVersion: "0.4.13", Builtin: settings.Skins, Schema: schema, Registry: reg,
-	}
-	defer func(s *skingallery.Store) { skinStoreP = s }(skinStoreP)
-	skinStoreP = st
-	skinGal = newSkinGallery()
-	defer func() { skinGal = newSkinGallery() }()
-	updates := make(chan func(), 32)
-	defer func(f func(*UI, func())) { galleryUpdate = f }(galleryUpdate)
-	galleryUpdate = func(_ *UI, fn func()) { updates <- fn }
-	defer i18n.Set("zh")
-	i18n.Set("zh")
-
-	u := fixtureUI()
-	u.editSnap(func(s *Snapshot) { s.Settings = settings.Defaults.Clone() })
-	u.set.section.Set("look")
-	tt := ui.NewTesterWith(u.settingsView, 900, 1700, ui.TesterOptions{ReduceMotion: true})
-	tt.Advance(time.Second)
-	// pump runs what the downloads send back until want holds.
-	pump := func(what string, want func() bool) {
-		t.Helper()
-		deadline := time.After(10 * time.Second)
-		for !want() {
-			select {
-			case fn := <-updates:
-				fn()
-				tt.Frame()
-			case <-deadline:
-				t.Fatalf("%s: not after 10s; texts %q", what, tt.Texts())
-			}
-		}
-		tt.Frame()
-		tt.Advance(300 * time.Millisecond)
-	}
-
-	if !tt.HasText("下载的皮肤") || !tt.HasText("还没有下载的皮肤。打开皮肤库挑一款，或从文件夹载入自己做的。") {
-		t.Fatalf("no 下载的皮肤 under the skins: %q", tt.Texts())
-	}
-	if err := tt.Click("皮肤库…"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	pump("the index", func() bool { return skinGal.st.Peek().idx != nil || skinGal.st.Peek().err != "" })
-	if skinGal.st.Peek().err != "" {
-		t.Fatal(skinGal.st.Peek().err)
-	}
-	// The previews come in one by one.
-	pump("the previews", func() bool { return len(skinGal.st.Peek().previews) == 3 })
-	for _, want := range []string{"夜樱", "蓝图 Pro", "未来", "需要 Bowel 9.0.0", "v1.2.0"} {
-		if !tt.HasText(want) {
-			t.Errorf("the gallery lacks %q: %q", want, tt.Texts())
-		}
-	}
-	shot(t, tt, "skin-gallery-1-open")
-
-	if err := tt.Click("下载"); err != nil { // the first card: 蓝图 Pro
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if !tt.HasText("正在下载…") {
-		t.Error("no 正在下载… while it downloads")
-	}
-	pump("the download", func() bool { return skinGal.st.Peek().busy["blueprint-pro"] == "" })
-	if got := st.Installed(); len(got) != 1 || got[0].ID != "blueprint-pro" || got[0].Version != "2.0.1" {
-		t.Fatalf("installed %+v; toasts %q", got, u.set.toasts)
-	}
-	if _, err := os.Stat(filepath.Join(st.Dir, "blueprint-pro", "skin.json")); err != nil {
-		t.Fatal(err)
-	}
-	if !tt.HasText("已下载") || !tt.HasText("已下载「蓝图 Pro」2.0.1") {
-		t.Errorf("the card doesn't say 已下载, or no toast: %q", tt.Texts())
-	}
-	shot(t, tt, "skin-gallery-2-installed")
-	// The card's 删除 asks too.
-	if err := tt.Click("删除"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if !tt.HasText("确认删除") || len(st.Installed()) != 1 {
-		t.Fatalf("the card's 删除 doesn't ask first: %q", tt.Texts())
-	}
-	shot(t, tt, "skin-gallery-2-card-confirm")
-	if err := tt.Click("取消"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-
-	if err := tt.Click("关闭"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Advance(time.Second)
-	if !tt.HasText("v2.0.1") || tt.HasText("还没有下载的皮肤。打开皮肤库挑一款，或从文件夹载入自己做的。") {
-		t.Fatalf("蓝图 Pro is not under 下载的皮肤: %q", tt.Texts())
-	}
-	shot(t, tt, "skin-gallery-3-listed")
-
-	// Installing the pack for a newer Bowel is refused by the store too.
-	for _, e := range skinGal.st.Peek().idx.Packs {
-		if e.ID == "far-future" {
-			if err := st.Install(context.Background(), e); err == nil {
-				t.Error("a pack for Bowel 9.0.0 installs on 0.4.13")
-			}
-		}
-	}
-
-	// 删除 asks first, naming the skin, and removes nothing until confirmed.
-	const asks = "「蓝图 Pro」会从这台电脑删除，之后可以在皮肤库重新下载"
-	if err := tt.Click("删除"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if !tt.HasText(asks) || !tt.HasText("确认删除") || !tt.HasText("取消") {
-		t.Fatalf("删除 doesn't ask first: %q", tt.Texts())
-	}
-	if len(st.Installed()) != 1 || skinGal.st.Peek().busy["blueprint-pro"] != "" {
-		t.Fatal("removed on the first press")
-	}
-	shot(t, tt, "skin-gallery-4-confirm")
-	if err := tt.Click("取消"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if tt.HasText(asks) || len(st.Installed()) != 1 {
-		t.Fatalf("取消 doesn't step back: %q", tt.Texts())
-	}
-	// Left alone, it stops asking.
-	tt.Click("删除")
-	tt.Frame()
-	tt.Advance(skinConfirmFor + time.Second)
-	tt.Frame()
-	if tt.HasText(asks) || tt.HasText("确认删除") || len(st.Installed()) != 1 {
-		t.Fatalf("still asking after %v: %q", skinConfirmFor, tt.Texts())
-	}
-	tt.Click("删除")
-	tt.Frame()
-	if err := tt.Click("确认删除"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	pump("the removal", func() bool { return skinGal.st.Peek().busy["blueprint-pro"] == "" })
-	if len(st.Installed()) != 0 {
-		t.Fatal("still installed")
-	}
-	if _, err := os.Stat(filepath.Join(st.Dir, "blueprint-pro")); !os.IsNotExist(err) {
-		t.Errorf("its folder stays: %v", err)
-	}
-	if !tt.HasText("还没有下载的皮肤。打开皮肤库挑一款，或从文件夹载入自己做的。") {
-		t.Errorf("not gone from the list: %q", tt.Texts())
-	}
-	if !tt.HasText("已删除「蓝图 Pro」") {
-		t.Error("no toast says it was removed")
-	}
-	shot(t, tt, "skin-gallery-5-removed")
-	noUntracked(t, tt)
-}
-
-// TestSkinGalleryRevertAsks: a newer version of a built-in pack, from the
-// gallery, goes back to the built-in one only on a confirmed 还原内置.
-func TestSkinGalleryRevertAsks(t *testing.T) {
-	g := newTestGallery(t, []testPack{{id: "paper", version: "2.0.0", minApp: "0.4.0", accent: "#5B7A1E",
-		names: map[string]any{"zh": "纸墨", "en": "Paper"}, notes: map[string]any{"en": "x"}, tags: []any{}}})
-	schema, _ := skingallery.CompileSchema(skinfiles.Schema)
-	st := &skingallery.Store{
-		Dir: filepath.Join(g.root, "config", "skins"), IndexURL: g.srv.URL + "/skins/index.json", PublicKey: g.pub,
-		AppVersion: "0.4.13", Builtin: settings.Skins, Schema: schema, Registry: &packRegistry{},
-		BuiltinVersion: func(string) string { return "1.0.0" },
-	}
-	idx, err := st.Fetch(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.Install(context.Background(), idx.Packs[0]); err != nil {
-		t.Fatal(err)
-	}
-	defer func(s *skingallery.Store) { skinStoreP = s }(skinStoreP)
-	skinStoreP = st
-	skinGal = newSkinGallery()
-	defer func() { skinGal = newSkinGallery() }()
-	updates := make(chan func(), 4)
-	defer func(f func(*UI, func())) { galleryUpdate = f }(galleryUpdate)
-	galleryUpdate = func(_ *UI, fn func()) { updates <- fn }
-	defer i18n.Set("zh")
-	i18n.Set("zh")
-
-	u := fixtureUI()
-	u.editSnap(func(s *Snapshot) { s.Settings = settings.Defaults.Clone() })
-	u.set.section.Set("look")
-	tt := ui.NewTesterWith(u.settingsView, 900, 1700, ui.TesterOptions{ReduceMotion: true})
-	tt.Advance(time.Second)
-	if err := tt.Click("还原内置"); err != nil {
-		t.Fatalf("%v: %q", err, tt.Texts())
-	}
-	tt.Frame()
-	if !tt.HasText("删除下载的「纸墨」2.0.0，换回内置的版本") || !tt.HasText("确认还原") {
-		t.Fatalf("还原内置 doesn't ask first: %q", tt.Texts())
-	}
-	if !st.Has("paper") || !fileExists(filepath.Join(st.Dir, "paper", "skin.json")) {
-		t.Fatal("reverted on the first press")
-	}
-	if err := tt.Click("确认还原"); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case fn := <-updates:
-		fn()
-	case <-time.After(10 * time.Second):
-		t.Fatal("no removal")
-	}
-	if fileExists(filepath.Join(st.Dir, "paper", "skin.json")) {
-		t.Error("the downloaded paper stays")
-	}
-	noUntracked(t, tt)
-}
-
-// TestSkinGalleryRefusesForgedIndex: an index signed with another key is
-// not shown, and the dialog says why.
-func TestSkinGalleryRefusesForgedIndex(t *testing.T) {
-	g := newTestGallery(t, []testPack{{id: "forged", version: "1.0.0", minApp: "0.4.0", accent: "#123456",
-		names: map[string]any{"zh": "伪造", "en": "Forged"}, notes: map[string]any{"en": "x"}, tags: []any{}}})
-	other, _, _ := ed25519.GenerateKey(nil)
-	st := &skingallery.Store{Dir: t.TempDir(), IndexURL: g.srv.URL + "/skins/index.json", PublicKey: other, Builtin: settings.Skins}
-	defer func(s *skingallery.Store) { skinStoreP = s }(skinStoreP)
-	skinStoreP = st
-	skinGal = newSkinGallery()
-	defer func() { skinGal = newSkinGallery() }()
-	updates := make(chan func(), 4)
-	defer func(f func(*UI, func())) { galleryUpdate = f }(galleryUpdate)
-	galleryUpdate = func(_ *UI, fn func()) { updates <- fn }
-
-	u := fixtureUI()
-	u.editSnap(func(s *Snapshot) { s.Settings = settings.Defaults.Clone() })
-	u.set.section.Set("look")
-	tt := ui.NewTesterWith(u.settingsView, 900, 1700, ui.TesterOptions{})
-	tt.Advance(time.Second)
-	if err := tt.Click("皮肤库…"); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case fn := <-updates:
-		fn()
-	case <-time.After(10 * time.Second):
-		t.Fatal("no answer")
-	}
-	tt.Frame()
-	if skinGal.st.Peek().idx != nil || tt.HasText("伪造") {
-		t.Fatal("a forged index is shown")
-	}
-	if !tt.HasText("读不到皮肤库：皮肤库的签名不对，可能被篡改，没有使用") {
-		t.Errorf("doesn't say why: %q", tt.Texts())
-	}
-	noUntracked(t, tt)
 }
 
 // TestSkinPreviews renders the gallery's previews of the packs in skins/
@@ -474,86 +207,6 @@ func TestSkinStoreDevBuild(t *testing.T) {
 	}
 }
 
-// TestSkinGalleryLostAnswer: when the index's answer never reaches the
-// dialog, it stops waiting, says so and offers 刷新; a late answer to the
-// old fetch isn't shown; opening the gallery again after a failure fetches
-// again.
-func TestSkinGalleryLostAnswer(t *testing.T) {
-	g := newTestGallery(t, []testPack{{id: "sakura-night", version: "1.2.0", minApp: "0.4.0", accent: "#E85D8E",
-		names: map[string]any{"zh": "夜樱", "en": "Night Sakura"}, notes: map[string]any{"en": "x"}, tags: []any{}}})
-	schema, _ := skingallery.CompileSchema(skinfiles.Schema)
-	st := &skingallery.Store{Dir: t.TempDir(), IndexURL: g.srv.URL + "/skins/index.json", PublicKey: g.pub,
-		AppVersion: "0.4.13", Builtin: settings.Skins, Schema: schema}
-	defer func(s *skingallery.Store) { skinStoreP = s }(skinStoreP)
-	skinStoreP = st
-	skinGal = newSkinGallery()
-	defer func() { skinGal = newSkinGallery() }()
-	lost := make(chan func(), 4)
-	updates := make(chan func(), 8)
-	deliver := false
-	defer func(f func(*UI, func())) { galleryUpdate = f }(galleryUpdate)
-	galleryUpdate = func(_ *UI, fn func()) {
-		if deliver {
-			updates <- fn
-		} else {
-			lost <- fn
-		}
-	}
-	defer i18n.Set("zh")
-	i18n.Set("zh")
-
-	u := fixtureUI()
-	u.editSnap(func(s *Snapshot) { s.Settings = settings.Defaults.Clone() })
-	u.set.section.Set("look")
-	tt := ui.NewTesterWith(u.settingsView, 900, 1700, ui.TesterOptions{ReduceMotion: true})
-	tt.Advance(time.Second)
-	if err := tt.Click("皮肤库…"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if !tt.HasText("正在读取皮肤库…") || tt.HasText("刷新") {
-		t.Fatalf("not reading: %q", tt.Texts())
-	}
-	var late func()
-	select {
-	case late = <-lost: // the answer, held back as if lost
-	case <-time.After(10 * time.Second):
-		t.Fatal("no fetch")
-	}
-	tt.Advance(skinFetchFor + 6*time.Second)
-	tt.Frame()
-	if !tt.HasText("读不到皮肤库：皮肤库没有回应，点「刷新」再试") || !tt.HasText("刷新") {
-		t.Fatalf("still waiting after %v: %q", skinFetchFor, tt.Texts())
-	}
-	late()
-	tt.Frame()
-	if skinGal.st.Peek().idx != nil || !tt.HasText("刷新") {
-		t.Fatal("a late answer to the old fetch is shown")
-	}
-
-	// Closed and opened again, it fetches again; this time the answer comes.
-	deliver = true
-	if err := tt.Click("关闭"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if err := tt.Click("皮肤库…"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	select {
-	case fn := <-updates:
-		fn()
-	case <-time.After(10 * time.Second):
-		t.Fatal("opening again after a failure doesn't fetch")
-	}
-	tt.Frame()
-	if skinGal.st.Peek().idx == nil || !tt.HasText("夜樱") {
-		t.Fatalf("not listed: %q", tt.Texts())
-	}
-	noUntracked(t, tt)
-}
-
 // packRegistry stands in for the engine in these tests: it remembers what
 // was registered, and draws nothing, so that test packs stay out of
 // skinpack's registry.
@@ -581,17 +234,54 @@ func (r *packRegistry) Unregister(id string) {
 	r.mu.Unlock()
 }
 
-// The gallery's dialog on its own, as Settings → 皮肤 opens it: it runs
-// while the settings screen waits to be ported.
+// testStore is a store of g's packs for Bowel 0.5.0, in g's own folder,
+// that hands them to reg: packRegistry, which draws none, or the engine.
+func testStore(g *testGallery, reg skingallery.Registry) *skingallery.Store {
+	schema, _ := skingallery.CompileSchema(skinfiles.Schema)
+	return &skingallery.Store{Dir: filepath.Join(g.root, "config", "skins"), Mine: filepath.Join(g.root, "config", "my-skins"),
+		IndexURL: g.srv.URL + "/skins/index.json", PublicKey: g.pub, AppVersion: "0.5.0", Builtin: builtinSkins, Schema: schema, Registry: reg,
+		BuiltinVersion: func(string) string { return "1.0.0" }}
+}
 
-// galleryParts is the gallery's dialog over st, closed, with what its
-// downloads send back run by pump until want holds.
+// engineStore is testStore over the app's own engine, whose skins can be
+// worn; ids are taken out of it as the test ends.
+func engineStore(t *testing.T, g *testGallery, ids ...string) *skingallery.Store {
+	t.Cleanup(func() {
+		for _, id := range ids {
+			skinpack.Unregister(id)
+		}
+	})
+	return testStore(g, skinpackRegistry{})
+}
+
+// onlyPaper leaves the engine paper alone, as an app just installed has it,
+// until the test ends.
+func onlyPaper(t *testing.T) {
+	for _, id := range skinpack.IDs() {
+		if !slices.Contains(builtinSkins, id) {
+			skinpack.Unregister(id)
+		}
+	}
+	t.Cleanup(func() {
+		downloadFormerSkins()
+		skinsMade.remake()
+	})
+	skinsMade.remake()
+}
+
+// galleryParts is 外观's page over st as the settings window opens it, with
+// what its downloads send back run by pump until want holds.
 func galleryParts(t *testing.T, st *skingallery.Store) (u *UI, tt *ui.Tester, pump func(what string, want func() bool)) {
+	t.Helper()
+	return galleryPage(t, st, 760, 1500, nil)
+}
+
+func galleryPage(t *testing.T, st *skingallery.Store, w, h float32, before func(u *UI)) (u *UI, tt *ui.Tester, pump func(what string, want func() bool)) {
 	t.Helper()
 	old := skinStoreP
 	skinStoreP = st
 	skinGal = newSkinGallery()
-	updates := make(chan func(), 32)
+	updates := make(chan func(), 64)
 	oldUpdate := galleryUpdate
 	galleryUpdate = func(_ *UI, fn func()) { updates <- fn }
 	i18n.Set("zh")
@@ -600,7 +290,12 @@ func galleryParts(t *testing.T, st *skingallery.Store) (u *UI, tt *ui.Tester, pu
 		i18n.Set("zh")
 	})
 	u = snapUI()
-	tt = ui.NewTesterWith(func() { u.skinGalleryDialog(palette(), st) }, 900, 900, ui.TesterOptions{ReduceMotion: true})
+	u.editSnap(func(s *Snapshot) { s.Settings = settings.Defaults.Clone() })
+	u.set.section.Set("look")
+	if before != nil {
+		before(u)
+	}
+	tt = ui.NewTesterWith(u.settingsView, w, h, ui.TesterOptions{ReduceMotion: true})
 	tt.Advance(time.Second)
 	pump = func(what string, want func() bool) {
 		t.Helper()
@@ -620,301 +315,415 @@ func galleryParts(t *testing.T, st *skingallery.Store) (u *UI, tt *ui.Tester, pu
 	return u, tt, pump
 }
 
-// openGallery opens the dialog and reads the index, as 皮肤库… does.
-func openGallery(u *UI, tt *ui.Tester, st *skingallery.Store) {
-	skinGal.open.Set(true)
-	u.fetchSkinIndex(st)
-	tt.Frame()
-}
-
-// The dialog reads the index, shows each pack with its preview, and
-// downloads one; a pack for a newer Bowel says so. Closed, it goes.
-func TestGalleryDialogDownloads(t *testing.T) {
-	g := newTestGallery(t, []testPack{
-		{id: "sakura-night", version: "1.2.0", minApp: "0.4.0", plain: true, accent: "#E85D8E",
-			names: map[string]any{"zh": "夜樱", "en": "Night Sakura"}, notes: map[string]any{"zh": "樱花粉", "en": "x"}, tags: []any{"seasonal"}},
-		{id: "blueprint-pro", version: "2.0.1", minApp: "0.4.0", accent: "#3B7BFF",
-			names: map[string]any{"zh": "蓝图 Pro", "en": "Blueprint Pro"}, notes: map[string]any{"en": "x"}, tags: []any{}},
-		{id: "far-future", version: "1.0.0", minApp: "9.0.0", accent: "#FF3FA4",
-			names: map[string]any{"zh": "未来", "en": "Far Future"}, notes: map[string]any{"en": "x"}, tags: []any{}},
-	})
-	schema, _ := skingallery.CompileSchema(skinfiles.Schema)
-	st := &skingallery.Store{Dir: filepath.Join(g.root, "config", "skins"), IndexURL: g.srv.URL + "/skins/index.json", PublicKey: g.pub,
-		AppVersion: "0.4.13", Builtin: settings.Skins, Schema: schema, Registry: &packRegistry{}}
-	u, tt, pump := galleryParts(t, st)
-	if tt.HasText("皮肤库") {
-		t.Fatalf("the dialog shows closed: %q", tt.Texts())
-	}
-	openGallery(u, tt, st)
-	if !tt.HasText("正在读取皮肤库…") || tt.HasText("刷新") {
-		t.Fatalf("not reading: %q", tt.Texts())
-	}
+// readGallery waits for the index the page asked for by itself.
+func readGallery(t *testing.T, pump func(string, func() bool)) {
+	t.Helper()
 	pump("the index", func() bool { return skinGal.st.Peek().idx != nil || skinGal.st.Peek().err != "" })
 	if err := skinGal.st.Peek().err; err != "" {
 		t.Fatal(err)
 	}
-	pump("the preview", func() bool { return len(skinGal.st.Peek().previews) == 1 })
-	for _, want := range []string{"夜樱", "蓝图 Pro", "未来", "需要 Bowel 9.0.0", "v1.2.0", "seasonal", "刷新"} {
-		if !tt.HasText(want) {
-			t.Errorf("the gallery lacks %q: %q", want, tt.Texts())
+}
+
+// press clicks the button labeled label, as a screen reader finds it.
+func press(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	n, ok := tt.AccessByRole(ui.RoleButton, label)
+	if !ok {
+		t.Fatalf("no button %q: %q", label, tt.Texts())
+	}
+	tt.ClickAt(ui.Point{X: n.Bounds.X + n.Bounds.W/2, Y: n.Bounds.Y + n.Bounds.H/2})
+	tt.Frame()
+}
+
+func hasButton(tt *ui.Tester, label string) bool {
+	_, ok := tt.AccessByRole(ui.RoleButton, label)
+	return ok
+}
+
+// skinTileOf is skin k's card among those on this device.
+func skinTileOf(tt *ui.Tester, k *skin) (ui.Rect, bool) {
+	for _, does := range []string{i18n.T("使用", "Use"), i18n.T("使用中", "In use")} {
+		if n, ok := tt.AccessByRole(ui.RoleButton, k.name()+i18n.T("，", ", ")+does); ok {
+			return n.Bounds, true
 		}
 	}
-	// The preview stands in for the swatch, above the card's name.
-	r, ok := tt.Find("夜樱")
-	if !ok {
-		t.Fatalf("no 夜樱: %q", tt.Texts())
-	}
-	if x, y := int(r.X)+20, int(r.Y)-50; !near(tt, x, y, mygostyle.RGBA(galleryGreen.R, galleryGreen.G, galleryGreen.B, 1), 30) {
-		t.Errorf("no preview above 夜樱: %v at %d, %d", tt.Image().At(x, y), x, y)
-	}
-	shot(t, tt, "gallery-dialog-open")
+	return ui.Rect{}, false
+}
 
-	if err := tt.Click("下载"); err != nil { // the first card: 蓝图 Pro
-		t.Fatal(err)
+var threePacks = []testPack{
+	{id: "sakura-night", version: "1.2.0", minApp: "0.4.0", plain: true, accent: "#E85D8E",
+		names: map[string]any{"zh": "夜樱", "en": "Night Sakura"}, notes: map[string]any{"zh": "樱花粉", "en": "x"}, tags: []any{"seasonal"}},
+	{id: "blueprint-pro", version: "2.0.1", minApp: "0.4.0", plain: true, thumbs: true, accent: "#3B7BFF",
+		names: map[string]any{"zh": "蓝图 Pro", "en": "Blueprint Pro"}, notes: map[string]any{"zh": "工程蓝底与网格", "en": "x"}, tags: []any{}},
+	{id: "far-future", version: "1.0.0", minApp: "9.0.0", accent: "#FF3FA4",
+		names: map[string]any{"zh": "未来", "en": "Far Future"}, notes: map[string]any{"en": "x"}, tags: []any{}},
+}
+
+// The whole of it, as a new user does it: 外观 opens on the gallery, which
+// reads itself; one press downloads a skin, the next puts it on, on the
+// same card in the same place; 我的皮肤 lists it, and one press there takes
+// it away again, with paper back on when it was worn.
+func TestSkinsDownloadUseRemove(t *testing.T) {
+	onlyPaper(t)
+	g := newTestGallery(t, threePacks)
+	st := engineStore(t, g, "blueprint-pro", "sakura-night")
+	u, tt, pump := galleryParts(t, st)
+	if !tt.HasText("正在读取皮肤库…") {
+		t.Fatalf("外观 doesn't read the gallery by itself: %q", tt.Texts())
 	}
-	tt.Frame()
-	if !tt.HasText("正在下载…") {
-		t.Errorf("no 正在下载… while it downloads: %q", tt.Texts())
+	readGallery(t, pump)
+	pump("the pictures", func() bool { return len(skinGal.st.Peek().previews) == 2 })
+	for _, want := range []string{"夜樱，下载", "蓝图 Pro，下载", "未来，需要 Bowel 9.0.0"} {
+		if !hasButton(tt, want) {
+			t.Errorf("no card %q: %q", want, tt.Texts())
+		}
+	}
+	// The picture is over the name: the thumbnail where there is one, else
+	// the cover.
+	for name, c := range map[string]color.RGBA{"夜樱": galleryGreen, "蓝图 Pro": galleryBlue} {
+		r, ok := tt.Find(name)
+		if !ok {
+			t.Fatalf("no %s", name)
+		}
+		if x, y := int(r.X)+40, int(r.Y)-50; !near(tt, x, y, mygostyle.RGBA(c.R, c.G, c.B, 1), 30) {
+			t.Errorf("no picture over %s: %v at %d, %d", name, tt.Image().At(x, y), x, y)
+		}
+	}
+	shot(t, tt, "skins-1-gallery")
+	was, _ := tt.AccessByRole(ui.RoleButton, "蓝图 Pro，下载")
+
+	press(t, tt, "蓝图 Pro，下载")
+	if !hasButton(tt, "蓝图 Pro，正在下载…") {
+		t.Errorf("the card doesn't say it downloads: %q", tt.Texts())
 	}
 	pump("the download", func() bool { return skinGal.st.Peek().busy["blueprint-pro"] == "" })
 	if got := st.Installed(); len(got) != 1 || got[0].ID != "blueprint-pro" || got[0].Version != "2.0.1" {
 		t.Fatalf("installed %+v; toasts %q", got, u.set.toasts)
 	}
-	if !tt.HasText("已下载") || !slices.Contains(u.set.toasts.Peek(), "已下载「蓝图 Pro」2.0.1") {
-		t.Errorf("the card doesn't say 已下载, or no toast: %q, %q", tt.Texts(), u.set.toasts)
+	if now, ok := tt.AccessByRole(ui.RoleButton, "蓝图 Pro，使用"); !ok || now.Bounds != was.Bounds {
+		t.Fatalf("the card isn't in its place with 使用: %v, was %v: %q", now.Bounds, was.Bounds, tt.Texts())
 	}
-	if _, ok := tt.Find("删除"); !ok {
-		t.Errorf("a downloaded pack has no 删除: %q", tt.Texts())
+	if s := u.shownSettings(); s.Skin != "paper" {
+		t.Fatalf("a download put %s on by itself", s.Skin)
 	}
-	shot(t, tt, "gallery-dialog-downloaded")
-	if err := tt.Click("关闭"); err != nil {
+	shot(t, tt, "skins-2-downloaded")
+
+	press(t, tt, "蓝图 Pro，使用")
+	tt.Advance(time.Second)
+	if s := u.shownSettings(); s.Skin != "blueprint-pro" || s.Accent != "#3B7BFF" {
+		t.Fatalf("使用 put on %s with %s", s.Skin, s.Accent)
+	}
+	// The window is made anew in the skin; the gallery is still what shows.
+	if !hasButton(tt, "蓝图 Pro，使用中") || !hasButton(tt, "夜樱，下载") {
+		t.Errorf("not on the gallery with 使用中: %q", tt.Texts())
+	}
+	press(t, tt, "蓝图 Pro，使用中") // does nothing
+	shot(t, tt, "skins-3-worn")
+
+	// A pack for a newer Bowel does nothing on a press.
+	press(t, tt, "未来，需要 Bowel 9.0.0")
+	if len(st.Installed()) != 1 || len(skinGal.st.Peek().busy) != 0 {
+		t.Error("a pack for a newer Bowel downloads")
+	}
+
+	if err := tt.Click("我的皮肤"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
-	if skinGal.open.Peek() || tt.HasText("蓝图 Pro") {
-		t.Errorf("关闭 leaves the dialog: %q", tt.Texts())
+	if !hasButton(tt, "纸墨，使用") || !hasButton(tt, "蓝图 Pro，使用中") || hasButton(tt, "夜樱，下载") {
+		t.Fatalf("我的皮肤 isn't what is here: %q", tt.Texts())
+	}
+	// Paper is part of the app: there is one 删除, the download's.
+	if n := len(slices.DeleteFunc(tt.Texts(), func(s string) bool { return s != "删除" })); n != 1 {
+		t.Errorf("%d 删除: %q", n, tt.Texts())
+	}
+	shot(t, tt, "skins-4-mine")
+	press(t, tt, "删除")
+	pump("the removal", func() bool { return skinGal.st.Peek().busy["blueprint-pro"] == "" })
+	tt.Advance(time.Second)
+	if len(st.Installed()) != 0 || fileExists(filepath.Join(st.Dir, "blueprint-pro")) {
+		t.Fatal("still here")
+	}
+	if s := u.shownSettings(); s.Skin != "paper" {
+		t.Errorf("wearing %s once it is gone", s.Skin)
+	}
+	if hasButton(tt, "蓝图 Pro，使用中") || !hasButton(tt, "纸墨，使用中") || !tt.HasText("已删除「蓝图 Pro」") {
+		t.Errorf("not gone from the list, or not said: %q", tt.Texts())
+	}
+	// And the gallery has it to download again.
+	if err := tt.Click("皮肤库"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	if !hasButton(tt, "蓝图 Pro，下载") {
+		t.Errorf("not to download again: %q", tt.Texts())
 	}
 	noUntracked(t, tt)
 }
 
-// 还原内置 asks first, stops asking when left alone, and once confirmed
-// takes the downloaded version of a built-in pack away.
-func TestGalleryDialogRevertAsks(t *testing.T) {
-	g := newTestGallery(t, []testPack{{id: "paper", version: "2.0.0", minApp: "0.4.0", accent: "#5B7A1E",
-		names: map[string]any{"zh": "纸墨", "en": "Paper"}, notes: map[string]any{"en": "x"}, tags: []any{}}})
-	schema, _ := skingallery.CompileSchema(skinfiles.Schema)
-	st := &skingallery.Store{Dir: filepath.Join(g.root, "config", "skins"), IndexURL: g.srv.URL + "/skins/index.json", PublicKey: g.pub,
-		AppVersion: "0.4.13", Builtin: settings.Skins, Schema: schema, Registry: &packRegistry{},
-		BuiltinVersion: func(string) string { return "1.0.0" }}
+// With skins on this device the page opens on them, and reads nothing from
+// the network until the gallery is chosen.
+func TestSkinsOpenOnMine(t *testing.T) {
+	g := newTestGallery(t, threePacks)
+	_, tt, pump := galleryParts(t, testStore(g, &packRegistry{}))
+	if !hasButton(tt, "樱，使用") || skinGal.st.Peek().loading || !skinGal.fetchAt.IsZero() {
+		t.Fatalf("not on 我的皮肤, or reading the gallery: loading %v, %q", skinGal.st.Peek().loading, tt.Texts())
+	}
+	if err := tt.Click("皮肤库"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	readGallery(t, pump)
+	if !hasButton(tt, "夜樱，下载") {
+		t.Errorf("no gallery: %q", tt.Texts())
+	}
+	noUntracked(t, tt)
+}
+
+// The user's own skin can't be had again, so its 删除 waits for a second
+// press, and only so long; so does one the gallery has no more.
+func TestOwnSkinRemovalAsks(t *testing.T) {
+	onlyPaper(t)
+	g := newTestGallery(t, threePacks)
+	st := testStore(g, skinpackRegistry{})
+	dir := filepath.Join(t.TempDir(), "mist")
+	writeMist(t, dir)
+	if _, err := st.Save(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { skinpack.Unregister("mist") })
+	skinsMade.remake()
+	_, tt, pump := galleryParts(t, st)
+	press(t, tt, "删除")
+	if !hasButton(tt, "再按一次删除") || !st.IsMine("mist") {
+		t.Fatalf("gone on the first press, or doesn't ask: %q", tt.Texts())
+	}
+	shot(t, tt, "skins-5-own-asks")
+	tt.Advance(skinConfirmFor + time.Second)
+	if hasButton(tt, "再按一次删除") || !st.IsMine("mist") {
+		t.Fatalf("still asking after %v: %q", skinConfirmFor, tt.Texts())
+	}
+	press(t, tt, "删除")
+	press(t, tt, "再按一次删除")
+	pump("the removal", func() bool { return skinGal.st.Peek().busy["mist"] == "" })
+	if st.IsMine("mist") {
+		t.Error("still here")
+	}
+	noUntracked(t, tt)
+}
+
+// writeMist writes a skin of the user's own, paper under another name.
+func writeMist(t *testing.T, dir string) {
+	t.Helper()
+	b, err := os.ReadFile("skins/paper/skin.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	json.Unmarshal(b, &m)
+	m["id"], m["names"] = "mist", map[string]string{"zh": "雾", "en": "Mist"}
+	b, _ = json.Marshal(m)
+	os.MkdirAll(dir, 0o755)
+	if err := os.WriteFile(filepath.Join(dir, "skin.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A newer version in the gallery is offered on the skin's card in 我的皮肤.
+func TestSkinUpdateOffered(t *testing.T) {
+	onlyPaper(t)
+	g := newTestGallery(t, threePacks)
+	st := engineStore(t, g, "blueprint-pro")
 	idx, err := st.Fetch(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Install(context.Background(), idx.Packs[0]); err != nil {
+	e := idx.Packs[slices.IndexFunc(idx.Packs, func(e skingallery.Entry) bool { return e.ID == "blueprint-pro" })]
+	if err := st.Install(context.Background(), e); err != nil {
 		t.Fatal(err)
 	}
-	u, tt, pump := galleryParts(t, st)
-	openGallery(u, tt, st)
-	pump("the index", func() bool { return skinGal.st.Peek().idx != nil })
-	const asks = "删除下载的「纸墨」2.0.0，换回内置的版本"
-	if err := tt.Click("还原内置"); err != nil {
-		t.Fatalf("%v: %q", err, tt.Texts())
-	}
-	tt.Frame()
-	if !tt.HasText(asks) || !tt.HasText("确认还原") || !tt.HasText("取消") {
-		t.Fatalf("还原内置 doesn't ask first: %q", tt.Texts())
-	}
-	if !fileExists(filepath.Join(st.Dir, "paper", "skin.json")) {
-		t.Fatal("reverted on the first press")
-	}
-	if err := tt.Click("取消"); err != nil {
+	// As it was before the gallery's 2.0.1.
+	p := filepath.Join(st.Dir, "blueprint-pro", "skin.json")
+	b, _ := os.ReadFile(p)
+	if err := os.WriteFile(p, bytes.Replace(b, []byte(`"2.0.1"`), []byte(`"1.9.0"`), 1), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	tt.Frame()
-	if tt.HasText(asks) {
-		t.Fatalf("取消 doesn't step back: %q", tt.Texts())
+	_, tt, pump := galleryPage(t, st, 760, 1500, func(*UI) { skinGal.update(func(s *skinGalleryState) { s.idx = idx }) })
+	press(t, tt, "更新到 2.0.1")
+	if !tt.HasText("正在更新…") {
+		t.Errorf("not updating: %q", tt.Texts())
 	}
-	// Left alone, it stops asking.
-	if err := tt.Click("还原内置"); err != nil {
-		t.Fatal(err)
+	pump("the update", func() bool { return skinGal.st.Peek().busy["blueprint-pro"] == "" })
+	if got := st.Installed(); len(got) != 1 || got[0].Version != "2.0.1" {
+		t.Fatalf("installed %+v", got)
 	}
-	tt.Frame()
-	if !tt.HasText(asks) {
-		t.Fatalf("还原内置 doesn't ask again: %q", tt.Texts())
-	}
-	tt.Advance(skinConfirmFor + time.Second)
-	if tt.HasText(asks) || tt.HasText("确认还原") {
-		t.Fatalf("still asking after %v: %q", skinConfirmFor, tt.Texts())
-	}
-	tt.Click("还原内置")
-	tt.Frame()
-	if err := tt.Click("确认还原"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	pump("the removal", func() bool { return skinGal.st.Peek().busy["paper"] == "" })
-	if fileExists(filepath.Join(st.Dir, "paper", "skin.json")) {
-		t.Error("the downloaded paper stays")
-	}
-	if !slices.Contains(u.set.toasts.Peek(), "已删除「纸墨」") {
-		t.Errorf("no toast says it was removed: %q", u.set.toasts)
-	}
-	// The gallery's 2.0.0 is newer than the built-in one again.
-	if !tt.HasText("下载") || tt.HasText("还原内置") {
-		t.Errorf("the card doesn't offer the download again: %q", tt.Texts())
+	if hasButton(tt, "更新到 2.0.1") {
+		t.Errorf("still offered: %q", tt.Texts())
 	}
 	noUntracked(t, tt)
 }
 
-// An index signed with another key is not shown, and the dialog says why.
-func TestGalleryDialogRefusesForgedIndex(t *testing.T) {
-	g := newTestGallery(t, []testPack{{id: "forged", version: "1.0.0", minApp: "0.4.0", accent: "#123456",
-		names: map[string]any{"zh": "伪造", "en": "Forged"}, notes: map[string]any{"en": "x"}, tags: []any{}}})
-	other, _, _ := ed25519.GenerateKey(nil)
-	st := &skingallery.Store{Dir: t.TempDir(), IndexURL: g.srv.URL + "/skins/index.json", PublicKey: other, Builtin: settings.Skins}
-	u, tt, pump := galleryParts(t, st)
-	openGallery(u, tt, st)
-	pump("the answer", func() bool { return !skinGal.st.Peek().loading })
-	if skinGal.st.Peek().idx != nil || tt.HasText("伪造") {
+// An index signed with another key is not shown, and the page says why.
+func TestGalleryRefusesForgedIndex(t *testing.T) {
+	onlyPaper(t)
+	g := newTestGallery(t, threePacks)
+	st := testStore(g, &packRegistry{})
+	st.PublicKey, _, _ = ed25519.GenerateKey(nil)
+	_, tt, pump := galleryParts(t, st)
+	pump("the answer", func() bool { return !skinGal.st.Peek().loading && skinGal.st.Peek().err != "" })
+	if skinGal.st.Peek().idx != nil || tt.HasText("夜樱") {
 		t.Fatal("a forged index is shown")
 	}
-	if !tt.HasText("读不到皮肤库：皮肤库的签名不对，可能被篡改，没有使用") || !tt.HasText("刷新") {
-		t.Errorf("doesn't say why, or no 刷新: %q", tt.Texts())
+	if !tt.HasText("读不到皮肤库：皮肤库的签名不对，可能被篡改，没有使用") || !hasButton(tt, "重试") {
+		t.Errorf("doesn't say why, or no 重试: %q", tt.Texts())
 	}
 	noUntracked(t, tt)
 }
 
-// When the index's answer never comes, the dialog stops waiting, says so
-// and offers 刷新; a late answer to the old fetch isn't shown; 刷新
-// fetches again.
-func TestGalleryDialogLostAnswer(t *testing.T) {
-	g := newTestGallery(t, []testPack{{id: "sakura-night", version: "1.2.0", minApp: "0.4.0", accent: "#E85D8E",
-		names: map[string]any{"zh": "夜樱", "en": "Night Sakura"}, notes: map[string]any{"en": "x"}, tags: []any{}}})
-	schema, _ := skingallery.CompileSchema(skinfiles.Schema)
-	st := &skingallery.Store{Dir: t.TempDir(), IndexURL: g.srv.URL + "/skins/index.json", PublicKey: g.pub,
-		AppVersion: "0.4.13", Builtin: settings.Skins, Schema: schema}
-	u, tt, pump := galleryParts(t, st)
+// When the index's answer never comes, the page stops waiting, says so and
+// offers 重试; a late answer to the old fetch isn't shown; 重试 fetches
+// again. 我的皮肤 works all along.
+func TestGalleryLostAnswer(t *testing.T) {
+	onlyPaper(t)
+	g := newTestGallery(t, threePacks)
+	st := testStore(g, &packRegistry{})
 	lost := make(chan func(), 4)
 	var deliver atomic.Bool
-	pass := galleryUpdate
-	galleryUpdate = func(u *UI, fn func()) {
-		if deliver.Load() {
-			pass(u, fn)
-		} else {
-			lost <- fn
+	_, tt, pump := galleryPage(t, st, 760, 1500, func(*UI) {
+		pass := galleryUpdate
+		galleryUpdate = func(u *UI, fn func()) {
+			if deliver.Load() {
+				pass(u, fn)
+			} else {
+				lost <- fn
+			}
 		}
-	}
-	openGallery(u, tt, st)
+	})
 	var late func()
 	select {
 	case late = <-lost: // the answer, held back as if lost
 	case <-time.After(10 * time.Second):
 		t.Fatal("no fetch")
 	}
+	if err := tt.Click("我的皮肤"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !hasButton(tt, "纸墨，使用中") {
+		t.Errorf("我的皮肤 waits for the gallery: %q", tt.Texts())
+	}
+	tt.Click("皮肤库")
 	tt.Advance(skinFetchFor + 6*time.Second)
-	if !tt.HasText("读不到皮肤库：皮肤库没有回应，点「刷新」再试") || !tt.HasText("刷新") {
+	if !tt.HasText("读不到皮肤库：皮肤库没有回应") || !hasButton(tt, "重试") {
 		t.Fatalf("still waiting after %v: %q", skinFetchFor, tt.Texts())
 	}
 	late()
 	tt.Frame()
-	if skinGal.st.Peek().idx != nil || !tt.HasText("刷新") {
+	if skinGal.st.Peek().idx != nil || !hasButton(tt, "重试") {
 		t.Fatal("a late answer to the old fetch is shown")
 	}
 	deliver.Store(true)
-	if err := tt.Click("刷新"); err != nil {
-		t.Fatal(err)
-	}
-	pump("the index", func() bool { return skinGal.st.Peek().idx != nil })
+	press(t, tt, "重试")
+	readGallery(t, pump)
 	if !tt.HasText("夜樱") {
 		t.Fatalf("not listed: %q", tt.Texts())
 	}
 	noUntracked(t, tt)
 }
 
-// The dialog keeps what it shows inside its panel at every window size
-// Bowel allows (#501): each card, 刷新 and 关闭, and the list with its
-// scroll bar, the list starting under the title and its note.
-func TestGalleryDialogFits(t *testing.T) {
-	var packs []testPack
-	// Notes of one line and of two make cards of different heights in a row.
-	for i, id := range []string{"glow", "print", "sakura", "samaritan", "ink", "aurora", "obsidian"} {
-		note := "短"
-		if i%2 == 0 {
-			note = "绿色荧光的老终端：等宽字、扫描线、直角，再多说几句"
-		}
-		packs = append(packs, testPack{id: id, version: "1.0.0", minApp: "0.4.0", plain: true, accent: "#E85D8E",
-			names: map[string]any{"zh": id, "en": id}, notes: map[string]any{"zh": note, "en": "x"}, tags: []any{"soft", "seasonal"}})
+// Typing in the settings' search reads nothing from the network: the
+// gallery among the results is a way to it.
+func TestSkinSearchStaysOffline(t *testing.T) {
+	onlyPaper(t)
+	g := newTestGallery(t, threePacks)
+	u, tt, pump := galleryPage(t, testStore(g, &packRegistry{}), 760, 1500, func(u *UI) { u.set.query.Set("皮肤库") })
+	if !skinGal.fetchAt.IsZero() || !hasButton(tt, "打开皮肤库") {
+		t.Fatalf("a search read the gallery, or doesn't find it: %q", tt.Texts())
 	}
+	press(t, tt, "打开皮肤库")
+	readGallery(t, pump)
+	if u.set.query.Peek() != "" || !hasButton(tt, "夜樱，下载") {
+		t.Errorf("not on the gallery: %q", tt.Texts())
+	}
+	noUntracked(t, tt)
+}
+
+// iOS isn't offered the skins named after others' works.
+func TestGalleryOnIOS(t *testing.T) {
+	onlyPaper(t)
+	asIOS(t)
+	packs := append(slices.Clone(threePacks), testPack{id: "gundam", version: "1.0.0", minApp: "0.4.0", accent: "#123456",
+		names: map[string]any{"zh": "高达", "en": "Gundam"}, notes: map[string]any{"en": "x"}, tags: []any{}})
 	g := newTestGallery(t, packs)
-	schema, _ := skingallery.CompileSchema(skinfiles.Schema)
-	st := &skingallery.Store{Dir: filepath.Join(g.root, "config", "skins"), IndexURL: g.srv.URL + "/skins/index.json", PublicKey: g.pub,
-		AppVersion: "0.4.13", Builtin: settings.Skins, Schema: schema, Registry: &packRegistry{}}
-	u, tt, pump := galleryParts(t, st)
-	openGallery(u, tt, st)
-	pump("the index", func() bool { return skinGal.st.Peek().idx != nil || skinGal.st.Peek().err != "" })
-	if err := skinGal.st.Peek().err; err != "" {
-		t.Fatal(err)
+	_, tt, pump := galleryPage(t, testStore(g, &packRegistry{}), 760, 1500, func(u *UI) { u.openSkinLink("gundam") })
+	readGallery(t, pump)
+	if tt.HasText("高达") || !tt.HasText("夜樱") || !tt.HasText("皮肤库里没有「gundam」这款皮肤。") {
+		t.Errorf("on iOS: %q", tt.Texts())
 	}
-	// With its preview, a card shows its name once, under it.
-	pump("the previews", func() bool { return len(skinGal.st.Peek().previews) == len(packs) })
-	inside := func(r, in ui.Rect) bool {
-		const e = 0.5
-		return r.X >= in.X-e && r.Y >= in.Y-e && r.X+r.W <= in.X+in.W+e && r.Y+r.H <= in.Y+in.H+e
-	}
-	// The settings window's least size, the main window's, and a wide one.
-	for _, sz := range [][2]float32{{680, 440}, {960, 660}, {1400, 900}} {
-		tt.Resize(sz[0], sz[1])
-		tt.Advance(300 * time.Millisecond)
-		panel, ok := tt.AccessByRole(ui.RoleDialog, "")
-		if !ok {
-			t.Fatalf("%v: no dialog", sz)
+}
+
+// The cards share the page's width at every size it has, two to a row at
+// least, each with its name and what a press does inside it.
+func TestSkinCardsFit(t *testing.T) {
+	onlyPaper(t)
+	packs := slices.Clone(threePacks)
+	packs[0].names = map[string]any{"zh": "一个名字长得一行放不下的皮肤", "en": "x"}
+	g := newTestGallery(t, packs)
+	for _, w := range []float32{680, 760, 1100, 375} {
+		_, tt, pump := galleryPage(t, testStore(g, &packRegistry{}), w, 1500, func(u *UI) { u.set.winSec.Set("look") })
+		if w == 375 {
+			phoneSettle(tt)
 		}
-		list, ok := tt.AccessByRole(ui.RoleScroll, "")
-		if !ok {
-			t.Fatalf("%v: no list", sz)
-		}
-		if !inside(panel.Bounds, ui.Rect{W: sz[0], H: sz[1]}) {
-			t.Errorf("%v: the panel %v is outside the window", sz, panel.Bounds)
-		}
-		// The scroll bar is drawn along the list's right edge.
-		if !inside(list.Bounds, panel.Bounds) {
-			t.Errorf("%v: the list %v leaves the panel %v", sz, list.Bounds, panel.Bounds)
-		}
-		for _, s := range []string{"皮肤库", "刷新", "关闭"} {
-			if r, ok := tt.Find(s); !ok || !inside(r, panel.Bounds) {
-				t.Errorf("%v: %s %v (shown %v) leaves the panel %v", sz, s, r, ok, panel.Bounds)
-			}
-		}
-		note, _ := tt.Find("来自 bowel.dev/skins 的皮肤，都只是数据，不运行代码。下载前会核对皮肤库的签名和每个文件的哈希。")
-		if !inside(note, panel.Bounds) {
-			t.Errorf("%v: the note %v leaves the panel %v", sz, note, panel.Bounds)
-		}
-		if list.Bounds.Y < note.Y+note.H {
-			t.Errorf("%v: the list (top %v) starts under the note (bottom %v)", sz, list.Bounds.Y, note.Y+note.H)
-		}
-		// Each card's name, in a row of the list, sits across the panel's
-		// width; the first row shows whole, its preview under the note.
-		for _, pk := range packs {
-			r, ok := tt.Find(pk.id)
+		readGallery(t, pump)
+		grid := []string{"一个名字长得一行放不下的皮肤，下载", "蓝图 Pro，下载", "未来，需要 Bowel 9.0.0"}
+		var r [3]ui.Rect
+		for i, l := range grid {
+			n, ok := tt.AccessByRole(ui.RoleButton, l)
 			if !ok {
-				t.Fatalf("%v: no card %s: %q", sz, pk.id, tt.Texts())
+				t.Fatalf("%v: no card %q: %q", w, l, tt.Texts())
 			}
-			if r.X < list.Bounds.X || r.X+r.W > list.Bounds.X+list.Bounds.W {
-				t.Errorf("%v: card %s %v leaves the list %v", sz, pk.id, r, list.Bounds)
-			}
-			// Scrolled to the top, no card starts above the list: its
-			// preview (padding 6, 118 high, gap 6) is over its name.
-			if top := r.Y - 6 - 118 - 6; top < list.Bounds.Y-1 {
-				t.Errorf("%v: card %s (top %v) is cut by the list's top %v", sz, pk.id, top, list.Bounds.Y)
+			r[i] = n.Bounds
+			if n.Bounds.X < 0 || n.Bounds.X+n.Bounds.W > w {
+				t.Errorf("%v: card %q %v leaves the window", w, l, n.Bounds)
 			}
 		}
-		shot(t, tt, fmt.Sprintf("gallery-dialog-fits-%vx%v", sz[0], sz[1]))
+		slices.SortFunc(r[:], func(a, b ui.Rect) int { return cmp.Or(cmp.Compare(a.Y, b.Y), cmp.Compare(a.X, b.X)) })
+		if r[0].Y != r[1].Y || r[0].W != r[1].W || r[0].X+r[0].W > r[1].X {
+			t.Errorf("%v: not two to a row: %v", w, r)
+		}
+		for _, word := range []string{"下载", "需要 Bowel 9.0.0"} {
+			b, ok := tt.Find(word)
+			if !ok || !slices.ContainsFunc(r[:], func(c ui.Rect) bool { return b.X >= c.X && b.X+b.W <= c.X+c.W+.5 && b.Y+b.H <= c.Y+c.H+.5 }) {
+				t.Errorf("%v: %q at %v is outside its card %v", w, word, b, r)
+			}
+		}
+		shot(t, tt, fmt.Sprintf("skins-fit-%v", w))
+	}
+}
+
+// The button's 下载 is the act, not the traffic's direction, which the
+// tables have for the word alone (下り); and Japanese, the longest, fits a
+// phone's card.
+func TestSkinDownloadWord(t *testing.T) {
+	onlyPaper(t)
+	packs := slices.Clone(threePacks)
+	for lang, want := range map[string]string{"en": "Download", "ja": "ダウンロード", "zh-Hant": "下載"} {
+		_, tt, pump := galleryPage(t, testStore(newTestGallery(t, packs), &packRegistry{}), 375, 1500, func(u *UI) {
+			i18n.Set(lang)
+			u.editSnap(func(s *Snapshot) { s.Settings.Language = lang })
+			u.set.winSec.Set("look")
+		})
+		phoneSettle(tt)
+		readGallery(t, pump)
+		if b, ok := tt.Find(want); !ok || b.X < 0 || b.X+b.W > 375 {
+			t.Errorf("%s: the button's %q at %v, %v: %q", lang, want, b, ok, tt.Texts())
+		}
 	}
 }
 
 // A pack whose theme color is missing or not one, as in a skin.json put in
-// the folder by hand, is listed in ink and can be removed, and a gallery
-// entry like it has its card: neither takes the app down.
+// the folder by hand, can be removed, and a gallery entry like it has its
+// card, in ink: neither takes the app down.
 func TestSkinsWithoutAccent(t *testing.T) {
 	dir := t.TempDir()
 	accents := map[string]string{"missing": "", "word": "red", "ink": "ink", "short": "#12", "good": "#E85D8E"}
@@ -941,16 +750,16 @@ func TestSkinsWithoutAccent(t *testing.T) {
 			p = *palette()
 			p.dark = dark
 			ui.Column().Children(func() {
-				u.skinGallerySection(&p, settings.Settings{})
 				for _, e := range idx.Packs {
-					u.galleryCard(&p, st, e, "")
+					u.galleryCard(&p, st, e, func() bool { return false })
+					u.skinKeeping(&p, st, e.ID)
 				}
 			})
 		}, 900, 2400, ui.TesterOptions{ReduceMotion: true})
 		tt.Advance(time.Second)
 		for id, a := range accents {
-			if texts := tt.Texts(); !slices.Contains(texts, id) || !slices.Contains(texts, "card "+id) {
-				t.Errorf("dark %v: no row or no card for %s: %q", dark, id, texts)
+			if texts := tt.Texts(); !slices.Contains(texts, "card "+id) {
+				t.Errorf("dark %v: no card for %s: %q", dark, id, texts)
 			}
 			if got := packAccent(&p, a); id != "good" && got != p.ink {
 				t.Errorf("%s: accent %q draws %v, want ink", id, a, got)

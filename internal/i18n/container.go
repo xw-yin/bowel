@@ -4,14 +4,7 @@ package i18n
 // the gateway run as root there, kept apart so that work on other parts
 // merges cleanly.
 
-func init() {
-	for k, v := range jaContainer {
-		jaTable[k] = v
-	}
-	for k, v := range hantContainer {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaContainer, hantContainer) }
 
 var jaContainer = map[string]string{
 	"没有 /dev/net/tun，TUN 需要这个设备。在容器里运行时，请加上 --device /dev/net/tun 和 --cap-add NET_ADMIN":                             "/dev/net/tun がありません。TUN にはこのデバイスが必要です。コンテナで動かすときは --device /dev/net/tun と --cap-add NET_ADMIN を付けてください",

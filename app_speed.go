@@ -8,9 +8,11 @@ import (
 	"slices"
 	"time"
 
+	"github.com/oboo/moho/internal/core"
 	"github.com/oboo/moho/internal/gateway"
 	"github.com/oboo/moho/internal/i18n"
 	"github.com/oboo/moho/internal/mihomo"
+	"github.com/oboo/moho/internal/nodedns"
 	"github.com/oboo/moho/internal/ping"
 	"github.com/oboo/moho/internal/routes"
 	"github.com/oboo/moho/internal/settings"
@@ -47,6 +49,7 @@ type pingEnv struct {
 	at      time.Time
 	iface   string
 	tunOn   bool
+	fenced  bool                         // Windows, TUN with strict-route: its firewall drops what is not the core's to port 53
 	servers map[string]map[string]string // provider id → node → server
 }
 
@@ -102,6 +105,7 @@ func (a *App) keepMeasured() {
 	if u := a.uiRef(); u != nil && u.panel.win.Load() != nil {
 		want.tests, want.pings = append(want.tests, panel.tests...), append(want.pings, panel.pings...)
 	}
+	want.tests = a.ownTests(s, px, want.tests)
 	age := time.Duration(s.URLTestInterval) * time.Second
 	a.tests.Want(age, want.tests, func(t speed.Target) time.Time { return speed.Tested(px[t.Node], t.URL) })
 	a.pinger.Want(age, want.pings, func(n string) time.Time { return pings[n].at })
@@ -122,21 +126,33 @@ func (a *App) testTarget(t speed.Target) bool {
 			timeout = mainTimeout
 		}
 	}
-	a.mu.Lock()
-	home := a.nodeHome[t.Node]
-	a.mu.Unlock()
+	for _, u := range s.ImportedTestURLs[routingSource(s)] {
+		if u == t.URL {
+			timeout = mainTimeout
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout+time.Second)
 	defer cancel()
 	// A failure is the node's result too: the core has it as a delay of 0.
-	if home != "" {
-		_, _ = c.NodeDelay(ctx, home, t.Node, t.URL, routes.Expected(t.URL), timeout)
-	} else {
-		_, _ = c.ProxyDelay(ctx, t.Node, t.URL, routes.Expected(t.URL), timeout) // a config's own proxy or group
-	}
+	_ = a.request(ctx, c, t, timeout)
 	a.mu.Lock()
 	a.nodesAt = time.Time{} // the result is in the providers' lists
 	a.mu.Unlock()
 	return true
+}
+
+// request asks for t.URL through t.Node, and is nil when an answer came.
+func (a *App) request(ctx context.Context, c *mihomo.Client, t speed.Target, timeout time.Duration) error {
+	a.mu.Lock()
+	home := a.nodeHome[t.Node]
+	a.mu.Unlock()
+	var err error
+	if home != "" {
+		_, err = c.NodeDelay(ctx, home, t.Node, t.URL, routes.Expected(t.URL), timeout)
+	} else {
+		_, err = c.ProxyDelay(ctx, t.Node, t.URL, routes.Expected(t.URL), timeout) // a config's own proxy or group
+	}
+	return err
 }
 
 // readTests shows the results when the last test asked for is over.
@@ -175,7 +191,7 @@ func mainURLs(s settings.Settings) map[string]string {
 // stale is no result.
 func nodeTest(refused *speed.Refusals, name, url string, node mihomo.Proxy, stale time.Duration, now time.Time) NodeTest {
 	tests := node.ResultsOf(url)
-	t := NodeTest{History: make([]int, 0, len(tests))}
+	t := NodeTest{History: make([]int, 0, min(len(tests), 12))}
 	for _, h := range tests[max(0, len(tests)-12):] {
 		t.History = append(t.History, h.Delay)
 	}
@@ -215,6 +231,7 @@ func (a *App) pingNode(n string) bool {
 		env.tunOn = a.takeoverOn(st) && st.Tun && tun.Installed(a.tunBin) && a.tunFault.Load() == nil
 		if env.tunOn {
 			env.iface = gateway.PrimaryInterface()
+			env.fenced = osDNS.firewall && tunOptions(st, true).StrictRoute
 		}
 		a.pingEnv = env
 	}
@@ -234,7 +251,7 @@ func (a *App) pingNode(n string) bool {
 	}
 	res := pingResult{}
 	if ok {
-		res.ms = measurePing(c, host, env.iface, env.tunOn)
+		res.ms = measurePing(c, a.settings.Get().Options, host, env)
 	}
 	res.at = time.Now()
 	a.mu.Lock()
@@ -249,22 +266,33 @@ func (a *App) pingNode(n string) bool {
 	return true
 }
 
-func measurePing(c *mihomo.Client, host, iface string, tunOn bool) int {
+func measurePing(c *mihomo.Client, o core.Options, host string, env pingEnv) int {
 	ctx, cancel := context.WithTimeout(context.Background(), pingTimeout)
 	defer cancel()
-	ip, err := resolveServer(ctx, c, host, tunOn)
+	ip, err := resolveServer(ctx, c, o, host, env)
 	if err != nil {
 		return 0
 	}
-	ms, _ := ping.ICMP(ctx, ip, iface, pingTimeout)
+	ms, _ := ping.ICMP(ctx, ip, env.iface, pingTimeout)
 	return ms
 }
 
-func resolveServer(ctx context.Context, c *mihomo.Client, host string, tunOn bool) (string, error) {
+// resolveServer is the address the core connects to for a node whose server
+// is host. Where the settings give the nodes' names DNS servers of their own
+// the core asks those, and may get an address no other server has: they are
+// asked from here too, as the core has no way to be asked what they said.
+// Not behind the firewall of a TUN on Windows: it lets only the core reach
+// port 53, where the questions go, or those that find a server by its name.
+func resolveServer(ctx context.Context, c *mihomo.Client, o core.Options, host string, env pingEnv) (string, error) {
 	if net.ParseIP(host) != nil {
 		return host, nil
 	}
-	if tunOn {
+	if !env.fenced {
+		if ip, asked, err := nodedns.Lookup(ctx, o, host, env.iface); asked {
+			return ip, err
+		}
+	}
+	if env.tunOn {
 		return c.LookupIP(ctx, host)
 	}
 	ips, err := net.DefaultResolver.LookupIP(ctx, "ip4", host)

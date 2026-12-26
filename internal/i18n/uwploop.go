@@ -3,14 +3,7 @@ package i18n
 // The strings of letting Windows' packaged (UWP) apps reach the system
 // proxy, kept apart so that work on other parts merges cleanly.
 
-func init() {
-	for k, v := range jaUWP {
-		jaTable[k] = v
-	}
-	for k, v := range hantUWP {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaUWP, hantUWP) }
 
 var jaUWP = map[string]string{
 	"允许 UWP 应用使用代理": "UWP アプリにプロキシの使用を許可",

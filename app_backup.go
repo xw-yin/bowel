@@ -11,6 +11,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -21,6 +23,7 @@ import (
 	"github.com/oboo/moho/internal/backup"
 	"github.com/oboo/moho/internal/configmerge"
 	"github.com/oboo/moho/internal/i18n"
+	"github.com/oboo/moho/internal/pack"
 	"github.com/oboo/moho/internal/provider"
 	"github.com/oboo/moho/internal/ruleset"
 	"github.com/oboo/moho/internal/settings"
@@ -52,23 +55,19 @@ func (a *App) configBundle() (backup.Bundle, error) {
 		return b, err
 	}
 	b.ProviderFiles = files
-	meta, sets := a.ruleSets.Snapshot(ruleSetIDs(s))
+	meta, sets := a.ruleSets.Snapshot(a.ruleSetIDs(s))
 	if b.RuleSets, err = json.MarshalIndent(meta, "", "  "); err != nil {
 		return b, err
 	}
 	b.RuleSetFiles = sets
-	return b, nil
-}
-
-// ruleSetIDs are the rule sets s's services name.
-func ruleSetIDs(s settings.Settings) map[string]bool {
-	ids := map[string]bool{}
-	for _, sv := range s.Routing.Services {
-		if sv.Source != "" {
-			ids[sv.ID] = true
+	packs, packFiles := a.packs.Snapshot(packIDs(s))
+	if len(packFiles) > 0 {
+		if b.Packs, err = json.MarshalIndent(packs, "", "  "); err != nil {
+			return b, err
 		}
+		b.PackFiles = packFiles
 	}
-	return ids
+	return b, nil
 }
 
 // exportConfig writes the configuration to path, sealed with password
@@ -88,6 +87,11 @@ type importedConfig struct {
 	files     map[string][]byte
 	sets      map[string]ruleset.Meta
 	setFiles  map[string][]byte
+	packs     map[string]pack.Meta
+	packFiles map[string][]byte
+	// skin is the file's skin when it isn't on this machine, with its theme
+	// color: settings keeps the one worn here until fetchSkin has it.
+	skin, accent string
 }
 
 // readImport reads and checks the file at path against the settings of
@@ -115,7 +119,12 @@ func readImport(path, password string, local settings.Settings) (importedConfig,
 			return bad(err)
 		}
 	}
-	c.files, c.setFiles = b.ProviderFiles, b.RuleSetFiles
+	if len(b.Packs) > 0 {
+		if err := json.Unmarshal(b.Packs, &c.packs); err != nil {
+			return bad(err)
+		}
+	}
+	c.files, c.setFiles, c.packFiles = b.ProviderFiles, b.RuleSetFiles, b.PackFiles
 	known := map[string]bool{}
 	for i, p := range c.providers {
 		if p.Kind == provider.File {
@@ -139,8 +148,22 @@ func readImport(path, password string, local settings.Settings) (importedConfig,
 	if s.ImportedRouting != "" && !known[s.ImportedRouting] {
 		s.ImportedRouting = "" // its provider is not in the file
 	}
+	maps.DeleteFunc(s.ImportedTestURLs, func(id string, _ map[string]string) bool { return !known[id] })
+	if s.Routing.Below != "" && !known[s.Routing.Below] {
+		s.Routing.Below = ""
+	}
 	c.settings = settings.KeepMachine(local, s)
-	if err := c.settings.Validate(); err != nil {
+	check := c.settings
+	if id := s.Skin; id != "" && !settings.KnownSkin(id) {
+		// A skin isn't in the file, and one that isn't here is no reason to
+		// refuse the rest of it.
+		if formerSkin(id) == nil {
+			c.skin, c.accent = id, s.Accent
+			c.settings.Skin, c.settings.Accent = local.Skin, local.Accent
+		}
+		check.Skin = settings.Defaults.Skin
+	}
+	if err := check.Validate(); err != nil {
 		return c, err
 	}
 	return c, nil
@@ -178,10 +201,13 @@ func (a *App) importConfigMode(path, password string, mode configmerge.Mode) err
 	}
 	defer os.Remove(undo + ".new")
 	oldItems, oldFiles := a.providers.Snapshot()
-	oldSets, oldSetFiles := a.ruleSets.Snapshot(ruleSetIDs(a.settings.Get()))
+	oldSets, oldSetFiles := a.ruleSets.Snapshot(a.ruleSetIDs(a.settings.Get()))
+	oldPacks, oldPackFiles := a.packs.Snapshot(packIDs(a.settings.Get()))
 	back := func() {
 		_ = a.providers.Replace(oldItems, oldFiles)
 		_ = a.ruleSets.Replace(oldSets, oldSetFiles)
+		_ = a.packs.Replace(oldPacks, oldPackFiles)
+		a.packsChanged()
 	}
 	items, files := configmerge.Providers(oldItems, oldFiles, c.providers, c.files, mode)
 	// A rule set merged in would not be named by the settings, which this mode
@@ -198,6 +224,14 @@ func (a *App) importConfigMode(path, password string, mode configmerge.Mode) err
 	if err := a.ruleSets.Replace(setMeta, setFiles); err != nil {
 		back()
 		return err
+	}
+	// Packs go as rule sets do: named by the settings, they come with them.
+	if mode != configmerge.Compatible {
+		if err := a.packs.Replace(c.packs, c.packFiles); err != nil {
+			back()
+			return err
+		}
+		a.packsChanged()
 	}
 	if mode == configmerge.Compatible {
 		// The settings stay; only the providers and rule sets changed. A
@@ -224,9 +258,19 @@ func (a *App) importConfigMode(path, password string, mode configmerge.Mode) err
 		_ = a.applyConfig()
 		return err
 	}
+	a.keepPacks()
 	a.keepRuleSets()
 	_ = os.Rename(undo+".new", undo)
 	a.refresh()
+	if c.skin != "" {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			if err := a.fetchSkin(ctx, c.skin, c.accent); err != nil {
+				log.Printf("skins: %s, of the imported configuration: %v", c.skin, err)
+			}
+		}()
+	}
 	return nil
 }
 
@@ -252,14 +296,10 @@ var configFilter = func() []mygo.FileFilter {
 // exportConfigDialog asks where, and exports there. It is "" when the user
 // chose nowhere.
 func (a *App) exportConfigDialog(ctx context.Context, password string) (string, error) {
-	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+	return a.exportFile(mygo.SaveDialogOptions{
 		Parent: mygo.CallerWindow(ctx), Title: i18n.T("导出配置", "Export configuration"),
 		DefaultPath: exportName(time.Now()), Filters: configFilter(),
-	})
-	if err != nil || path == "" {
-		return "", err
-	}
-	return path, a.exportConfig(path, password)
+	}, func(path string) error { return a.exportConfig(path, password) })
 }
 
 // importConfigDialog asks which file, and imports it in the given mode. It is

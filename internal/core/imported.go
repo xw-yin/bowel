@@ -1,10 +1,12 @@
 package core
 
 import (
+	"crypto/md5"
 	"errors"
 	"fmt"
 	"maps"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -515,6 +517,13 @@ func (im *Imported) GroupOf(name string) (map[string]any, bool) {
 func GroupName(g map[string]any) string { return nameOf(g) }
 func GroupKind(g map[string]any) string { return strings.ToLower(fmt.Sprint(g["type"])) }
 
+// GroupLists says whether group g itself lists name. The core also puts
+// words of its own into a group with nothing left: COMPATIBLE, or the
+// group's empty-fallback.
+func GroupLists(g map[string]any, name string) bool {
+	return slices.Contains(stringsOf(g["proxies"]), name)
+}
+
 // ProviderNames are the source's own node providers that are in use.
 func (im *Imported) ProviderNames() []string {
 	return slices.Sorted(maps.Keys(im.ProxyProviders))
@@ -530,6 +539,32 @@ func (im *Imported) Downloads() int {
 		}
 	}
 	return n
+}
+
+// NodeFiles are the files the source's own node providers have their nodes
+// in: the local ones, and what the core whose home directory is dir
+// downloads, which it names by the MD5 of the link.
+func (im *Imported) NodeFiles(dir string) []string {
+	var out []string
+	for _, name := range im.ProviderNames() {
+		p := im.ProxyProviders[name]
+		switch strings.ToLower(fmt.Sprint(p["type"])) {
+		case "file":
+			out = append(out, fmt.Sprint(p["path"]))
+		case "http":
+			out = append(out, filepath.Join(dir, "proxies", fmt.Sprintf("%x", md5.Sum([]byte(fmt.Sprint(p["url"]))))))
+		}
+	}
+	return out
+}
+
+// Inline says whether a node provider's nodes are in the config itself.
+func Inline(p map[string]any) bool { return strings.EqualFold(fmt.Sprint(p["type"]), "inline") }
+
+// Names says whether name is one of the config's own groups or nodes.
+func (im *Imported) Names(name string) bool {
+	is := func(m map[string]any) bool { return nameOf(m) == name }
+	return slices.ContainsFunc(im.Groups, is) || slices.ContainsFunc(im.Proxies, is)
 }
 
 // RemoteHosts are the hosts the named providers of the source, of nodes or
@@ -656,7 +691,14 @@ func withRuleTarget(line, target string) string {
 // nodes of Moho's own providers and the developer networks' outbounds; so
 // they become the same lists, of the source's own. A group that is left
 // empty falls back as the core would have made it.
-func (im *Imported) runtimeGroups() ([]any, error) {
+//
+// urls are the test URLs the user gave groups, by name. One that chooses
+// its member by the core's tests is tested on its URL too: choosing by one
+// address while its state is told by another, a group of nodes that only
+// reach a private network would find them all dead and take the first. The
+// statuses the config expects are those of its own URL, and go with it: any
+// answer will do. A select group chooses nothing, and stays as written.
+func (im *Imported) runtimeGroups(urls map[string]string) ([]any, error) {
 	own := make([]string, 0, len(im.Proxies))
 	for _, p := range im.Proxies {
 		own = append(own, nameOf(p))
@@ -669,6 +711,11 @@ func (im *Imported) runtimeGroups() ([]any, error) {
 		allProviders := on(g, "include-all") || on(g, "include-all-providers")
 		for _, k := range []string{"include-all", "include-all-proxies", "include-all-providers"} {
 			delete(out, k)
+		}
+		if u := urls[nameOf(g)]; u != "" && choosesByTests(g) {
+			delete(out, "expected-status")
+			out["url"] = u
+			expecting(out, u)
 		}
 		if allProviders {
 			out["use"] = providers
@@ -702,6 +749,12 @@ func (im *Imported) runtimeGroups() ([]any, error) {
 		groups = append(groups, out)
 	}
 	return groups, nil
+}
+
+// choosesByTests says whether the core chooses among group g's members by
+// how they do on its test URL.
+func choosesByTests(g map[string]any) bool {
+	return slices.Contains([]string{"url-test", "fallback", "load-balance"}, GroupKind(g))
 }
 
 func matchesAny(filters []*regexp2.Regexp, name string) bool {

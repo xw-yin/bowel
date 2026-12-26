@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/netip"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -42,8 +43,17 @@ const (
 var ipv6Public = netip.MustParsePrefix("2000::/3")
 
 // ipv6Targets are public resolvers, tried together so that one blocked on
-// this network doesn't count against it. Any that answers will do.
-var ipv6Targets = []string{"[2400:3200::1]:53", "[2606:4700:4700::1111]:53", "[2001:4860:4860::8888]:53"}
+// this network doesn't count against it. Any that answers will do. They are
+// tried on 443, where all three serve HTTPS, and not on 53: on Windows TUN
+// runs with strict-route, whose firewall rules refuse port 53 outside the
+// TUN to every process but the core, this one included (#622).
+var ipv6Targets = []string{"[2400:3200::1]:443", "[2606:4700:4700::1111]:443", "[2001:4860:4860::8888]:443"}
+
+// listsCurrent says whether publicIPv6Ifaces is the current network's
+// interface alone. Android names it and leaves VPNs out, while the default
+// route read there may be that of any network the phone is on, and a
+// cellular interface can look like a tunnel.
+var listsCurrent = runtime.GOOS == "android"
 
 // ipv6Iface is an interface with its public IPv6 addresses.
 type ipv6Iface struct {
@@ -85,7 +95,7 @@ func (w *IPv6Watcher) Check(primary, forced string) IPv6State {
 		now = time.Now
 	}
 	want := forced
-	if want == "" {
+	if want == "" && !listsCurrent {
 		want = primary
 	}
 	ifaces := candidates(list(), want)
@@ -122,7 +132,7 @@ func candidates(all []ipv6Iface, want string) []ipv6Iface {
 		if want != "" {
 			return i.Name != want
 		}
-		return isTunnel(i.Name)
+		return !listsCurrent && isTunnel(i.Name)
 	})
 }
 
@@ -174,30 +184,6 @@ func dialIPv6(ctx context.Context, iface, target string) bool {
 	}
 	_ = c.Close()
 	return true
-}
-
-// publicIPv6Ifaces are the interfaces that are up and have a public IPv6
-// address. If they can't be read there is nothing to try: IPv4 is what
-// works everywhere, so that counts as no IPv6.
-func publicIPv6Ifaces() []ipv6Iface {
-	all, err := net.Interfaces()
-	if err != nil {
-		return nil
-	}
-	var out []ipv6Iface
-	for _, i := range all {
-		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 {
-			continue
-		}
-		addrs, err := i.Addrs()
-		if err != nil {
-			continue
-		}
-		if public := publicIPv6(addrs); len(public) > 0 {
-			out = append(out, ipv6Iface{Name: i.Name, Addrs: public})
-		}
-	}
-	return out
 }
 
 func publicIPv6(addrs []net.Addr) []netip.Addr {

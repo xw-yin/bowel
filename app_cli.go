@@ -111,8 +111,11 @@ func (a *App) cliServer() *mcp.Server {
 			}
 		}
 	}
-	srv.Tools = append(srv.Tools, a.cliTools()...)
-	srv.Tools = append(srv.Tools, a.healthTool()) // app_container.go
+	srv.Tools = append(srv.Tools, a.answered(&mcp.Server{Tools: a.cliTools()}).Tools...)
+	// Not through answered: a container checks its health all day, and that
+	// is not looking.
+	srv.Tools = append(srv.Tools, a.healthTool())        // app_container.go
+	srv.Tools = append(srv.Tools, a.confirmSubmitTool()) // app_mcp_skins.go
 	srv.OnInit = func(s *mcp.Session, params json.RawMessage) {
 		var p struct {
 			Agent    string `json:"agent"`
@@ -188,7 +191,7 @@ func (a *App) cliTools() []mcp.Tool {
 		},
 		{
 			Name: "list_nodes", Title: "Nodes on a route",
-			Description: "The nodes with their delays on a route's test target, the node the route uses, and the providers' names. With test, the delays are measured first. namesUnresolved lists the providers most of whose failed nodes' names did not resolve: their names may need the provider's own DNS (the proxyServerNameserverPolicy setting, or proxyNameservers). refusedBySite marks a failed test the site answered by turning the node away; error, why another failed test failed, once known: dns, the server's name did not resolve; tcp, it resolved and the node did not answer.",
+			Description: "The nodes with their delays on a route's test target, the node the route uses, and the providers' names. With test, the delays are measured first. namesUnresolved lists the providers most of whose failed nodes' names did not resolve: their names may need the provider's own DNS (the proxyNameserverPolicy setting, or proxyNameservers). dnsSilent lists those of them where the cause is that the core's DNS servers gave no answer: check the nameservers setting. refusedBySite marks a failed test the site answered by turning the node away; error, why another failed test failed, once known: dns, the core could not resolve the server's name; tcp, it resolved and the node did not answer. It is never known while proxyNameservers or proxyNameserverPolicy is set.",
 			Input:       obj(map[string]any{"route": str("A route's id."), "test": map[string]any{"type": "boolean"}}),
 			Run: func(ctx context.Context, s *mcp.Session, raw json.RawMessage) (any, error) {
 				var p struct {
@@ -223,16 +226,22 @@ func (a *App) cliTools() []mcp.Tool {
 					}
 				}
 				names := map[string]string{}
-				var unresolved []string
+				var unresolved, silent []string
 				for _, pv := range snap.Providers {
 					names[pv.ID] = pv.Name
 					if pv.Enabled && pv.NamesUnresolved {
 						unresolved = append(unresolved, pv.ID)
+						if pv.DNSSilent {
+							silent = append(silent, pv.ID)
+						}
 					}
 				}
 				out["nodes"], out["providers"] = mcpNodes(snap, r.ID), names
 				if unresolved != nil {
 					out["namesUnresolved"] = unresolved
+				}
+				if silent != nil {
+					out["dnsSilent"] = silent
 				}
 				return out, nil
 			},

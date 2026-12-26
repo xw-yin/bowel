@@ -2,6 +2,8 @@ package tun
 
 import (
 	"context"
+	"errors"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -12,28 +14,40 @@ import (
 // the core than the one the app ships at bundled. It goes by the version
 // mihomo states and not by the bytes, which change with every release's
 // signature. When either cannot say, it is not stale: a root copy that
-// works is not to be replaced on a guess. On macOS a copy of the same
+// works is not to be replaced on a guess. One that stops with an error
+// where the bundled core answers does not work, as a copy built for a newer
+// CPU than this one's, and is stale. On macOS a copy of the same
 // version is stale as well when it is signed under a name that keeps it
 // from telling applications apart and the bundled core is not
-// (signedApart).
+// (signedApart), or without an entitlement the bundled core has
+// (lacksMemory).
 func Stale(bundled, installed string) bool {
-	a, b := Version(bundled), Version(installed)
-	return a != "" && b != "" && a != b || signedApart(bundled, installed)
+	a, _ := version(bundled)
+	b, failed := version(installed)
+	return a != "" && (failed || b != "" && a != b) || signedApart(bundled, installed) || lacksMemory(bundled, installed)
 }
 
 // Version is what `mihomo -v` calls the core's version, "" when it cannot
 // be told: "Mihomo Meta v1.19.33 darwin arm64 with go1.26.10 …".
 func Version(bin string) string {
+	v, _ := version(bin)
+	return v
+}
+
+// version is Version, and whether bin ran and ended by itself with an
+// error; one that is missing or too slow to answer did not.
+func version(bin string) (v string, failed bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	out, err := nowindow.CommandContext(ctx, bin, "-v").Output()
 	if err != nil {
-		return ""
+		var exit *exec.ExitError
+		return "", errors.As(err, &exit) && exit.ExitCode() > 0 && ctx.Err() == nil
 	}
 	line, _, _ := strings.Cut(string(out), "\n")
 	f := strings.Fields(line)
 	if len(f) < 3 || f[0] != "Mihomo" {
-		return ""
+		return "", false
 	}
-	return f[2]
+	return f[2], false
 }

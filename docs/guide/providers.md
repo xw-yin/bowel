@@ -107,14 +107,45 @@ The reminder shows in the window's title bar after the tabs and at the top of th
 
 ## A complete config: its routing, or only its nodes
 
-When a subscription or file is a complete config with route groups and rules of its own, Bowel can route by them, or take only its nodes and keep using its own route groups.
+When a subscription or file is a complete config with route groups and rules of its own, there are three ways to use it:
 
-- Just after adding it, a line under its name asks once: "This config has N route groups and M rules of its own. Route by them, or only use its nodes?" Click Route by this config or Nodes only. Left unanswered, nothing changes and only its nodes are used.
-- You can change it at any time: select the provider, click More, then Use its config or Use its nodes only; the one in use is ticked. When you have rules or rule sets of your own, Bowel first says they will pause, and changes over once you click Use it. While the provider is turned off, More doesn't have the two.
-- While it is in use, the top of the Routes page says which config the routing is from, with Back to Bowel's routing. The page shows this config's groups instead, in the config's order; new route groups, rule changes and testing an address aren't available, and your rules and rule sets are paused until you go back. DNS, TUN and local ports keep following Bowel's own settings; the config's DNS can be copied into Settings › DNS once, with Copy its DNS into settings… on the Routes page.
+- **Merge**: keeps your rules in Bowel, and what they don't match goes by its rules and route groups.
+- **Overwrite**: goes by its rules and route groups alone. Your rules stop applying but aren't deleted; change back any time.
+- **Use its nodes only**: takes its nodes; route groups and rules are Bowel's.
+
+Choosing and changing:
+
+- Just after you add it, a dialog says how many route groups and rules it brings and asks which, with Merge chosen; click OK to apply. Cancel changes nothing and uses only its nodes. If another config's rules are already in use, Use its nodes only is chosen instead; choosing another way replaces that config.
+- You can change it at any time: select the provider, click More, then How it's used…, which shows the current one. A provider that is turned off doesn't have it. On a phone it is under More as well.
+- With Overwrite, the top of the Routes page says which config the routing is from, with Back to Bowel's routing. The page shows this config's groups instead, in the config's order; new route groups, rule changes and testing an address aren't available, and your rules and rule sets don't apply until you go back.
+- In all three, DNS, TUN and local ports follow Bowel's own settings. With Merge or Overwrite, the config's DNS can be copied into Settings › DNS once, with Copy its DNS into settings… on the Routes page.
 - Updates of the subscription keep its routing in use. Deleting the provider goes back to Bowel's routing.
 - When a config has route groups that can't be used, a line under its name says why; if what it lacks is a local file it refers to, Choose file… there adds it.
 
-On a phone, the two are under the provider's More as well.
+### Merge
 
-From the command line, `bowel routing <provider>` uses a config's routing and `bowel routing bowel` goes back; see [the command line page](../cli.md#route-groups).
+Choose Merge to keep the subscription's own route groups and rules and add some of yours. Its rules aren't copied into your configuration, only placed after yours: an update of the subscription replaces only its part; your rules, route groups and service packs stay as they are.
+
+- The rules, rule sets, service packs and route groups you added all apply, ahead of the subscription's rules. When both have a rule for a site, yours decides.
+- Bowel's built-in services (AI, streaming and so on) stay out by default, and their traffic goes by the subscription's rules; turn on the ones you want on their pages. Built-in services you moved to another group, and Local network, apply as before.
+- Other now stands for the subscription's rules: they decide where traffic goes that none of yours matched. The Routes page lists the subscription's groups at the bottom, under Route groups from its name, where you can change the member of a select group.
+- Testing an address can only tell about your own rules; for the rest, Activity shows which rule a connection matched.
+- A subscription's group with the same name as one of yours stays separate: Bowel gives its own another name in the core.
+- The subscription's rules and groups are read-only in Bowel. Nodes its config downloads from further links (`proxy-providers`) aren't counted when a group picks nodes by region or provider, or in a backup order.
+- Only one provider's routing can be used at a time. Turning that provider off goes back to Bowel's own routing until you turn it on again.
+
+### A test URL for one group
+
+Bowel tests a config's groups on the Test URL in Settings. A group whose nodes only reach a private network, such as an EasyTier mesh, can't open it and shows as down while it works. Give that group an address its nodes can reach: open it on the Routes page, click Change… beside Test URL, type the address and save. **Test** there tests the group's members now.
+
+- Any HTTP response counts as up, 401 and 404 included. Write `http://` in front of an address that only speaks http; an https address needs a valid certificate.
+- The address is tried through the group's nodes first, and isn't saved if none gets an answer.
+- The group's delays, tests and Node down notice go by it. In a group where the core chooses the node (`url-test`, `fallback`, `load-balance`), the core tests on it too, in place of the config's `url` and `expected-status`. Groups inside this group keep their own.
+- Other groups stay as they are, and the config file isn't changed.
+- It is kept by the provider and the group's name, so updates of the subscription don't lose it. If the group is renamed or removed, the address is unused until a group of that name is back; set it again for the new name. Deleting the provider deletes it.
+
+From the command line: `bowel route sites MESH http://10.0.0.2/`, and `--reset` for the default.
+
+### Switching from the command line
+
+From the command line, `bowel routing <provider>` uses a config's routing in place of yours, `--merge` merges the two, and `bowel routing bowel` goes back; see [the command line page](../cli.md#route-groups).

@@ -65,10 +65,10 @@ func TestTablesCoverSource(t *testing.T) {
 			}
 			where := fset.Position(l.Pos()).String()
 			where = strings.TrimPrefix(where, root+"/")
-			if _, ok := jaTable[s]; !ok {
+			if _, ok := japanese.words()[s]; !ok {
 				missing["ja"] = append(missing["ja"], where+" "+strconv.Quote(s))
 			}
-			if _, ok := hantTable[s]; !ok {
+			if _, ok := traditional.words()[s]; !ok {
 				missing["zh-Hant"] = append(missing["zh-Hant"], where+" "+strconv.Quote(s))
 			}
 			return true
@@ -95,7 +95,7 @@ func verbs(s string) []string {
 // TestTablesKeepVerbs: a translation formats the same arguments as its
 // Chinese.
 func TestTablesKeepVerbs(t *testing.T) {
-	for name, table := range map[string]map[string]string{"ja": jaTable, "zh-Hant": hantTable} {
+	for name, table := range map[string]map[string]string{"ja": japanese.words(), "zh-Hant": traditional.words()} {
 		for zh, s := range table {
 			if s == "" {
 				t.Errorf("%s: %q is empty", name, zh)
@@ -134,4 +134,26 @@ func TestLanguages(t *testing.T) {
 
 func hasHan(s string) bool {
 	return strings.ContainsFunc(s, func(r rune) bool { return unicode.Is(unicode.Han, r) })
+}
+
+// TestTablesWaitForTheirLanguage: a run in Chinese or English does not put
+// the other languages' tables together, half a megabyte it has no use for.
+func TestTablesWaitForTheirLanguage(t *testing.T) {
+	defer Set("zh")
+	japanese.all.Store(nil)
+	traditional.all.Store(nil)
+	for _, l := range []string{"zh", "en"} {
+		Set(l)
+		T("总控", "Control")
+	}
+	if japanese.all.Load() != nil || traditional.all.Load() != nil {
+		t.Error("the tables are made for Chinese and English")
+	}
+	Set("ja")
+	if got := T("总控", "Control"); got != "コントロール" {
+		t.Errorf("Japanese is %q", got)
+	}
+	if japanese.all.Load() == nil || traditional.all.Load() != nil {
+		t.Error("Japanese makes other tables than its own")
+	}
 }

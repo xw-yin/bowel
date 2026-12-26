@@ -3,14 +3,7 @@ package i18n
 // The strings of removing single nodes from a Provider (#160), kept apart
 // from the main tables so that work on other parts merges cleanly.
 
-func init() {
-	for k, v := range jaHideNodes {
-		jaTable[k] = v
-	}
-	for k, v := range hantHideNodes {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaHideNodes, hantHideNodes) }
 
 var jaHideNodes = map[string]string{
 	"节点名为空":                 "ノード名が空です",

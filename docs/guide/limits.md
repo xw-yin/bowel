@@ -6,7 +6,7 @@ This page lists what Bowel can't do yet, what each platform lacks, and how far e
 
 | Feature | Where it is missing |
 | --- | --- |
-| Gateway mode | Windows, Android. On Windows forwarding has to be switched per adapter and the firewall needs rules, and each needs trying on Windows before it is written, so the interface doesn't offer it |
+| Gateway mode | Android. On Windows it is manual only: Bowel doesn't hand out the LAN's addresses there, so each device is pointed at the computer by hand, and what a device sends to an address it didn't get from the gateway's DNS goes to the router, past Bowel; see [gateway mode](../gateway.md#windows) |
 | Developer tools (terminal, Git, Docker) | Windows, Android. On Windows, Download sources (npm, pip, Go, Cargo) work and the rest isn't shown. On Linux, Docker means Colima only; the system's own dockerd isn't supported yet |
 | Download test | The command line has no download test you start yourself; see [Download test](routes.md#download-test) |
 | MCP server, command line and `bowel daemon` | Android |
@@ -57,7 +57,7 @@ When you import a complete Clash or mihomo config with route groups and rules of
 
 **Local files**: the file paths a config names are never read, since they mean something only on the machine the config was written on. A `type: file` node provider works once you add a local file Provider of the same name in Bowel; a `type: file` rule set can't be read, so use a link or inline content. Where an `http` one is downloaded to is Bowel's choice, not the config's `path`.
 
-**While it is in use**: your own rules and rule sets are paused, and come back when you return to Bowel's routing; new route groups, rule changes and testing an address aren't available. Nodes you remove from the config's Provider also leave its route groups, and rules that send traffic straight to one block it instead.
+**With Overwrite, when a config brings its own rules**: your own rules and rule sets are paused, and come back when you return to Bowel's routing; new route groups, rule changes and testing an address aren't available; to keep them, choose [Merge](providers.md#merge). Nodes you remove from the config's Provider also leave its route groups, and rules that send traffic straight to one block it instead.
 
 ## Proxy chains
 

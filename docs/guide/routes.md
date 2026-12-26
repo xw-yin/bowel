@@ -21,6 +21,8 @@ On a phone, open a group, tap **Rename**, enter the new name and tap **Done** ab
 
 Addresses on the LAN, Tailscale and company VPNs go direct whatever the groups say, in global mode too; [developer networks](../dev-network.md) says which and why.
 
+Mainland sites, in Direct, tells its domains by the `cn` list of the GeoSite data. The `gfw` list of the same data holds sites that can't be reached from the mainland: a domain in both lists doesn't go direct but is left to Other. The exception is written under Mainland sites, and the address tester and Activity say the same. There is no such exception while Mainland sites or its `cn` rule is off. Nor is there when the data has no `gfw` list (after the GeoSite link was changed under [Settings › GeoData](settings.md#geodata)): those domains still go direct by the `cn` list. To keep one of these domains direct, add a rule of your own for it in Direct: your rules come before the exception.
+
 ## Choosing a node
 
 Click a group on the home page and choose its exit. Its node strategy is one of:
@@ -36,6 +38,17 @@ Two more choices use none of the group's own nodes. Its node strategy is kept an
 
 Test all, in the node list, measures every node again.
 
+### Block QUIC
+
+A group that goes by a node has a Block QUIC switch under its strategy, off by default. On, the group's QUIC (UDP 443, which HTTP/3 uses) is refused, and sites and apps fall back to TCP, still through the group's node. When a node throttles or drops UDP, or carries none, this is often steadier.
+
+- It is this group's alone: other groups' QUIC, and direct QUIC, are untouched.
+- Some voice, video call and other real-time features use UDP 443 and may be affected.
+- Only UDP 443 counts; QUIC on another port is not among it.
+- While the group goes direct (or follows an Other that goes direct) it does nothing: the switch is hidden and the setting kept. Direct and Block have no such switch, and neither does a Provider config's own routing.
+- It goes with the exit lock: the lock refuses the UDP the node can't carry, this the group's QUIC.
+- From the command line: `bowel route quic <group> on`; agents use `blockQuic` of `set_route_strategy`.
+
 ## Test sites
 
 Delay depends on where it is measured, so each group has test sites of its own. Open Test sites in the group's node list:
@@ -43,6 +56,8 @@ Delay depends on where it is measured, so each group has test sites of its own. 
 - The first is the **main** target: the node list's delays and Fastest go by it. To change it, click Make main beside another site.
 - The others are only tested through the current node, for reference.
 - Add a site by its address, or Reset to the defaults.
+
+A group of an imported config has a test URL instead: see [a test URL for one group](providers.md#a-test-url-for-one-group).
 
 ### Why a node shows Denied
 
@@ -77,7 +92,7 @@ bowel route sites Work https://intranet.corp.example   # its main test site
 bowel route show Work                             # all of it
 ```
 
-Every command is in [the command line page](../cli.md#route-groups). While a Provider's own config routes the traffic, its groups are used and these commands refuse; `bowel routing bowel` goes back to Bowel's own.
+Every command is in [the command line page](../cli.md#route-groups). While a Provider's own config routes the traffic, its groups are used and these commands refuse (`bowel route sites` still sets [one group's test URL](providers.md#a-test-url-for-one-group)); `bowel routing bowel` goes back to Bowel's own.
 
 ## Rules
 
@@ -87,7 +102,7 @@ Rules made with Send via… on the Log page go into that group's Added by me ser
 
 ### Testing an address
 
-Test an address, at the top of the Routes page: type a domain or an IP, and Bowel says which route group, service and rule it meets and where it leaves now; View goes to that rule. In rule mode, if the tester cannot determine the route, it shows the fallback. GeoSite, GeoIP or another rule can still select a different route when the connection opens. On a phone, tap Test at the bottom of the Activity tab.
+Test an address, at the top of the Routes page: type a domain or an IP, and Bowel says which route group, service and rule it meets and where it leaves now; View goes to that rule. It looks inside GeoSite and GeoIP lists and rule sets too. In rule mode, if no rule matches, it shows the fallback; rules for apps, or for the IP a name resolves to, are only decided when the connection opens. On a phone, tap Test at the bottom of the Activity tab.
 
 From the command line:
 
@@ -116,6 +131,31 @@ Open a route group; on a service you can:
 - Matching traffic goes by the group it is in, tried where it stands like the group's other rules: groups above go first.
 - A rule set from a link updates daily, or with Update; a local file doesn't update by itself, and has Read again. When an update fails, the last rules stay in use.
 - It moves, turns off and goes like any other service; only its rules are kept by the source and can't be edited one by one.
+
+### Service packs
+
+A service pack is one service written down by someone else: its sites, its rule sets, the apps whose traffic is all of it, and what exit it needs. ＋ Import service pack (next to ＋ Import rule set) takes a link or a local `.yaml` / `.json` file; GitHub and gist page links work too. A service pack pasted into Import rule set, or dropped on the window, is recognised and offered as a pack.
+
+The same dialog lists the **pack gallery** first: packs reviewed in the [Bowel repository](https://github.com/21stware/bowel/tree/main/packs) and published at `bowel.dev/packs/`. Bowel checks the gallery's signature and the file's hash before showing the confirmation, so a pack from it is exactly what was reviewed. Anyone can add one with a pull request; `packs/README.md` says how.
+
+Type in **Search packs** to narrow the list. It looks in names and descriptions in every language, tags and ids; the name of a built-in service, such as Netflix, finds the route group it comes in. Packs you haven't imported are listed first.
+
+Nothing is added before you confirm. The panel shows where the pack comes from, the group it goes into (one named in the pack, a new group named after the service, or one you pick), the apps on each platform with what an app means (all of its traffic, wherever it connects), how many sites and rule sets and where the rule sets come from, and which rules now in other services it takes over, such as "chatgpt.com and 4 more are now in OpenAI and will be here after import". The exit it asks for (a region, the exit lock, blocking QUIC) is filled in and can be changed; it applies to the whole group. Settings this version doesn't support yet are listed as ignored. Cancel leaves nothing behind.
+
+- After import it is a service like the built-in ones: turn rules off one by one, move it, turn it off. Its apps are tried first, before rule sets and site rules.
+- It updates daily, or with Update; a pack from the gallery updates when the gallery has a higher version. An update changes only the rules; the exit settings and your changes stay. Apps an update adds don't take effect until you agree on the service.
+- Delete service pack removes its file, rules and rule sets, and gives rules it took over back to the services they came from.
+- While routing comes from an imported config, packs are installed but paused, like the rest of Bowel's routing; with [Merge](providers.md#merge) they apply.
+- Backups carry service packs.
+
+#### Group packs
+
+A group pack is a route group and the services in it. It is imported from the same places and confirmed the same way as a service pack. The panel lists the new group, its exit settings (which you can change), the rules it takes over from other services, and each service with its sites, rule sets and apps. Confirming makes the group and its services at once; the group goes by the pack's name unless you give it yours.
+
+- Its services can be moved to other groups and turned off, and their rules turned off one by one, but they can't be deleted one at a time.
+- An update changes only the rules and keeps your changes. A service an update adds shows at the top of the group's Rules, and an app it adds on its service; neither takes effect until you agree. A service the pack drops is removed; one you had moved to another group stays there as your own.
+- When you delete the group, "Also delete the group pack" is ticked: every service of the pack goes, rules it took over go back to the services they came from, and your own rules and services go to the group you choose. Unticked, the pack's services go there too, and keep updating.
+- Restore groups brings it back within 90 days. If the pack was deleted with it, Bowel reads the pack again and asks you to confirm, with the exit settings from before filled in.
 
 ### Order, and rules that never match
 

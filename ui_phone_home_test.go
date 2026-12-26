@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -530,8 +531,7 @@ func TestPhoneTabIndicatorColors(t *testing.T) {
 	for _, a := range accentPresets {
 		accents = append(accents, a.hex)
 	}
-	for i := range skins {
-		k := &skins[i]
+	for _, k := range allSkins() {
 		for _, dark := range []bool{false, true} {
 			sp := k.pal(dark)
 			if sp == nil || sp.dark != dark {
@@ -667,6 +667,113 @@ func TestPhoneExitNamePicksNode(t *testing.T) {
 	}
 }
 
+// TestPhoneExitIP: the exit's address is on the phone's controls under its
+// delay, whole and clear of 换节点 on a narrow phone, and nothing under it
+// moves when it comes, at either text size. It isn't there when it isn't
+// known, no node is used, or nothing is taken over.
+func TestPhoneExitIP(t *testing.T) {
+	defer i18n.Set(i18n.Lang())
+	const ip = "203.198.117.245"
+	fixture := func(ip string, w float32, large bool) (*UI, *ui.Tester) {
+		u := fixtureUI()
+		u.editSnap(func(s *Snapshot) {
+			s.Settings.LargeText = large
+			s.Nodes = slices.Clone(s.Nodes)
+			for i := range s.Nodes {
+				s.Nodes[i].Where.IP = ip
+			}
+		})
+		tt := ui.NewTester(u.view, w, 800)
+		tt.SetInsets(32, 0, 16, 0)
+		phoneSettle(tt)
+		return u, tt
+	}
+	// moved is the page with the address, after checking that the mode,
+	// under it, is where it is without it.
+	moved := func(l string, w float32, large bool) (*UI, *ui.Tester) {
+		t.Helper()
+		_, without := fixture("", w, large)
+		if without.HasText(ip) {
+			t.Fatalf("%s: an unknown address is shown", l)
+		}
+		u, tt := fixture(ip, w, large)
+		mode := i18n.T("规则模式", "Rule")
+		was, ok1 := without.Find(mode)
+		if is, ok2 := tt.Find(mode); !ok1 || !ok2 || max(is.Y-was.Y, was.Y-is.Y) > .5 {
+			t.Errorf("%s, large text %v: the mode moved from %v to %v as the address came", l, large, was, is)
+		}
+		return u, tt
+	}
+	for _, l := range i18n.Languages {
+		i18n.Set(l)
+		// Japanese's 换节点 is the longest: beside it the address is whole
+		// from 390 on in Linux's and Windows' face, whose digits are wider.
+		for _, w := range []float32{360, 390} {
+			u, tt := moved(l, w, false)
+			if w == 360 {
+				shot(t, tt, "phone-exit-ip-"+l)
+			}
+			at, ok := tt.Find(ip)
+			if !ok {
+				t.Fatalf("%s at %.0f: no exit address: %q", l, w, tt.Texts())
+			}
+			need := ui.ShapeText(ip, style.Of(style.Font(sans), style.FontSize(phoneTextLabel), style.FontFeatures("tnum")), 0).Width
+			if at.W < need && (l != "ja" || w > 360) {
+				t.Errorf("%s at %.0f: the address, %.1f wide, is cut to %.1f", l, w, need, at.W)
+			}
+			_, _, name := u.phoneSwap(u.phoneHeroRoute())
+			if b, ok := tt.Find(fmt.Sprintf(i18n.T("换「%s」的节点", "Change %s's node"), name)); !ok || at.X+at.W > b.X {
+				t.Errorf("%s at %.0f: the address %v runs into the button %v", l, w, at, b)
+			}
+			noUntracked(t, tt)
+		}
+	}
+
+	i18n.Set("zh")
+	moved("zh", 360, true)
+	u, tt := fixture(ip, 360, false)
+	u.editSnap(func(s *Snapshot) { s.Takeover.On = false })
+	phoneSettle(tt)
+	if tt.HasText(ip) {
+		t.Errorf("not taken over: the exit's address reads as the phone's own")
+	}
+	u.editSnap(func(s *Snapshot) { s.Takeover.On, s.Mode = true, "direct" })
+	phoneSettle(tt)
+	if tt.HasText(ip) {
+		t.Errorf("direct mode shows a node's address")
+	}
+
+	// A long group's 换节点 leaves less than the delay takes, in Japanese:
+	// the delay keeps its own, clear of the button.
+	i18n.Set("ja")
+	const long = "香港节点自动选择组"
+	u, tt = fixture(ip, 360, false)
+	rid := u.phoneHeroRoute()
+	ex, _ := u.phoneExit(rid)
+	u.editSnap(func(s *Snapshot) {
+		s.Routes, s.Nodes = slices.Clone(s.Routes), slices.Clone(s.Nodes)
+		for i := range s.Routes {
+			if s.Routes[i].ID == rid {
+				s.Routes[i].Name = long
+			}
+		}
+		for i := range s.Nodes {
+			if s.Nodes[i].Name == ex.Name {
+				s.Nodes[i].Delay, s.Nodes[i].Tested = 0, true
+			}
+		}
+	})
+	phoneSettle(tt)
+	failed := fmtDelay(NodeView{Tested: true})
+	d, ok1 := tt.Find(failed)
+	b, ok2 := tt.Find(fmt.Sprintf(i18n.T("换「%s」的节点", "Change %s's node"), long))
+	// The word's box is its column's: its own width says where it ends.
+	need := ui.ShapeText(failed, style.Of(style.Font(sans), style.FontSize(14), style.FontWeight(600)), 0).Width
+	if !ok1 || !ok2 || d.Y < b.Y || d.Y > b.Y+b.H || d.X+need > b.X+.5 {
+		t.Errorf("a long group's button %v is over the failed delay %v, %.1f wide", b, d, need)
+	}
+}
+
 // TestPhoneStateBar: the top of the home, in each state, with no switch;
 // a press on the state opens the controls' cell.
 func TestPhoneStateBar(t *testing.T) {
@@ -675,7 +782,7 @@ func TestPhoneStateBar(t *testing.T) {
 	u.editSnap(func(s *Snapshot) { s.Takeover.On, s.State, s.Issue, s.More = false, StateOff, nil, nil })
 	phoneSettle(tt)
 	shot(t, tt, "phone-state-off")
-	if !tt.HasText("未接管") || !tt.HasText("所有应用直接上网") {
+	if !tt.HasText("未接管") || !tt.HasText("没设代理的应用直接上网") {
 		t.Errorf("off: %q", tt.Texts())
 	}
 	// Turned on: the settings say on while the switch applies.

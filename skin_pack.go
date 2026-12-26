@@ -27,55 +27,74 @@ import (
 	"github.com/oboo/moho/internal/skinpack"
 )
 
-// Only the built-in packs are embedded; the other folders of skins/ are in
-// the gallery alone.
+// Only the default pack is built in. The other folders of skins/ are in the
+// gallery (ui_skin_gallery.go); skin_former.go holds those that were built
+// in once.
 //
-//go:embed skins/paper/skin.json skins/broadsheet/skin.json skins/phosphor/skin.json skins/neon/skin.json
-//go:embed skins/blueprint/skin.json skins/sakura/skin.json skins/shanshui/skin.json skins/celadon/skin.json
-//go:embed skins/dunhuang/skin.json skins/dusk/skin.json skins/aurora/skin.json skins/obsidian/skin.json
-//go:embed skins/riso/skin.json skins/mrrobot/skin.json skins/machine/skin.json skins/samaritan/skin.json
-//go:embed skins/christmas/skin.json
-//go:embed skins/aurora/*.png
+//go:embed skins/paper/skin.json
 var skinFS embed.FS
 
 // builtinSkins are the packs the app always has, in the order the settings
 // offer them; the first is the default.
-var builtinSkins = []string{"paper", "broadsheet", "phosphor", "neon", "blueprint", "sakura",
-	"shanshui", "celadon", "dunhuang", "dusk", "aurora", "obsidian", "riso", "mrrobot", "machine", "samaritan", "christmas"}
+var builtinSkins = []string{"paper"}
 
-// skins are the looks to pick, the built-in ones first, then the
-// registered ones; the first is the default. They are made again when the
-// packs change (skinsChanged).
-var skins = loadSkins()
+// skinsMade are the looks made of their packs so far. A pack is read when
+// its skin is first drawn or listed (skinpack.SetBuiltin): the windows draw
+// with one of them, and all are listed only where one is picked.
+var skinsMade = newSkinCache()
 
-func loadSkins() []skin {
+type skinCache struct {
+	mu   sync.Mutex
+	byID map[string]*skin
+}
+
+func newSkinCache() *skinCache {
 	sub, err := fs.Sub(skinFS, "skins")
-	if err == nil {
-		err = skinpack.SetBuiltin(sub, builtinSkins)
-	}
 	if err != nil {
-		// The embedded packs are the app's own: tests catch this.
-		log.Printf("skins: %v", err)
+		panic(err) // a wrong name, not a missing file
 	}
-	return makeSkins()
+	skinpack.SetBuiltin(sub, builtinSkins)
+	settings.SetSkins(skinpack.IDs())
+	return &skinCache{byID: map[string]*skin{}}
 }
 
 func init() { skinpack.OnChange(skinsChanged) }
 
-// makeSkins is the skins of the packs there are now, and tells the
-// settings their ids.
-func makeSkins() []skin {
-	all := skinpack.All()
-	list := make([]skin, 0, len(all))
-	ids := make([]string, 0, len(all))
-	for _, pk := range all {
-		list = append(list, skin{id: pk.ID, pack: pk, light: packPal(pk, pk.Light), dark: packPal(pk, pk.Dark), accent: pk.Accent})
-		ids = append(ids, pk.ID)
+// get is the skin of pack id, nil when there is none.
+func (c *skinCache) get(id string) *skin {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if k := c.byID[id]; k != nil {
+		return k
 	}
-	if len(list) == 0 {
-		panic("no skins")
+	pk := skinpack.Get(id)
+	if pk == nil {
+		return nil
 	}
-	settings.SetSkins(ids)
+	k := &skin{id: pk.ID, pack: pk, light: packPal(pk, pk.Light), dark: packPal(pk, pk.Dark), accent: pk.Accent}
+	c.byID[id] = k
+	return k
+}
+
+// remake has the skins made again of the packs there are now, and tells
+// the settings their ids.
+func (c *skinCache) remake() {
+	c.mu.Lock()
+	clear(c.byID)
+	c.mu.Unlock()
+	settings.SetSkins(skinpack.IDs())
+}
+
+// allSkins are the looks to pick, the built-in ones first, then the
+// registered ones; the first is the default.
+func allSkins() []*skin {
+	ids := skinpack.IDs()
+	list := make([]*skin, 0, len(ids))
+	for _, id := range ids {
+		if k := skinsMade.get(id); k != nil {
+			list = append(list, k)
+		}
+	}
 	return list
 }
 
@@ -87,11 +106,12 @@ var skinsUI atomic.Pointer[UI]
 func skinsChanged() {
 	u := skinsUI.Load()
 	if u == nil || u.win == nil {
-		skins = makeSkins()
+		// Before the interface, or while 轻量模式 has let it go.
+		skinsMade.remake()
 		return
 	}
 	u.win.Update(func() {
-		skins = makeSkins()
+		skinsMade.remake()
 		u.settingsRedraw()
 	})
 }

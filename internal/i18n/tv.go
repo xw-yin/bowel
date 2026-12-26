@@ -4,14 +4,7 @@ package i18n
 // tvreceive_settings.go, ui_tv.go): most are the Flutter app's, which had
 // it first, with its {0} as the desktop's %s.
 
-func init() {
-	for k, v := range jaTV {
-		jaTable[k] = v
-	}
-	for k, v := range hantTV {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaTV, hantTV) }
 
 var jaTV = map[string]string{
 	"这个地址已失效，请在设备上重新打开。": "このアドレスは無効になりました。デバイスでもう一度開いてください。",

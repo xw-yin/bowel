@@ -1,0 +1,2 @@
+"NSCameraUsageDescription" = "用摄像头扫描订阅或节点的二维码，只在你点扫码时使用。";
+"NSLocalNetworkUsageDescription" = "找到同一网络里的 Bowel，互相发送配置。";

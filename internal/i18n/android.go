@@ -4,14 +4,7 @@ package i18n
 // Android (ui_vpn_android.go, vpn_status.go): the Flutter app's, which had
 // them first.
 
-func init() {
-	for k, v := range jaAndroid {
-		jaTable[k] = v
-	}
-	for k, v := range hantAndroid {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaAndroid, hantAndroid) }
 
 var jaAndroid = map[string]string{
 	"没有认证，还没共享：在设置 › 入站 › 认证里加一个用户名:密码": "認証がないため、まだ共有していません：設定 › インバウンド › 認証 で ユーザー名:パスワード を追加してください",

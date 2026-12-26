@@ -188,11 +188,12 @@ resources/
 ├── darwin-amd64/bin/server         macOS on Intel
 ├── linux-amd64/bin/server          Linux on x86-64
 ├── linux-arm64/bin/server          Linux on ARM64
-└── windows-amd64/bin/server.exe    Windows on x86-64
+├── windows-amd64/bin/server.exe    Windows on x86-64
+└── ios/ja.lproj/InfoPlist.strings  iOS: its permission texts in Japanese
 ```
 
 They are named like the targets of `-platform`: a system, `darwin`,
-`linux` or `windows`, for all of its apps, or a system and an
+`linux`, `windows` or `ios`, for all of its apps, or a system and an
 architecture, as in `darwin-arm64` or `windows-amd64`, for one. An app
 ships the platform directories of its target merged with the other
 resources, so the Linux x86-64 app above has `data/seed.db` and its own

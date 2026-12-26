@@ -250,6 +250,20 @@ rules:
 	}
 }
 
+// TestProbeReachesConfigNodes: the probe can go out by the nodes a config
+// lists itself, by the names its groups use, whether its routing is the
+// only one or stands below bowel's. It still starts on DIRECT.
+func TestProbeReachesConfigNodes(t *testing.T) {
+	im := mustParse(t, issue33)
+	for name, in := range map[string]Input{"alone": {Imported: im}, "below": {Below: im}} {
+		in.Providers = []ProviderRef{{ID: "abc", Path: "/x"}}
+		g := groupNamed(t, buildImported(t, in), ProbeGroup)
+		if got := stringsOf(g["proxies"]); !slices.Equal(got, []string{"DIRECT", "JP-01", "JP-02"}) {
+			t.Errorf("%s: the probe's nodes = %v", name, got)
+		}
+	}
+}
+
 // TestImportedIncludeAll: only the source's own nodes and providers, not
 // Moho's providers or the developer networks' outbounds.
 func TestImportedIncludeAll(t *testing.T) {
@@ -323,7 +337,7 @@ func TestImportedTheCoreAccepts(t *testing.T) {
 	if err := os.WriteFile(sub, []byte(issue33), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	in := Input{Imported: mustParse(t, issue33), Providers: []ProviderRef{{ID: "abc", Path: sub}}, Routes: routes.Template(), MixedPort: 17899, Mode: "rule", LogLevel: "info", TestURL: "http://t", ProbePort: 17900}
+	in := Input{Imported: mustParse(t, issue33), Providers: []ProviderRef{{ID: "abc", Path: sub}}, Routes: routes.Template(), MixedPort: mustFree(t), Mode: "rule", LogLevel: "info", TestURL: "http://t", ProbePort: mustFree(t)}
 	b, err := BuildConfig(in)
 	if err != nil {
 		t.Fatal(err)
@@ -413,7 +427,7 @@ func TestImportedIssue101(t *testing.T) {
 	if hosts := im.RemoteHosts([]string{"Private", "ChinaIP"}); !slices.Equal(hosts, []string{"github.com"}) {
 		t.Errorf("hosts = %v", hosts)
 	}
-	cfg := buildImported(t, Input{Imported: im, Routes: routes.Template(), MixedPort: 17899, Mode: "rule", LogLevel: "info", TestURL: "http://t", ProbePort: 17900})
+	cfg := buildImported(t, Input{Imported: im, Routes: routes.Template(), MixedPort: mustFree(t), Mode: "rule", LogLevel: "info", TestURL: "http://t", ProbePort: mustFree(t)})
 	// With no node to include, a group falls back as the config says, or
 	// as the core would have made it.
 	if g := groupNamed(t, cfg, "香港策略"); !slices.Equal(stringsOf(g["proxies"]), []string{"REJECT"}) || g["include-all"] != nil {
@@ -426,7 +440,7 @@ func TestImportedIssue101(t *testing.T) {
 	bin, geo := bundledMihomo(t)
 	bin, _ = filepath.Abs(bin)
 	dir := coreDir(t, geo)
-	b, err := BuildConfig(Input{Imported: im, Routes: routes.Template(), MixedPort: 17899, Mode: "rule", LogLevel: "info", TestURL: "http://t", ProbePort: 17900})
+	b, err := BuildConfig(Input{Imported: im, Routes: routes.Template(), MixedPort: mustFree(t), Mode: "rule", LogLevel: "info", TestURL: "http://t", ProbePort: mustFree(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -514,7 +528,7 @@ func TestImportedNestedRuleSets(t *testing.T) {
 	bin, _ = filepath.Abs(bin)
 	for name, src := range map[string]string{"issue479": issue479, "nested": nestedSets} {
 		dir := coreDir(t, geo)
-		b, err := BuildConfig(Input{Imported: mustParse(t, src), Routes: routes.Template(), MixedPort: 17899, Mode: "rule", LogLevel: "info", TestURL: "http://t", ProbePort: 17900})
+		b, err := BuildConfig(Input{Imported: mustParse(t, src), Routes: routes.Template(), MixedPort: mustFree(t), Mode: "rule", LogLevel: "info", TestURL: "http://t", ProbePort: mustFree(t)})
 		if err != nil {
 			t.Fatal(err)
 		}

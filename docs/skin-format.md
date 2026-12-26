@@ -1,6 +1,6 @@
 # Skin packs
 
-A skin is data, not code. Each skin is a folder, `skins/<id>/`, holding one `skin.json` and the images it names. The app, on the desktop, Android and iOS, reads the file and draws it with a small vocabulary of shapes. It ships a few packs built in (`go:embed`). The rest are downloaded from the gallery and can be installed and removed in the app, with no app release.
+A skin is data, not code. Each skin is a folder, `skins/<id>/`, holding one `skin.json` and the images it names. The app, on the desktop, Android and iOS, reads the file and draws it with a small vocabulary of shapes. It ships one pack built in, `paper` (`go:embed`). The rest are downloaded from the gallery and can be installed and removed in the app, with no app release.
 
 This page is the contract. The renderer, the checker and the gallery all follow it, and anyone writing a skin, an agent or a person, needs nothing else. `skins/christmas/skin.json` is the reference: it uses nearly every feature. `skins/paper/skin.json` is the smallest real pack.
 
@@ -405,8 +405,11 @@ The words on them keep the palette's colors: `onAccent` on a primary button, `in
 
 - **Source:** this repository's `skins/`. Contributions are pull requests. CI runs `check`, renders light and dark previews of each surface, and puts them in the PR.
 - **Publishing:** on merge to `main`, CI builds `skins/index.json` (id, version, minApp, names, notes, tags, preview URLs, each file's sha256) and the packs as zips. It signs the index with the release key and publishes both to `bowel.dev/skins/`. The site's gallery page is built from the same index.
-- **In the app:** Settings → 皮肤 lists the built-in packs and the installed ones, and opens a gallery that shows the index's previews. 下载 fetches the zip, checks its hash against the signed index, runs the same checks as `check`, and unpacks it into `<config>/skins/<id>/`. Installed packs can be updated (a newer `version`) and removed. A pack whose `minApp` is newer than the app is shown, but can't be installed.
-- **Built in:** `paper`, and a few others the app always has, so the first run and offline use work. The selected skin, if it is removed or fails to load, falls back to `paper`.
+- **In the app:** Settings → 外观 → 皮肤 has two lists of cards. 皮肤库 is the index with its thumbnails: a press on a card downloads the skin, and the next press puts it on. 我的皮肤 is what is on the device, to put on, update (a newer `version`) or delete; it needs no network, and the page opens on it once there is more than `paper`. A download fetches the zip, checks its hash against the signed index, runs the same checks as `check`, and unpacks it into `<config>/skins/<id>/`. A pack whose `minApp` is newer than the app is shown, but can't be downloaded. A TV has both lists in one row. iOS leaves out the packs named after others' works (`skinsNotOnIOS`), which the App Store doesn't take.
+- **Thumbnails:** `thumb-<light|dark>-<zh|zh-Hant|en|ja>.png`, 512×320, are the covers for the app's list, about 75 KB each. The site shows the full-size covers.
+- **The user's own:** `bowel skin use <dir>` (or an agent's `use_skin`) runs the same checks and copies the pack into `<config>/my-skins/<id>/`. It has no signature and needs none: the user put it there, and a pack is data. Its id may not be a built-in's or an installed pack's, a gallery download never replaces it, and the gallery offers it no updates. `<config>/my-skins/before.json` is the look `bowel skin back` returns to.
+- **Submitting:** `bowel skin submit <id|dir>` (`internal/skinsubmit`) makes the pull request through the user's `gh` and GitHub's API, on a `skin/<id>` branch of their fork, touching only `skins/<id>/`. The user confirms each one, whatever the policy for agents. The gallery asks more than `check` does: an author, a license, names and notes in `zh` and `en`, a tag, and a `version` higher than the published one.
+- **Built in:** `paper`, so the first run and offline use work. The selected skin, if it is removed or fails to load, falls back to `paper`. The packs that were built in up to 0.5.11 stay with whoever wears one (`skin_former.go`); a configuration imported from another device brings its skin from the gallery.
 - **Mobile:** the same index and zips. The phone reads the same `skin.json`.
 
 ## Open questions (Flutter)

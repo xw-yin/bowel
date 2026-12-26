@@ -101,6 +101,7 @@ type homeUI struct {
 	// has come in, 0 to 1 (slideIn).
 	listIn float32
 	hist   *ui.Signal[[]Tick] // the last 90 seconds
+	plain  *ui.Signal[bool]   // a large window keeps the small one's board
 	// focus is the group 总控's right side shows alone, "" for all of
 	// them (ui_control.go).
 	focus *ui.Signal[string]
@@ -122,6 +123,7 @@ func newHomeUI() homeUI {
 		targetsOpen: ui.NewSignal(false), targetsNew: ui.NewSignal(""), targetsErr: ui.NewSignal(""),
 		bwOpen: ui.NewSignal(false), devOpen: ui.NewSignal(false),
 		paused: ui.NewSignalFunc[[]Event](nil, nil),
+		plain:  ui.NewSignal(false),
 		hist:   ui.NewSignalFunc[[]Tick](nil, nil),
 		focus:  ui.NewSignal(""), evAll: ui.NewSignal(0),
 		colScroll: ui.NewScrollState(), colY: ui.NewSignal[float32](0),
@@ -467,6 +469,8 @@ type boardLayout struct {
 	// are 总控's (ui_control.go), the desktop's.
 	ids     [nCells]string
 	control bool
+	// wide: 总控 as a large window has it (ui_wide.go).
+	wide bool
 }
 
 // layBoard lays the board out at w×hh with cell x open ("" for none); in
@@ -474,7 +478,11 @@ type boardLayout struct {
 // the page's size, the others staying as they are under it.
 func (u *UI) layBoard(w, hh float32, x string, colY float32) boardLayout {
 	if u.hasRoutesTab() {
-		return layControl(w, hh, x, colY, u.shownSettings().LargeText)
+		l := layControl(w, hh, x, colY, u.shownSettings().LargeText)
+		if u.wideBoard(w, hh) {
+			l.layWide(len(u.snap.Get().Routes), x, u.shownSettings().LargeText)
+		}
+		return l
 	}
 	l := boardLayout{w: w, h: hh, contentH: hh, short: hh < shortBoard}
 	for i, cl := range cells {
@@ -532,6 +540,12 @@ func (u *UI) homePage(p *pal) {
 			return
 		}
 		if l := h.layout(); !slices.Contains(l.ids[:], x) || l.control && !controlOpens(x) {
+			c.Post(h.fold)
+		}
+	})
+	// Opened in a small window that was then made large, where it is whole.
+	ui.Watch(func() bool { return wideWhole(h.x.Get()) && h.board != nil && h.board.Get().wide }, func(whole, _ bool) {
+		if whole {
 			c.Post(h.fold)
 		}
 	})
@@ -664,6 +678,8 @@ func (u *UI) cell(p *pal, i int, id string, lay *ui.Memo[boardLayout]) {
 		switch x := h.x.Get(); {
 		case x == id:
 			return "expanded"
+		case lay.Get().wide && lay.Get().stays(i): // the open one took none of its room
+			return "normal"
 		case x != "" && (!lay.Get().column || lay.Get().control): // in the column, the open one covers the others
 			return "compact"
 		}
@@ -685,8 +701,12 @@ func (u *UI) cell(p *pal, i int, id string, lay *ui.Memo[boardLayout]) {
 		}),
 		ui.Animate(&ui.Transition{Animation: motion, Colors: true, Position: true, Size: true})).
 		FocusRingOffset(-3) // inside: the board clips what goes past a cell, and Tab's ring on a cell showed nowhere
+	// All it has is in sight already, in a large window: nothing to open.
+	whole := func() bool { l := lay.Get(); return l.wide && wideWhole(id) && l.stays(i) }
+	e.Style(style.When(whole, style.Hover(style.Background(paper)), style.Cursor(style.CursorDefault)))
 	e.OnClick(func() {
 		switch {
+		case ui.Untrack(whole):
 		case h.x.Peek() != id:
 			u.openCell(id)
 		case id != "routes":
@@ -1468,7 +1488,7 @@ func (u *UI) heroCompact(p *pal, v string) {
 			val = i18n.T("直接连接", "Direct")
 		case len(s.Nodes) == 0:
 			val = i18n.T("还没有节点", "No nodes yet")
-		case rid != routes.Default:
+		case rid != routes.Default || u.route(rid).Ends != "":
 			val = u.exitWord(u.route(rid))
 		}
 		return heroCompactState{val: val, flag: flag, hasFlag: hasFlag, busy: u.pending("node:" + rid)}
@@ -1678,7 +1698,7 @@ func (u *UI) heroChoices() []RouteView {
 	var def, rest []RouteView
 	for _, r := range s.Routes {
 		switch {
-		case r.Direct && (!routes.ChoosesExit(r.ID) || s.Imported != nil):
+		case r.Direct && (!routes.ChoosesExit(r.ID) || s.byConfig(r.ID)):
 			// 直连, 拦截: nothing to watch or change
 		case r.ID == routes.Default:
 			def = append(def, r)
@@ -1780,10 +1800,16 @@ func stabilityBars(p *pal, hist []int, w, h float32) ui.Element {
 
 // stabilityDots is a node's recent tests as dots, oldest first, each in
 // its delay's color, a failure in the signal's; none tested, nothing.
+const stabilityDot, stabilityGap = 5, 3
+
+// stabilityDotsW is how wide stabilityDots draws hist.
+func stabilityDotsW(hist []int) float32 {
+	return float32(max(len(hist), 1))*(stabilityDot+stabilityGap) - stabilityGap
+}
+
 func stabilityDots(p *pal, hist []int) ui.Element {
-	const d, gap = 5, 3
-	n := len(hist)
-	return ui.Box().Style(style.Width(float32(max(n, 1))*(d+gap)-gap), style.Height(d), style.NoShrink(true)).AccessHidden(true).Draw(func(pt *ui.Painter, r ui.Rect) {
+	const d, gap = stabilityDot, stabilityGap
+	return ui.Box().Style(style.Width(stabilityDotsW(hist)), style.Height(d), style.NoShrink(true)).AccessHidden(true).Draw(func(pt *ui.Painter, r ui.Rect) {
 		for i, ms := range hist {
 			col := p.signal
 			if ms > 0 {
@@ -1873,7 +1899,7 @@ type pickList struct {
 // match. A row holds all it shows, so that it is made again only as that
 // changes; the head holds nothing, and stays.
 type pickRow struct {
-	kind string // "head", "cols", "heading", "node" or "empty"
+	kind string // "head", "cols", "heading", "node" or "empty"; an entry's "auto" and "autos"
 	text string // a heading's
 
 	n     NodeView
@@ -1887,6 +1913,9 @@ type pickRow struct {
 	showPlace bool
 	more      string
 	from      string // its provider's name, when there are several
+	// words: a node with no test says so rather than "—", and one without
+	// UDP says that (a composite node's entry, ui_composite_entry.go).
+	words bool
 
 	// The list's, which every row lays out by.
 	byOrder, downloads, picking, except, fixed bool
@@ -1898,7 +1927,7 @@ type pickRow struct {
 
 func pickKey(r pickRow) string {
 	switch r.kind {
-	case "node":
+	case "node", "auto":
 		return r.n.Name
 	case "heading":
 		return "\x01" + r.text
@@ -1948,7 +1977,7 @@ func (u *UI) goneNodes(q routes.Policy) []string {
 func (u *UI) nodePicker(p *pal, rid string, w float32, lead func(), seePage string) {
 	h := &u.home
 	phone := u.shell == "phone"
-	ui.DynamicOn(func() bool { return u.snap.Get().Imported != nil }, func(imported bool) {
+	ui.DynamicOn(func() bool { return u.snap.Get().byConfig(rid) }, func(imported bool) {
 		if imported {
 			u.groupPicker(p, u.snap.Peek().route(rid))
 			return
@@ -2304,11 +2333,19 @@ func (u *UI) pickNotes(p *pal, rid string) {
 // ordered by is in ink, with an arrow: up for a name, A to Z, down for a
 // delay, fastest first. A phone has a head of its own (phonePickHead).
 func (u *UI) pickCols(p *pal, it pickRow) {
-	h := &u.home
 	// The head's background, the detail's sheet, hides the rows it pins over.
-	tableHeadRule(ui.Row().Key("\x00cols").Style(style.Gap(nodeGap), style.Padding(7, nodeX(), 5, nodeX()), style.Align(style.Center), style.Background(p.sheet)), p).Children(func() {
+	ground := p.sheet
+	if ui.Untrack(func() bool { return u.onPage("home") }) && u.home.layout().wide { // under 当前出口, on the board
+		ground = p.paper
+	}
+	pickColsOn(p, it, ground, u.home.setNodeSort)
+}
+
+// pickColsOn is pickCols on ground, a press on a name calling sortBy.
+func pickColsOn(p *pal, it pickRow, ground style.Color, sortBy func(key string)) {
+	tableHeadRule(ui.Row().Key("\x00cols").Style(style.Gap(nodeGap), style.Padding(7, nodeX(), 5, nodeX()), style.Align(style.Center), style.Background(ground)), p).Children(func() {
 		columnHead := func(key, s, tip string, start bool) {
-			b := tableSortHead(p, "sort"+key, s, it.sortBy == key, start, start, !start, func() { h.setNodeSort(key) }).Style(style.NoShrink(true))
+			b := tableSortHead(p, "sort"+key, s, it.sortBy == key, start, start, !start, func() { sortBy(key) }).Style(style.NoShrink(true))
 			if !start {
 				b.Style(style.Width(nodeColW))
 			}
@@ -2349,18 +2386,7 @@ func (u *UI) pickNode(p *pal, rid string, it pickRow, seePage string, phone bool
 	}
 	ordered := it.place > 0
 	ink := p.ink
-	row := ui.ButtonBase().Key(n.Name).Style(style.Padding(8, nodeX()), style.Gap(nodeGap), style.Direction(style.Horizontal), style.Align(style.Center), style.BorderColor(p.hair2), ruleB(p))
-	// The current node is marked quietly: a faint wash, not an inverted row
-	// that outshines the whole sheet. On a desktop a row is a block in from
-	// the sheet's edges, with no line under it.
-	if !phone {
-		in := float32(space3)
-		if it.byOrder {
-			in = space1 // the handle stands before its place
-		}
-		row.Style(style.Margin(0, space3, 0, in), style.Padding(8, nodeX()-space3, 8, nodeX()-in), style.Radius(p.r(radiusInner)), style.BorderWidth(0))
-	}
-	tableRowFill(row, p, it.on)
+	row := pickRowBtn(p, n.Name, it.on, it.byOrder, phone)
 	row.OnClick(func() {
 		switch {
 		case it.picking:
@@ -2455,6 +2481,23 @@ func (u *UI) pickNode(p *pal, rid string, it pickRow, seePage string, phone bool
 	})
 }
 
+// pickRowBtn is a row of the node picker as a button, key its key: on is
+// whether it is the current one, grip whether a handle leads it.
+func pickRowBtn(p *pal, key string, on, grip, phone bool) ui.Element {
+	row := ui.ButtonBase().Key(key).Style(style.Padding(8, nodeX()), style.Gap(nodeGap), style.Direction(style.Horizontal), style.Align(style.Center), style.BorderColor(p.hair2), ruleB(p))
+	// The current node is marked quietly: a faint wash, not an inverted row
+	// that outshines the whole sheet. On a desktop a row is a block in from
+	// the sheet's edges, with no line under it.
+	if !phone {
+		in := float32(space3)
+		if grip {
+			in = space1 // the handle stands before its place
+		}
+		row.Style(style.Margin(0, space3, 0, in), style.Padding(8, nodeX()-space3, 8, nodeX()-in), style.Radius(p.r(radiusInner)), style.BorderWidth(0))
+	}
+	return tableRowFill(row, p, on)
+}
+
 // goneWord says why a row's node can't be used: it is no longer listed.
 func goneWord(it pickRow) string {
 	if it.picked && it.except {
@@ -2490,11 +2533,18 @@ func pickCells(p *pal, it pickRow) {
 				locTag(p, n.Where.Source)
 			}
 			ui.Text(it.more).Style(style.FontSize(textLabel), style.TextColor(sub), style.MaxLines(1), style.Ellipsis("…"), style.Shrink(1), style.MinWidth(0))
+			if it.words && !n.UDP {
+				ui.Text(noUDPWord()).Style(style.FontSize(textLabel), style.TextColor(p.warn), style.NoWrap(true), style.NoShrink(true))
+			}
 		})
 	})
 	// Ping, with the recent tests as dots under it: one column, not
 	// two, so the name keeps the room.
-	ui.Column().Style(style.Width(nodeColW), style.NoShrink(true), style.Gap(4), style.Align(style.End)).Children(func() {
+	dots := float32(nodeColW)
+	if !it.testing { // as many as there are, clear of the line before them
+		dots = max(dots, stabilityDotsW(n.History))
+	}
+	ui.Column().Style(style.Width(dots), style.NoShrink(true), style.Gap(4), style.Align(style.End)).Children(func() {
 		ui.Text(fmtMs(n.Ping, n.Ping > 0)).Style(style.FontSize(textMeta), style.FontFeatures("tnum"), style.Width(nodeColW), style.NoWrap(true), style.TextAlign(style.End), style.TextColor(delayColor(p, n.Ping, n.Ping > 0)))
 		if it.testing {
 			ui.Box().Style(style.Width(36), style.Height(5), style.Radius(p.r(radiusPill)), style.Background(sub.Alpha(.2)))
@@ -2504,6 +2554,8 @@ func pickCells(p *pal, it pickRow) {
 	})
 	if p.timedOut(n.Delay, n.Tested) {
 		ui.Row().Style(style.Width(nodeColW), style.NoShrink(true), style.Justify(style.End), style.Align(style.Center)).Children(func() { failTag(p, fmtDelay(n), 11) })
+	} else if it.words && !n.Tested {
+		ui.Text(untestedWord()).Style(style.FontSize(textLabel), style.Width(nodeColW), style.NoShrink(true), style.NoWrap(true), style.TextAlign(style.End), style.TextColor(p.mute))
 	} else {
 		ui.Text(fmtDelay(n)).Style(style.FontSize(textMeta), style.FontFeatures("tnum"), style.Width(nodeColW), style.NoShrink(true), style.NoWrap(true), style.TextAlign(style.End), style.TextColor(delayColor(p, n.Delay, n.Tested)))
 	}
@@ -3109,10 +3161,10 @@ func (u *UI) routeRows(p *pal, w, h float32, short, phone bool) []routeRowItem {
 	for i, r := range shown {
 		rid := r.ID
 		it := routeRowItem{kind: "route", rid: rid, name: r.Name, nameW: nameW, cut: widths[i] > nameW,
-			opens:  !r.Direct || routes.ChoosesExit(rid) && s.Imported == nil,
+			opens:  !r.Direct || routes.ChoosesExit(rid) && !s.byConfig(rid),
 			policy: u.policyShort(r), dim: !u.inMode(rid), locked: r.Locked, anyLocked: anyLocked, busy: u.pending("node:" + rid)}
 		it.exit, it.delay = i18n.T("直接连接", "Direct"), i18n.T("国内 · 局域网", "Domestic · LAN")
-		if r.Reject {
+		if r.Reject || r.Ends != "" {
 			it.exit, it.delay = noNodeWord(r), ""
 		}
 		n, ok := u.node(r.Node)
@@ -3120,7 +3172,7 @@ func (u *UI) routeRows(p *pal, w, h float32, short, phone bool) []routeRowItem {
 			it.node, it.hasNode = n.On(rid), true
 			it.exit, it.delay = it.node.Display, fmtDelay(it.node)
 			it.delayShared = it.node.Tested && !p.timedOut(it.node.Delay, it.node.Tested)
-		} else if r.Direct && routes.ChoosesExit(rid) && s.Imported == nil {
+		} else if r.Direct && routes.ChoosesExit(rid) && !s.byConfig(rid) {
 			it.delay = "—" // direct by choice, whatever it holds
 		} else if !r.Direct && r.Locked {
 			it.exit, it.delay = u.exitWord(r), "" // refused, where another group goes direct
@@ -3494,11 +3546,17 @@ func (u *UI) appsTable(p *pal, apps func() []AppRate) {
 }
 
 func (u *UI) appsExpanded(p *pal) {
-	u.detailHead(p, "apps", connsWord(), func() { detailTitle(p, i18n.T("应用与实时事件", "Apps and live events")) }, func() {
+	u.detailHead(p, "apps", connsWord(), func() {
+		title := i18n.T("应用与实时事件", "Apps and live events")
+		if !namesApps() {
+			title = i18n.T("网站与实时事件", "Sites and live events")
+		}
+		detailTitle(p, title)
+	}, func() {
 		btn(p, i18n.T("在活动中查看 →", "View in Activity →")).OnClick(func() { u.act.showAllConns(); u.page.Set("activity") })
 	})
 	ui.ScrollView().Key("apps-x").Style(style.Grow(1), style.Padding(14, paneX, 18, paneX)).Children(func() {
-		kicker(p, i18n.T("谁在用", "Who's using it"))
+		kicker(p, usingWord())
 		u.appsTable(p, func() []AppRate { return u.tick.Get().Apps })
 		ui.Show(func() bool { return len(u.tick.Get().Apps) == 0 }, func() {
 			ui.Text(i18n.T("现在没有经过 Bowel 的连接", "No connections through Bowel right now")).Style(style.FontSize(textBody), style.TextColor(p.mute), style.Padding(20, 0))

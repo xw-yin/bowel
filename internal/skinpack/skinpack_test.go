@@ -3,9 +3,51 @@ package skinpack
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
+
+// TestBuiltinsAreReadWhenAsked: setting and listing the built-in packs reads
+// none; asking for one reads that one, once.
+func TestBuiltinsAreReadWhenAsked(t *testing.T) {
+	regMu.Lock()
+	was := builtins
+	regMu.Unlock()
+	defer func() {
+		regMu.Lock()
+		builtins = was
+		regMu.Unlock()
+	}()
+	fsys := fstest.MapFS{}
+	for _, id := range []string{"paper", "neon"} {
+		b, err := os.ReadFile("../../skins/" + id + "/skin.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		fsys[id+"/skin.json"] = &fstest.MapFile{Data: b}
+	}
+	SetBuiltin(fsys, []string{"paper", "neon", "gone"})
+	if want := []string{"paper", "neon", "gone"}; !slices.Equal(IDs(), want) || !slices.Equal(Builtin(), want) {
+		t.Errorf("ids %v and %v, want %v", IDs(), Builtin(), want)
+	}
+	delete(fsys, "paper/skin.json") // not read yet: it is missing now
+	if Get("paper") != nil {
+		t.Error("paper was read before anything asked for it")
+	}
+	neon := Get("neon")
+	if neon == nil || !neon.Builtin || neon.ID != "neon" {
+		t.Fatalf("neon is %+v", neon)
+	}
+	delete(fsys, "neon/skin.json")
+	if Get("neon") != neon {
+		t.Error("neon was read again")
+	}
+	if all := All(); len(all) != 1 || all[0] != neon {
+		t.Errorf("all are %d packs, want the one that can be read", len(all))
+	}
+}
 
 // TestRepoPacks: every pack in the repository loads and passes its checks.
 func TestRepoPacks(t *testing.T) {

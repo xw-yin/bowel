@@ -372,6 +372,24 @@ func udpEcho(t *testing.T) *net.UDPAddr {
 // comes back within wait, or "".
 func udpThrough(t *testing.T, port int, to *net.UDPAddr, msg string, wait time.Duration) string {
 	t.Helper()
+	addr := append([]byte{1}, to.IP.To4()...)
+	if to.IP.To4() == nil {
+		addr = append([]byte{4}, to.IP.To16()...)
+	}
+	return udpSocks(t, port, binary.BigEndian.AppendUint16(addr, uint16(to.Port)), msg, wait)
+}
+
+// udpToName is udpThrough to a domain, which the core is given by name.
+func udpToName(t *testing.T, port int, name string, toPort int, msg string, wait time.Duration) string {
+	t.Helper()
+	addr := append([]byte{3, byte(len(name))}, name...)
+	return udpSocks(t, port, binary.BigEndian.AppendUint16(addr, uint16(toPort)), msg, wait)
+}
+
+// udpSocks sends msg by the core's SOCKS5 UDP to addr, an address as
+// SOCKS5 writes it, and returns what comes back within wait, or "".
+func udpSocks(t *testing.T, port int, addr []byte, msg string, wait time.Duration) string {
+	t.Helper()
 	ctl, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 	if err != nil {
 		t.Fatal(err)
@@ -407,8 +425,7 @@ func udpThrough(t *testing.T, port int, to *net.UDPAddr, msg string, wait time.D
 		t.Fatal(err)
 	}
 	defer pc.Close()
-	pkt := append([]byte{0, 0, 0, 1}, to.IP.To4()...)
-	pkt = binary.BigEndian.AppendUint16(pkt, uint16(to.Port))
+	pkt := append([]byte{0, 0, 0}, addr...)
 	if _, err := pc.Write(append(pkt, msg...)); err != nil {
 		t.Fatal(err)
 	}

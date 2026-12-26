@@ -3,14 +3,7 @@ package i18n
 // The strings of the extra ports (core.ExtraPort), kept apart from the main
 // tables so that work on other parts merges cleanly.
 
-func init() {
-	for k, v := range jaExtraPorts {
-		jaTable[k] = v
-	}
-	for k, v := range hantExtraPorts {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaExtraPorts, hantExtraPorts) }
 
 var jaExtraPorts = map[string]string{
 	"端口 %d 没有写路由组":        "ポート %d にルートグループが指定されていません",

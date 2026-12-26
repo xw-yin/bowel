@@ -20,8 +20,8 @@ import (
 // is whole and reads, its own theme color included; a skin with one
 // palette keeps its appearance.
 func TestSkins(t *testing.T) {
-	ids := make([]string, len(skins))
-	for i, k := range skins {
+	ids := make([]string, len(allSkins()))
+	for i, k := range allSkins() {
 		ids[i] = k.id
 	}
 	if !slices.Equal(ids, settings.SkinIDs()) {
@@ -30,10 +30,10 @@ func TestSkins(t *testing.T) {
 	if !slices.Equal(builtinSkins, settings.BuiltinSkins) {
 		t.Fatalf("built-in packs %v, settings' built-in skins %v", builtinSkins, settings.BuiltinSkins)
 	}
-	if skins[0].id != settings.Defaults.Skin || skinByID("").id != settings.Defaults.Skin || skinByID("nope").id != settings.Defaults.Skin {
+	if allSkins()[0].id != settings.Defaults.Skin || skinByID("").id != settings.Defaults.Skin || skinByID("nope").id != settings.Defaults.Skin {
 		t.Error("the default skin is not the first, or an unknown one is not it")
 	}
-	for _, k := range skins {
+	for _, k := range allSkins() {
 		if !settings.ValidAccent(k.accent) {
 			t.Errorf("%s: theme color %q", k.id, k.accent)
 		}
@@ -90,7 +90,7 @@ func TestSkinPick(t *testing.T) {
 	u := fixtureUI()
 	u.editSnap(func(s *Snapshot) { s.Settings = settings.Defaults.Clone() })
 	u.set.section.Set("look") // the skins are under 外观
-	tt := ui.NewTesterWith(u.settingsView, 760, 1300, ui.TesterOptions{})
+	tt := ui.NewTesterWith(u.settingsView, 760, 3000, ui.TesterOptions{})
 	tt.Advance(time.Second)
 	if err := tt.Click("霓虹"); err != nil {
 		t.Fatalf("%v: %q", err, tt.Texts())
@@ -230,7 +230,7 @@ func TestSkinMotionSwitch(t *testing.T) {
 // faces, corners and texture is left alone by every skin that does not
 // ask for it, so they draw as they did.
 func TestSkinAbilitiesDefault(t *testing.T) {
-	for _, k := range skins {
+	for _, k := range allSkins() {
 		if k.id == "mrrobot" || k.id == "machine" || k.id == "samaritan" {
 			continue
 		}
@@ -958,7 +958,7 @@ func TestSkinShots(t *testing.T) {
 	if testing.Short() {
 		t.Skip()
 	}
-	for _, k := range skins {
+	for _, k := range allSkins() {
 		for _, dark := range []bool{false, true} {
 			if f := k.fixed(); f != "" && dark != (f == "dark") {
 				continue

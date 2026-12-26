@@ -56,10 +56,15 @@ type Snapshot struct {
 	Providers []ProviderView `json:"providers"`
 	// Imported is a provider's own routing, when it is used instead of the
 	// route groups.
-	Imported  *ImportedView `json:"imported,omitempty"`
+	Imported *ImportedView `json:"imported,omitempty"`
+	// Below is a provider's own routing used under bowel's: what no route
+	// group's rule matched goes by it (routes.Plan.Below).
+	Below     *ImportedView `json:"below,omitempty"`
 	RuleCount int           `json:"ruleCount"`
 	// RuleSets are the rule sets whose file is there, by service id.
 	RuleSets map[string]RuleSetView `json:"ruleSets,omitempty"`
+	// Packs are the installed service packs, by pack id.
+	Packs map[string]PackView `json:"packs,omitempty"`
 	// Pending lists actions being applied, for loading states:
 	// "entry:sys", "entry:tun", "mode", "node:<route>", "test:<route>",
 	// "provider:<id>", "providers", "retake", "add".
@@ -70,6 +75,8 @@ type Snapshot struct {
 	ConfigPath string            `json:"configPath"`
 	// OpenAtLogin: Moho is a login item.
 	OpenAtLogin bool `json:"openAtLogin"`
+	// ClashLinks is whether clash:// links open Bowel.
+	ClashLinks ClashLinksView `json:"clashLinks"`
 	// LoginNeedsAdmin: on Windows the program is marked to run as
 	// administrator, and Windows then skips it at login.
 	LoginNeedsAdmin bool `json:"loginNeedsAdmin,omitempty"`
@@ -308,6 +315,10 @@ type RouteView struct {
 	Node string `json:"node"`
 	// Group is the imported group this route is, "" for Moho's own.
 	Group string `json:"group,omitempty"`
+	// Ends is what that group is switched to in place of a node: "DIRECT",
+	// "REJECT", or "PASS", on to the rules after the one that led to it.
+	// "" when it has a node, or should have one and has none left.
+	Ends string `json:"ends,omitempty"`
 	// Share is the route's part of today's download, 0–1.
 	Share float64 `json:"share"`
 	// Locked is the exit lock: a node, or nothing. Refused says its
@@ -386,14 +397,19 @@ type NodeView struct {
 	// Entry is a composite node's entry as it is now, by what people read:
 	// the node a new connection goes out through. "" when not known.
 	Entry string `json:"entry,omitempty"`
+	// FromConfig says the node comes from the proxy-providers of its
+	// provider's own config, whose routing is in use. Only the core has read
+	// it: bowel doesn't know its server, can't take it out of use, and can't
+	// make a composite node of it.
+	FromConfig bool `json:"fromConfig,omitempty"`
 }
 
 // NodeTest is how a node did on a route's main target. Refused: the test
 // failed because the site answered and turned the node away, as the sites
 // that say so by their status do (routes.Expected), not because nothing
 // answered. Error is why a test that failed otherwise did, once that is
-// known: "dns", its server's name did not resolve; "tcp", it did, and the
-// node still did not answer.
+// known: "dns", the core could not resolve its server's name; "tcp", it
+// did, and the node still did not answer.
 type NodeTest struct {
 	Delay   int    `json:"delay"`
 	Tested  bool   `json:"tested"`
@@ -467,6 +483,9 @@ type ProviderView struct {
 	// NamesUnresolved: most of its nodes that failed did so because their
 	// servers' names did not resolve; its names may need its own DNS.
 	NamesUnresolved bool `json:"namesUnresolved,omitempty"`
+	// DNSSilent, with NamesUnresolved: most of them because the core's DNS
+	// servers gave no answer; it is those that need changing.
+	DNSSilent bool `json:"dnsSilent,omitempty"`
 }
 
 // ChainView is a composite node's two segments.
@@ -484,6 +503,7 @@ type ProviderRouting struct {
 	Groups int  `json:"groups,omitempty"`
 	Rules  int  `json:"rules,omitempty"`
 	InUse  bool `json:"inUse,omitempty"` // it is what routes traffic now
+	Below  bool `json:"below,omitempty"` // InUse, but under bowel's own rules and groups
 	// Remote is how many subscriptions of its own (proxy-providers) the
 	// config's groups take nodes from: the core downloads those, and only
 	// while the routing is in use.
@@ -494,6 +514,22 @@ type ProviderRouting struct {
 	// bowel has no local file Provider for; adding one by that name is all
 	// the problem takes.
 	NeedsFile string `json:"needsFile,omitempty"`
+}
+
+// config is the provider's own routing in use, alone (Imported) or under
+// bowel's (Below); nil for none.
+func (s Snapshot) config() *ImportedView {
+	if s.Imported != nil {
+		return s.Imported
+	}
+	return s.Below
+}
+
+// byConfig says whether route rid is a group of a provider's config, which
+// has no strategy of bowel's: every one while that config routes alone, and
+// the default one while it takes what bowel's rules leave.
+func (s Snapshot) byConfig(rid string) bool {
+	return s.Imported != nil || s.Below != nil && rid == routes.Default
 }
 
 // ImportedView is a provider's own routing, as it is now.
@@ -528,8 +564,11 @@ type GroupView struct {
 	// Exit is the node at the end of the chain (a NodeView name), "" for none.
 	Exit string `json:"exit,omitempty"`
 	// Selectable: the user chooses its member. In the other kinds the core does.
-	Selectable bool         `json:"selectable"`
-	Members    []MemberView `json:"members"`
+	Selectable bool `json:"selectable"`
+	// TestURL is what the user has it tested against, "" for what it is
+	// tested against by itself. The members' delays are then on it.
+	TestURL string       `json:"testUrl,omitempty"`
+	Members []MemberView `json:"members"`
 }
 
 // MemberView is what a group can point at: a node, a group or a built-in.
@@ -583,7 +622,7 @@ type RouteTick struct {
 }
 
 type AppRate struct {
-	App   string `json:"app"`
+	App   string `json:"app"`  // or its site, where no app is known (namesApps)
 	Host  string `json:"host"` // its busiest destination
 	Route string `json:"route"`
 	Down  int64  `json:"down"`
@@ -597,6 +636,8 @@ type Event struct {
 	Route  string    `json:"route"`
 	Node   string    `json:"node"` // display name, "" for direct
 	Failed bool      `json:"failed"`
+	// ExitUnknown is as Conn's.
+	ExitUnknown bool `json:"exitUnknown,omitempty"`
 }
 
 // ---- Activity ----
@@ -613,7 +654,11 @@ type Conn struct {
 	Payload string `json:"payload"`
 	Route   string `json:"route"` // route id, "" when unknown
 	// Node is the display name of the node, "" for direct.
-	Node     string    `json:"node"`
+	Node string `json:"node"`
+	// ExitUnknown says that Node is "" for want of knowing: the dial failed
+	// in a group, and the core doesn't say which node it tried.
+	ExitUnknown bool `json:"exitUnknown,omitempty"`
+
 	Chain    []string  `json:"chain"` // display names, outermost first
 	Down     int64     `json:"down"`
 	Up       int64     `json:"up"`
@@ -623,6 +668,9 @@ type Conn struct {
 	End      time.Time `json:"end,omitzero"`
 	Status   string    `json:"status"` // active, closed, failed, blocked
 	Error    string    `json:"error,omitempty"`
+	// Why is why a blocked one was refused (core.Why…): its Route is then
+	// the group it was refused for, and Rule that group's rule.
+	Why string `json:"why,omitempty"`
 	// Source is the client's address: this computer's own, or a device's
 	// on the LAN that goes through the gateway (DeviceView.IP).
 	Source string `json:"source,omitempty"`
@@ -633,4 +681,8 @@ type LogLine struct {
 	Time  time.Time `json:"time"`
 	Level string    `json:"level"` // debug, info, warning, error
 	Text  string    `json:"text"`
+	// Route and Why are whose connection a line says was refused, and why
+	// (core.Why…).
+	Route string `json:"route,omitempty"`
+	Why   string `json:"why,omitempty"`
 }

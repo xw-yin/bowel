@@ -85,7 +85,7 @@ func BenchmarkIdleSecond(b *testing.B) {
 // BenchmarkIdleSecondSkins is BenchmarkIdleSecond in each skin: what its
 // texture, painted over the window, adds.
 func BenchmarkIdleSecondSkins(b *testing.B) {
-	for _, k := range skins {
+	for _, k := range allSkins() {
 		b.Run(k.id, func(b *testing.B) {
 			var n int
 			u, tt := perfUI("home", "straight", &n)

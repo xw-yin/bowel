@@ -66,13 +66,15 @@ const (
 	faceDidot   = skinpack.FaceDidot
 )
 
+// skinByID is the skin of pack id, the default one when there is none.
 func skinByID(id string) *skin {
-	for i := range skins {
-		if skins[i].id == id {
-			return &skins[i]
-		}
+	if k := skinsMade.get(id); k != nil {
+		return k
 	}
-	return &skins[0]
+	if k := skinsMade.get(builtinSkins[0]); k != nil {
+		return k
+	}
+	panic("no skins")
 }
 
 // themeSkin is the skin the windows draw with, which each window's view

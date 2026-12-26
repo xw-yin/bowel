@@ -3,14 +3,7 @@ package i18n
 // The strings only the phone app's bridge (mobile/bridge) writes, kept apart
 // from the main tables so that work on other parts merges cleanly.
 
-func init() {
-	for k, v := range jaMobile {
-		jaTable[k] = v
-	}
-	for k, v := range hantMobile {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaMobile, hantMobile) }
 
 var jaMobile = map[string]string{
 	"文件太大，VPN 的内存放不下，请换精简版的地址": "ファイルが大きすぎて VPN のメモリに収まりません。軽量版の URL を使ってください",

@@ -265,26 +265,33 @@ func (a *App) relocateAfterChange() {
 
 // change is an approved action: it asks, runs do, and notes the outcome.
 func (a *App) change(ctx context.Context, s *mcp.Session, what words, detail string, do func() error) error {
-	if err := a.approve(ctx, s, what, detail); err != nil {
-		return err
-	}
-	err := do()
-	if err == nil {
+	ran, err := a.changeOnly(ctx, s, what, detail, do)
+	if ran && err == nil {
 		// The change may have moved a route onto a node whose place is only
 		// what its name says. Picking a node by hand measures it; a change
 		// made here, or a group that moved on its own, went without, and the
 		// map kept the name's guess.
 		go a.relocateAfterChange()
 	}
+	return err
+}
+
+// changeOnly is change without looking at the nodes again, for one that
+// can't move a route (a skin). ran says whether do was run.
+func (a *App) changeOnly(ctx context.Context, s *mcp.Session, what words, detail string, do func() error) (ran bool, err error) {
+	if err := a.approve(ctx, s, what, detail); err != nil {
+		return false, err
+	}
+	err = do()
 	if isLocal(s) { // the list is of what agents asked for
-		return err
+		return true, err
 	}
 	ch := agentChange{At: time.Now(), Client: s.Name(), What: what, Outcome: "applied"}
 	if err != nil {
 		ch.Outcome, ch.Error = "failed", err.Error()
 	}
 	a.noteAgentChange(ch)
-	return err
+	return true, err
 }
 
 // changeSettings is a change of the saved settings by edit: it is checked,
@@ -296,6 +303,7 @@ func (a *App) changeSettings(ctx context.Context, s *mcp.Session, what words, ed
 	if err := edit(&next); err != nil {
 		return nil, err
 	}
+	next.Tidy() // as updateSettings will: the diff the user approves is what is saved
 	if err := next.Validate(); err != nil {
 		return nil, err
 	}
@@ -328,15 +336,39 @@ func settingsMap(s settings.Settings) map[string]any {
 	return hideLinks(m).(map[string]any)
 }
 
-// settingsJSON is s as its JSON keys, with nothing hidden.
+// settingsJSON is s as its JSON keys, with nothing hidden. Every setting is
+// there: one that settings.json leaves out while it is empty is as empty as
+// its kind gets.
 func settingsJSON(s settings.Settings) map[string]any {
 	b, _ := json.Marshal(s)
 	m := map[string]any{}
 	_ = json.Unmarshal(b, &m)
+	for _, f := range reflect.VisibleFields(reflect.TypeFor[settings.Settings]()) {
+		k, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if _, ok := m[k]; ok || k == "" || k == "-" || !f.IsExported() {
+			continue
+		}
+		m[k] = emptyJSON(f.Type)
+	}
 	if m["mcpPolicy"] == "" {
 		m["mcpPolicy"] = "ask"
 	}
 	return m
+}
+
+// emptyJSON is the empty value of t as JSON reads it: a list or a map with
+// nothing in it rather than null, which doesn't say what goes there.
+func emptyJSON(t reflect.Type) any {
+	switch t.Kind() {
+	case reflect.Slice:
+		return []any{}
+	case reflect.Map:
+		return map[string]any{}
+	}
+	var v any
+	b, _ := json.Marshal(reflect.Zero(t).Interface())
+	_ = json.Unmarshal(b, &v)
+	return v
 }
 
 // linkLogin is the login a link has before its host, and linkKey the value
@@ -569,6 +601,7 @@ type mcpConn struct {
 	Conn
 	RouteName string `json:"routeName,omitempty"`
 	RuleName  string `json:"ruleName,omitempty"`
+	WhyName   string `json:"whyName,omitempty"`
 }
 
 type mcpRoute struct {
@@ -578,6 +611,9 @@ type mcpRoute struct {
 	Direct  bool   `json:"direct"`
 	// Reject: what this route gets is refused, not sent anywhere.
 	Reject bool `json:"reject,omitempty"`
+	// Ends is what the config group it is was switched to in place of a
+	// node: "DIRECT", "REJECT" or "PASS", on to the config's later rules.
+	Ends string `json:"ends,omitempty"`
 	// Auto: the route picks its fastest node by itself.
 	Auto bool `json:"auto,omitempty"`
 	// Node is the node it uses now (a node's name), "" for direct.
@@ -608,7 +644,8 @@ type mcpNode struct {
 	// Error is why a failed test failed, once known: "dns", the server's
 	// name did not resolve; "tcp", it resolved and the node still did not
 	// answer. Absent when untested, when the test passed or the site
-	// refused, and while the cause is being looked up.
+	// refused, while the cause is being looked up, and when it can't be:
+	// the settings give the nodes' names DNS servers of their own.
 	Error string `json:"error,omitempty"`
 	Where string `json:"where,omitempty"`
 }
@@ -625,7 +662,7 @@ type mcpSite struct {
 func (a *App) mcpRoutes(snap Snapshot) []mcpRoute {
 	out := make([]mcpRoute, 0, len(snap.Routes))
 	for _, r := range snap.Routes {
-		v := mcpRoute{ID: r.ID, Name: r.Name, Summary: r.Summary, Direct: r.Direct, Reject: r.Reject, Auto: r.Auto, Node: r.Node, UserRules: r.Mine, Locked: r.Locked, Refused: r.Refused, Unheld: r.Unheld}
+		v := mcpRoute{ID: r.ID, Name: r.Name, Summary: r.Summary, Direct: r.Direct, Reject: r.Reject, Ends: r.Ends, Auto: r.Auto, Node: r.Node, UserRules: r.Mine, Locked: r.Locked, Refused: r.Refused, Unheld: r.Unheld}
 		if r.Node != "" {
 			v.NodeLabel = a.display(r.Node)
 			v.Sites = mcpSites(snap, r)
@@ -811,7 +848,7 @@ func (a *App) mcpServer() *mcp.Server {
 			},
 			{
 				Name: "get_settings", Title: "Settings", ReadOnly: true,
-				Description: "All saved settings as settings.json has them (secrets hidden), the keys update_settings can change, and the choices of the keys that take one of a few values.",
+				Description: "All settings by their keys in settings.json, the empty ones too (secrets hidden), the keys update_settings can change, and the choices of the keys that take one of a few values.",
 				Run: func(ctx context.Context, s *mcp.Session, _ json.RawMessage) (any, error) {
 					st := a.settings.Get()
 					return map[string]any{"settings": settingsMap(st), "editable": editable(st), "choices": settingChoices()}, nil
@@ -819,26 +856,29 @@ func (a *App) mcpServer() *mcp.Server {
 			},
 			{
 				Name: "list_routes", Title: "Routes and nodes", ReadOnly: true,
-				Description: "The routes (kinds of traffic: default, ai, media, dev, direct) with the node each uses, and every node with its last delay and location. Every node can serve every proxied route. A route's sites are its test sites, the main one first, as the node it uses did on each: delayMs 0 is a failed test (a node's error then says why, once known: dns, its server's name did not resolve, which a provider's own DNS may fix; tcp, it resolved and the node did not answer), and refusedBySite says the site answered and turned that exit away rather than nothing answering (api.openai.com and api.anthropic.com do so for exits they don't serve), so another node may do where this one doesn't; an automatic route does not choose a node its main site refuses. When a provider's own config routes the traffic, `imported` has its groups, the routes are those groups that rules point at, and only select groups can change. Its unusedSettings are the parts of that config that act on traffic and are not used (dns, hosts, tun, listeners, ports and the like): Bowel's own settings do those.",
+				Description: "The routes (kinds of traffic: default, ai, media, dev, direct) with the node each uses, and every node with its last delay and location. Every node can serve every proxied route. A route's sites are its test sites, the main one first, as the node it uses did on each: delayMs 0 is a failed test (a node's error then says why, once known: dns, its server's name did not resolve, which a provider's own DNS may fix; tcp, it resolved and the node did not answer), and refusedBySite says the site answered and turned that exit away rather than nothing answering (api.openai.com and api.anthropic.com do so for exits they don't serve), so another node may do where this one doesn't; an automatic route does not choose a node its main site refuses. When a provider's config is used under the user's own rules, `below` has that config's groups: what no rule of Bowel's matches goes by its rules, and default stands for where those send the rest. When a provider's own config routes the traffic alone, `imported` has its groups, the routes are those groups that rules point at, and only select groups can change. Its unusedSettings are the parts of that config that act on traffic and are not used (dns, hosts, tun, listeners, ports and the like): Bowel's own settings do those.",
 				Run: func(ctx context.Context, s *mcp.Session, _ json.RawMessage) (any, error) {
 					snap := a.snapshot()
 					out := map[string]any{"routes": a.mcpRoutes(snap), "nodes": mcpNodes(snap, routes.Default)}
 					if snap.Imported != nil {
 						out["imported"] = mcpImported(snap.Imported)
 					}
+					if snap.Below != nil {
+						out["below"] = mcpImported(snap.Below)
+					}
 					return out, nil
 				},
 			},
 			{
 				Name: "list_rules", Title: "Your rules", ReadOnly: true,
-				Description: "The user's own rules: what each matches and its route. Also the imported rule sets. Every rule, the built-in ones too, applies in the order of the route group list (list_routes), from the top down: the first group with a rule that matches takes the connection, however specific a rule in a group below is. The developer networks come before every group, and a rule of the user's inside them before those.",
+				Description: "The user's own rules: what each matches and its route. Also the imported rule sets, and the service packs installed (servicePacks). Every rule, the built-in ones too, applies in the order of the route group list (list_routes), from the top down: the first group with a rule that matches takes the connection, however specific a rule in a group below is. The developer networks come before every group, and a rule of the user's inside them before those.",
 				Run: func(ctx context.Context, s *mcp.Session, _ json.RawMessage) (any, error) {
-					return map[string]any{"rules": mcpRules(a.settings.Get().Rules), "ruleSets": a.mcpRuleSets()}, nil
+					return map[string]any{"rules": mcpRules(a.settings.Get().Rules), "ruleSets": a.mcpRuleSets(), "servicePacks": a.mcpPacks()}, nil
 				},
 			},
 			{
 				Name: "explain", Title: "Where would it go", ReadOnly: true,
-				Description: "Where a connection to a host, URL or IP would go, and which rule decides. When GeoSite/GeoIP data or the default route decides, sure is false.",
+				Description: "Where a connection to a host, URL or IP would go, and which rule decides. GeoSite and GeoIP lists are looked in. When no rule takes it, so the default route would, or the address a name resolves to may decide, sure is false.",
 				Input:       obj(map[string]any{"target": str("A host, URL or IP, as api.openai.com; with a port after it where rules for ports should count (github.com:22, or :6881 for any host), and \"udp \" before it for UDP.")}, "target"),
 				Run: func(ctx context.Context, s *mcp.Session, raw json.RawMessage) (any, error) {
 					var p struct {
@@ -889,8 +929,10 @@ func (a *App) mcpServer() *mcp.Server {
 					} else if id != "" {
 						out["route"], out["rule"] = id, rule
 						out["note"] = fmt.Sprintf("A rule of addresses before %s looks the name up (resolve): if the address it gets is in that rule, that rule takes it; else route %s.", rule, id)
+					} else if a.belowNow() != nil {
+						out["note"] = "No rule of the user's takes it, as far as can be told: the rules of the provider's config used under them decide, which Bowel can't evaluate. Use list_connections to see which rule each connection matched."
 					} else {
-						out["note"] = "No user rule or built-in domain rule matches; GeoSite/GeoIP data decides, else the default route."
+						out["note"] = "No rule matches the host itself, so the default route usually takes it; a rule for an app, a port or the address the name resolves to can still decide."
 					}
 					return out, nil
 				},
@@ -905,7 +947,7 @@ func (a *App) mcpServer() *mcp.Server {
 			},
 			{
 				Name: "list_connections", Title: "Connections", ReadOnly: true,
-				Description: "Recent connections, newest first: app, host, route (its id and routeName), node, rule (ruleName as the window words it) and traffic. Filter by a part of the host or app.",
+				Description: "Recent connections, newest first: app, host, route (its id and routeName), node (empty when it went direct; with exitUnknown, a failed one whose group is known but not the node it tried), rule (ruleName as the window words it), traffic, and for a blocked one why it was refused: rule (a blocking rule), quic (its group blocks QUIC), udp (its group is locked and the node carries no UDP), off (locked, takeover is off), node (its group has no usable node), stun or device. Filter by a part of the host or app.",
 				Input: obj(map[string]any{
 					"filter": str("Only connections whose host or app contains this."),
 					"status": str("Only these: active, closed, failed or blocked (refused by a rule).", "active", "closed", "failed", "blocked"),
@@ -934,7 +976,7 @@ func (a *App) mcpServer() *mcp.Server {
 						if f != "" && !strings.Contains(strings.ToLower(c.Host), f) && !strings.Contains(strings.ToLower(c.App), f) && !strings.Contains(c.IP, f) {
 							continue
 						}
-						mc := mcpConn{Conn: c, RuleName: ruleWord(c, services)}
+						mc := mcpConn{Conn: c, RuleName: ruleWord(c, services), WhyName: whyWord(c.Why)}
 						if c.Route != "" {
 							mc.RouteName = routes.Title(a.route(c.Route))
 						}
@@ -1141,7 +1183,7 @@ func (a *App) mcpServer() *mcp.Server {
 			},
 			{
 				Name: "select_node", Title: "Choose a route's node",
-				Description: "Makes a proxied route use a node, or pick the fastest by itself (node \"auto\"). Nodes are named as list_routes gives them. Under an imported config, route is any select group by name and node one of its members.",
+				Description: "Makes a proxied route use a node, or pick the fastest by itself (node \"auto\"). Nodes are named as list_routes gives them. Under an imported config, alone or below the user's rules, route is also any of its select groups by name and node one of its members; default then takes the members of the config's own group for the rest.",
 				Input:       obj(map[string]any{"route": routeArg, "node": str("A node's name or label, or \"auto\".")}, "route", "node"),
 				Run: func(ctx context.Context, s *mcp.Session, raw json.RawMessage) (any, error) {
 					var p struct{ Route, Node string }
@@ -1152,6 +1194,14 @@ func (a *App) mcpServer() *mcp.Server {
 						return a.mcpSelectMember(ctx, s, p.Route, p.Node)
 					}
 					r, err := a.findRoute(p.Route)
+					if im := a.belowNow(); im != nil {
+						if err == nil && r.Below != "" { // the config's group for the rest
+							return a.mcpSelectMember(ctx, s, im.Match(), p.Node)
+						}
+						if _, ok := im.GroupOf(p.Route); ok && err != nil {
+							return a.mcpSelectMember(ctx, s, p.Route, p.Node)
+						}
+					}
 					if err != nil {
 						return nil, err
 					}
@@ -1315,7 +1365,7 @@ func (a *App) mcpServer() *mcp.Server {
 				Name: "update_settings", Title: "Change settings", Destructive: true,
 				Description: "Changes saved settings, by their keys as get_settings gives them (as {\"logLevel\": \"debug\", \"ipv6\": false}). A list replaces the whole list. The change is checked, then the core reloads; when the core refuses it, nothing is kept. Not here: mode (set_mode), takeover (set_takeover), rules (add_rule, remove_rule) and the agent policy (only the user sets it).",
 				Input: obj(map[string]any{
-					"changes": map[string]any{"type": "object", "description": "Keys and their new values.", "minProperties": 1},
+					"changes": map[string]any{"type": "object", "description": "Keys and their new values."},
 				}, "changes"),
 				Run: func(ctx context.Context, s *mcp.Session, raw json.RawMessage) (any, error) {
 					var p struct {
@@ -1393,7 +1443,8 @@ func (a *App) mcpServer() *mcp.Server {
 	srv.Tools = append(srv.Tools, a.providerTools()...) // app_mcp_providers.go
 	srv.Instructions += "\n\n" + gatewayInstructions
 	srv.Tools = append(srv.Tools, a.routeGroupTools()...) // app_mcp_groups.go
-	return srv
+	srv.Tools = append(srv.Tools, a.skinTools()...)       // app_mcp_skins.go
+	return a.answered(srv)
 }
 
 // ruleFor is the user's rule a target names: one with that value (and
@@ -1435,6 +1486,7 @@ func (a *App) settingsPatch(changes map[string]json.RawMessage, local, confirmed
 			return nil, fmt.Errorf("%s can't be changed here (%s)", k, map[string]string{
 				"mcpPolicy": "only the user sets it, in Settings > MCP", "rules": "use add_rule and remove_rule",
 				"mode": "use set_mode", "systemProxy": "use set_takeover", "tun": "use set_takeover", "paused": "use set_takeover",
+				"importedRouting": "use set_routing_source",
 			}[k])
 		case !slices.Contains(ok, k):
 			return nil, fmt.Errorf("unknown setting %q; get_settings lists them", k)
@@ -1604,7 +1656,9 @@ Read freely: get_status first, then get_settings, list_routes, list_rules, expla
 
 Changes (set_mode, set_takeover, retake_system_proxy, select_node, lock_route, add_rule, remove_rule, whitelist_add/remove, update_settings, update_providers, flush_dns) follow the user's policy: by default Bowel asks the user in a dialog, which may take a while; they may also be always allowed or always refused. A refusal is the user's decision: don't retry it, tell the user. Prefer the narrowest change: to send a site somewhere, add_rule; to let a site skip the proxy, whitelist_add to direct.
 
-Route groups are set up here as in the window: list_route_groups reads them with their strategies and test sites; create_route_group, rename_route_group, move_route_group, delete_route_group, set_route_strategy, set_route_sites and set_routing_source (Bowel's routing or an imported config's) are changes as above. A new group takes traffic once add_rule sends some to it, in its place in the list: groups are tried from the top.`
+Route groups are set up here as in the window: list_route_groups reads them with their strategies and test sites; create_route_group, rename_route_group, move_route_group, delete_route_group, set_route_strategy, set_route_sites and set_routing_source (Bowel's routing or an imported config's) are changes as above. A new group takes traffic once add_rule sends some to it, in its place in the list: groups are tried from the top.
+
+Bowel's look is a skin, a small data file you can write: get_skin_guide says how, read_skin gives an existing one to start from, preview_skin draws yours without changing anything, and use_skin keeps it and puts it on (a change as above; previous goes back). No source code is needed. Look at the preview before you put a skin on.`
 
 var mcpStop context.CancelFunc
 

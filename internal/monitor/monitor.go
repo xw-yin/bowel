@@ -40,6 +40,8 @@ type Conn struct {
 	// Source is the client's address: this Mac's own, or another
 	// device's on the LAN.
 	Source string
+	// Route and Why are what Monitor.Why said of a blocked one.
+	Route, Why string
 }
 
 // Event is a newly seen connection or a failed dial.
@@ -58,11 +60,13 @@ type Log struct {
 	Time  time.Time
 	Level string // debug, info, warning, error
 	Text  string
+	// Route and Why are what Monitor.Why said, for a refused connection's.
+	Route, Why string
 }
 
 // Snapshot is the state of the core's traffic at the last poll.
 type Snapshot struct {
-	Down, Up int64            // total rates, bytes/s
+	Down, Up int64            // total rates, bytes/s, short connections included
 	Memory   int64            // mihomo's reported memory in bytes
 	ByGroup  map[string]int64 // download rate by chains[len-1] (the rule's target group, or "DIRECT")
 	// GroupBytes is the bytes downloaded by group since the monitor was
@@ -93,6 +97,12 @@ type Monitor struct {
 	// behind a client socket the core reported without one. Set it before
 	// Run.
 	FindProcess func(network string, src netip.AddrPort) string
+	// Why, if set, says of a refused connection which route group it was
+	// (its id, "" for none) and why it was refused, from the group it was
+	// sent to (Reject where a rule refused it by itself) and the rule, as
+	// the core logged them. It is asked as the line comes, while the rules
+	// are those that refused it. Set it before Run.
+	Why func(group, rule, payload string) (route, why string)
 	// Mine, if set, lists this computer's own addresses, so a source other
 	// than loopback, as under TUN, counts as this computer's. Only
 	// connections from this computer have a program the core could name.
@@ -115,6 +125,7 @@ type Monitor struct {
 	logs     []Log
 	seq      int64
 	lastPoll time.Time // zero before the first poll of a Run
+	polls    uint64    // how many there were
 	down, up int64     // total rates at the last poll
 	memory   int64     // mihomo memory at the last poll
 	byGroup  map[string]int64
@@ -124,17 +135,22 @@ type Monitor struct {
 	keep       int // the index in logLevels of the least level the log keeps
 	stream     mihomo.LogStream
 
-	totals     bool  // lastDown/lastUp are known
-	lastDown   int64 // the controller's downloadTotal at the last poll
-	lastUp     int64
-	stats      stats
-	dirty      bool
-	lastSave   time.Time
-	recentFail map[string]time.Time // dedupes mihomo's retries of one dial
-	failSeq    int64
-	paths      map[string]string // process name -> path, from polls
-	ticks      []func()
-	ledger     ledger // traffic by time, for ranges (ledger.go)
+	totals   bool  // lastDown/lastUp are known
+	lastDown int64 // the controller's downloadTotal at the last poll
+	lastUp   int64
+	// What the totals hold beyond the connections (apply), and the bytes of
+	// SkipGroup's connections at the last poll, by id.
+	missDown, missUp missed
+	own              map[string][2]int64
+	stats            stats
+	dirty            bool
+	lastSave         time.Time
+	recentFail       map[string]time.Time // dedupes mihomo's retries of one dial
+	failsSwept       time.Time            // when recentFail last dropped what is past
+	failSeq          int64
+	paths            map[string]string // process name -> path, from polls
+	ticks            []func()
+	ledger           ledger // traffic by time, for ranges (ledger.go)
 	// Of this Run's connections from this computer, until one is named:
 	// whether the core named one, and how many it did not.
 	named   bool
@@ -143,7 +159,8 @@ type Monitor struct {
 
 type tracked struct {
 	Conn
-	pollDown, pollUp int64 // totals at the previous poll
+	pollDown, pollUp int64  // totals at the previous poll
+	poll             uint64 // the last poll that listed it (Monitor.polls)
 }
 
 // New returns a monitor that keeps its traffic totals in the JSON file at
@@ -196,12 +213,13 @@ func (m *Monitor) run(ctx context.Context, c *mihomo.Client, logs bool) {
 		wg.Go(func() { m.streamLogs(ctx, c) })
 	}
 
+	r := mihomo.ConnectionReader{Known: m.known}
 	t := time.NewTimer(pollEvery)
 	defer t.Stop()
 loop:
 	for {
 		pctx, pcancel := context.WithTimeout(ctx, 3*time.Second)
-		s, err := c.Connections(pctx)
+		s, err := r.Read(pctx, c)
 		pcancel()
 		if ctx.Err() != nil {
 			break
@@ -282,6 +300,17 @@ func (m *Monitor) tick() {
 	for _, fn := range fns {
 		fn()
 	}
+}
+
+// known is what the monitor has of an active connection, so that a poll reads
+// only what changes of it. Only the poller calls it, and only the poller
+// writes to what it reads: it needs no lock.
+func (m *Monitor) known(id []byte) (mihomo.Seen, bool) {
+	t, ok := m.active[string(id)]
+	if !ok {
+		return mihomo.Seen{}, false
+	}
+	return mihomo.Seen{ID: t.ID, Chains: t.Chains}, true
 }
 
 // Now returns the traffic at the last poll and the totals.
@@ -463,11 +492,15 @@ func cloneConn(c Conn) Conn {
 	return c
 }
 
-// push appends v to s and drops old entries once s holds twice max, so
-// that appends stay cheap; readers use last(s, max).
+// push appends v to s and drops old entries once s holds a quarter more than
+// max, so that appends stay cheap; readers use last(s, max).
 func push[T any](s []T, v T, max int) []T {
+	room := max + max/4
+	if len(s) == cap(s) { // twice as many, but no more than it comes to hold
+		s = append(make([]T, 0, min(2*len(s)+8, room)), s...)
+	}
 	s = append(s, v)
-	if len(s) >= 2*max {
+	if len(s) >= room {
 		n := copy(s, s[len(s)-max:])
 		clear(s[n:])
 		s = s[:n]

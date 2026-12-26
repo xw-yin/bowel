@@ -65,9 +65,10 @@ type notedProvider struct {
 
 // journal is what the notes are told by; App.mu guards it.
 type journal struct {
-	look     sync.Mutex // held by noteChanges, taken before App.mu
-	notes    []Note     // newest first
-	settings *settings.Settings
+	look     sync.Mutex         // held by noteChanges, taken before App.mu
+	notes    []Note             // newest first
+	settings *settings.Settings // as of gen
+	gen      uint64             // settings.Store.Gen
 	provs    map[string]notedProvider
 }
 
@@ -98,24 +99,27 @@ func (a *App) noteChanges() {
 	j := &a.journal
 	j.look.Lock() // each look compares with the one before it
 	defer j.look.Unlock()
-	s := a.settings.Get()
+	gen := a.settings.Gen() // before what it counts: a change in between is seen by the next look
 	provs := a.providers.List()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if j.settings == nil {
-		j.settings, j.provs = &s, map[string]notedProvider{}
+		s := a.settings.Get()
+		j.settings, j.gen, j.provs = &s, gen, map[string]notedProvider{}
 		for _, p := range provs {
 			j.provs[p.ID] = notedProvider{at: p.UpdatedAt, err: p.Error, nodes: a.provNodes[p.ID]}
 		}
 		return
 	}
-	old := *j.settings
-	j.settings = &s
-	for _, n := range settingsNotes(old, s) {
-		if n.Kind == noteNode {
-			n.Name = a.label(a.provNodes, n.Name)
+	if gen != j.gen {
+		old, s := *j.settings, a.settings.Get()
+		j.settings, j.gen = &s, gen
+		for _, n := range settingsNotes(old, s) {
+			if n.Kind == noteNode {
+				n.Name = a.label(a.provNodes, n.Name)
+			}
+			a.addNote(n)
 		}
-		a.addNote(n)
 	}
 
 	seen := map[string]bool{}
@@ -194,7 +198,7 @@ func settingsNotes(old, now settings.Settings) []Note {
 	if old.Mode != now.Mode {
 		out = append(out, Note{Kind: noteMode, Name: now.Mode})
 	}
-	if now.ImportedRouting != old.ImportedRouting {
+	if routingSource(now) != routingSource(old) || now.ImportedRouting != old.ImportedRouting {
 		return out // the groups are other ones
 	}
 	was := map[string]routes.Route{}
@@ -254,6 +258,9 @@ func (a *App) notes(evs []monitor.Event, routeOf func(group, rule string) string
 	type key struct{ app, host string }
 	seen := map[key]bool{}
 	for _, e := range evs {
+		if !namesApps() {
+			e.App = ""
+		}
 		k := key{e.App, e.Host}
 		if !e.Failed || seen[k] {
 			continue

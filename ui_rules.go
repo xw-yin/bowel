@@ -72,15 +72,18 @@ func (u *UI) routeName(id string) string {
 
 // noNodeWord is what becomes of the traffic of a route with no node.
 func noNodeWord(rv RouteView) string {
-	if rv.Reject {
+	if rv.Reject || rv.Ends == "REJECT" {
 		return i18n.T("已拦截", "Blocked")
+	}
+	if rv.Ends == "PASS" {
+		return i18n.T("按后面的规则", "By later rules")
 	}
 	return i18n.T("直接连接", "Direct")
 }
 
 // routeExit is where a route's traffic leaves now, in a few words.
 func (u *UI) routeExit(rv RouteView) string {
-	if rv.Direct {
+	if rv.Direct || rv.Ends != "" {
 		return noNodeWord(rv)
 	}
 	if n, ok := u.node(rv.Node); ok {

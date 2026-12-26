@@ -3,14 +3,7 @@ package i18n
 // The strings of a route of its own for one device of the gateway, kept
 // apart from the main tables so that work on other parts merges cleanly.
 
-func init() {
-	for k, v := range jaDevRoutes {
-		jaTable[k] = v
-	}
-	for k, v := range hantDevRoutes {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaDevRoutes, hantDevRoutes) }
 
 var jaDevRoutes = map[string]string{
 	"%s 不是这个局域网（%s）里的设备地址": "%s はこの LAN（%s）のデバイスのアドレスではありません",

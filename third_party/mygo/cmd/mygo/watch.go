@@ -78,6 +78,9 @@ func listBuildInputs(c *Config) (*buildInputs, error) {
 	if c.Icon != "" {
 		in.files = append(in.files, c.path(c.Icon))
 	}
+	if c.IOS.Icon != "" { // a directory, which icon.json describes
+		in.files = append(in.files, filepath.Join(c.path(c.IOS.Icon), "icon.json"))
+	}
 	for _, icon := range []string{c.IOS.DarkIcon, c.IOS.TintedIcon} {
 		if icon != "" {
 			in.files = append(in.files, c.path(icon))

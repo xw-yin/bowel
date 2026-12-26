@@ -1,6 +1,7 @@
 package monitor
 
 import (
+	"maps"
 	"net"
 	"net/netip"
 	"regexp"
@@ -43,13 +44,21 @@ var dialFailRe = regexp.MustCompile(
 //	[TCP] 127.0.0.1:50567(curl) --> x.example:80 match DomainSuffix(example.com) using REJECT
 //	[UDP] 127.0.0.1:53631 --> 192.0.2.7:53 match IPCIDR(192.0.2.0/24) using REJECT
 //
-// A group left with no node ends in REJECT too, but is logged by the
-// group's name: only a rule aimed straight at REJECT matches here.
+//	[TCP] 127.0.0.1:50568(curl) --> y.example:80 match Match using AI 服务[REJECT]
+//
+// The last is a group left with no node but REJECT: it is logged by the
+// group's name, which the last group here is then.
+// An imported config's REJECT-DROP, which holds a TCP connection open before
+// it ends it, is logged alike by that name.
 var rejectedRe = regexp.MustCompile(
-	`^\[(TCP|UDP)\] (\[[^\]]*\]:\d+|[^\s()]+)(?:\((.*?)\))? --> (\S+) match ([^\s()]+)(?:\((.*)\))? using REJECT$`)
+	`^\[(TCP|UDP)\] (\[[^\]]*\]:\d+|[^\s()]+)(?:\((.*?)\))? --> (\S+) match ([^\s()]+)(?:\((.*)\))? using (?:REJECT(?:-DROP)?|(.+)\[REJECT(?:-DROP)?\])$`)
 
-// Reject is the name of mihomo's refusing outbound.
-const Reject = "REJECT"
+// Reject is the name of mihomo's refusing outbound. What rejectDrop refused
+// goes by it too.
+const (
+	Reject     = "REJECT"
+	rejectDrop = "REJECT-DROP"
+)
 
 func parseDialFailure(text string) (dialFailure, bool) {
 	g := dialFailRe.FindStringSubmatch(strings.TrimSpace(text))
@@ -64,11 +73,18 @@ func parseDialFailure(text string) (dialFailure, bool) {
 // parseRejected reads a line saying a rule refused a connection; the
 // result has no Error.
 func parseRejected(text string) (dialFailure, bool) {
-	g := rejectedRe.FindStringSubmatch(strings.TrimSpace(text))
+	text = strings.TrimSpace(text)
+	if end := strings.TrimSuffix(text, "]"); !strings.HasSuffix(end, Reject) && !strings.HasSuffix(end, rejectDrop) {
+		return dialFailure{}, false // as nearly every line: each connection has one
+	}
+	g := rejectedRe.FindStringSubmatch(text)
 	if g == nil {
 		return dialFailure{}, false
 	}
 	f := dialFailure{Network: strings.ToLower(g[1]), Group: Reject, Rule: g[5], Payload: g[6], Source: g[2]}
+	if g[7] != "" {
+		f.Group = g[7]
+	}
 	f.place(g[3], g[4])
 	return f, true
 }
@@ -113,22 +129,27 @@ func (m *Monitor) Note(text string) {
 func (m *Monitor) addLog(l mihomo.Log, now time.Time) {
 	var blocked dialFailure
 	var isBlocked bool
-	var owner string
+	var owner, route, why string
 	if l.Type == "info" {
 		if blocked, isBlocked = parseRejected(l.Payload); isBlocked {
 			owner = m.ownerOf(blocked) // outside the lock: there can be many
+			if m.Why != nil {
+				route, why = m.Why(blocked.Group, blocked.Rule, blocked.Payload)
+			}
 		}
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if levelIndex(l.Type) >= m.keep {
 		m.seq++
-		m.logs = push(m.logs, Log{Seq: m.seq, Time: now, Level: l.Type, Text: l.Payload}, maxLogs)
+		m.logs = push(m.logs, Log{Seq: m.seq, Time: now, Level: l.Type, Text: l.Payload, Route: route, Why: why}, maxLogs)
 	}
 
 	if isBlocked {
 		if !m.repeated(blocked, now) {
-			m.blocked = push(m.blocked, m.connOf(blocked, owner, "blocked", now), maxClosed)
+			c := m.connOf(blocked, owner, "blocked", now)
+			c.Route, c.Why = route, why
+			m.blocked = push(m.blocked, c, maxClosed)
 			m.ledger.addBlocked(now)
 		}
 		return
@@ -150,15 +171,17 @@ func (m *Monitor) addLog(l mihomo.Log, now time.Time) {
 // several times within a few seconds, each logged alike, and a UDP client
 // sends again. The client's source port tells one attempt from another.
 func (m *Monitor) repeated(f dialFailure, now time.Time) bool {
-	for k, t := range m.recentFail {
-		if now.Sub(t) > time.Minute {
-			delete(m.recentFail, k)
-		}
+	const moments = time.Minute
+	// A block list refuses dials by the dozen: the ones that are past are
+	// dropped now and then, not looked through at each.
+	if now.Sub(m.failsSwept) > moments/4 {
+		m.failsSwept = now
+		maps.DeleteFunc(m.recentFail, func(_ string, at time.Time) bool { return now.Sub(at) > moments })
 	}
 	key := f.Network + "|" + f.Source + "|" + f.Host + ":" + strconv.Itoa(f.Port) + "|" + f.Group
-	_, dup := m.recentFail[key]
+	at, had := m.recentFail[key]
 	m.recentFail[key] = now
-	return dup
+	return had && now.Sub(at) <= moments
 }
 
 // connOf is the connection a log line stands for, one that ended at once.

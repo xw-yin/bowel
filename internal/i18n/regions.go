@@ -3,14 +3,7 @@ package i18n
 // The strings of the common regions, kept apart from the main tables so
 // that work on other parts merges cleanly.
 
-func init() {
-	for k, v := range jaRegions {
-		jaTable[k] = v
-	}
-	for k, v := range hantRegions {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaRegions, hantRegions) }
 
 var jaRegions = map[string]string{
 	"更多 %d":  "他 %d 件",

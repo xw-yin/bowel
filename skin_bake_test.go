@@ -16,8 +16,7 @@ import (
 // still, which are baked.
 func bakedSkins() map[string]*pal {
 	out := map[string]*pal{}
-	for i := range skins {
-		k := &skins[i]
+	for _, k := range allSkins() {
 		for _, p := range []*pal{k.light, k.dark} {
 			if p == nil || p.pack == nil {
 				continue

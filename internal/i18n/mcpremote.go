@@ -4,14 +4,7 @@ package i18n
 // token`, `bowel mcp cert`) and the guard rails of the gateway's and the
 // providers' tools, kept apart so that work on other parts merges cleanly.
 
-func init() {
-	for k, v := range jaMCPRemote {
-		jaTable[k] = v
-	}
-	for k, v := range hantMCPRemote {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaMCPRemote, hantMCPRemote) }
 
 var jaMCPRemote = map[string]string{
 	"未知的 mcp 子命令 %s；可以用 bowel mcp、bowel mcp token 或 bowel mcp cert": "不明な mcp サブコマンドです: %s。bowel mcp、bowel mcp token、bowel mcp cert のどれかを使ってください",

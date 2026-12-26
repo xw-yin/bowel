@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -103,6 +104,13 @@ type Settings struct {
 	// in place of Routing and Rules, which are kept for coming back; "" for
 	// Moho's own routing.
 	ImportedRouting string `json:"importedRouting,omitempty"`
+	// ImportedTestURLs are what groups of a provider's own routing are
+	// tested against where the user chose it: provider id → the group's
+	// name in its config → URL (GroupTestURL). The config's file is never
+	// changed for it. A group is known by nothing but its name, so one that
+	// an update renames or drops leaves its entry here unused, and has it
+	// again if the name comes back; deleting the provider deletes them.
+	ImportedTestURLs map[string]map[string]string `json:"importedTestUrls,omitempty"`
 	// CommonRegions are the country codes the 地区 row of every route group
 	// leads with, in this order; none means the regions with the most nodes.
 	// It only says what is shown: no group's range depends on it.
@@ -110,6 +118,11 @@ type Settings struct {
 
 	// StartHidden: opened at login, Moho stays in the menu bar.
 	StartHidden bool `json:"startHidden"`
+	// Lightweight (轻量模式): closing the main window lets the whole
+	// interface go, not only hides it, and opening it makes it anew
+	// (#655). Computers only. Off unless asked for, and written when off
+	// too: the settings tools know only the keys there are.
+	Lightweight bool `json:"lightweight"`
 	// TraySpeed: the rates stand beside the menu bar icon (in its tooltip
 	// on Windows, whose tray has no text). Off unless asked for.
 	TraySpeed bool `json:"traySpeed"`
@@ -131,6 +144,10 @@ type Settings struct {
 
 	// SubscriptionUserAgent identifies the client when downloading providers.
 	SubscriptionUserAgent string `json:"subscriptionUserAgent,omitempty"`
+	// SubscriptionViaProxy downloads subscriptions through the core's mixed
+	// port, takeover or not (#701). Computers only: phones do already. Off
+	// unless asked for, and written when off too, as Lightweight.
+	SubscriptionViaProxy bool `json:"subscriptionViaProxy"`
 
 	// Tailnet is a tailnet the core joins itself, where the Tailscale app
 	// can't run beside bowel: Android lets one app at a time be the VPN.
@@ -191,6 +208,16 @@ type Tailnet struct {
 	// AutoLogin starts the node when the VPN comes up, so the tailnet is
 	// there without pressing 登录. Unset means on.
 	AutoLogin *bool `json:"autoLogin,omitempty"`
+	// AcceptRoutes takes the routes of the tailnet's subnet routers
+	// (接受子网路由): the node accepts them, and the networks in Subnets go
+	// to it ahead of the private networks' DIRECT. The app can't ask the node
+	// which routes the tailnet approved, so the user lists them. Missing,
+	// in settings saved before it, is off.
+	AcceptRoutes bool `json:"acceptRoutes,omitempty"`
+	// Subnets are the networks behind the subnet routers, IPv4 in CIDR
+	// form as 192.168.50.0/24 (TidySubnets, subnetOf). Kept while
+	// AcceptRoutes is off, and not used.
+	Subnets []string `json:"subnets,omitempty"`
 }
 
 // AutoLogins is AutoLogin, on unless it was turned off.
@@ -230,6 +257,14 @@ func (t Tailnet) validate() error {
 			return errors.New(i18n.T("MagicDNS 域名不能是控制服务器的域名或它的上级", "The MagicDNS domain can't be the control server's, or one above it"))
 		}
 	}
+	for _, e := range t.Subnets {
+		if strings.TrimSpace(e) == "" {
+			continue // Tidy drops it
+		}
+		if _, err := subnetOf(e); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -249,8 +284,7 @@ var Appearances = []string{"system", "light", "dark"}
 // BuiltinSkins are the skin packs built into the app (skins/<id>/skin.json),
 // in the order they are offered: the choices of Skin for what has no packs
 // of its own, as the phone's bridge.
-var BuiltinSkins = []string{"paper", "broadsheet", "phosphor", "neon", "blueprint", "sakura",
-	"shanshui", "celadon", "dunhuang", "dusk", "aurora", "obsidian", "riso", "mrrobot", "machine", "samaritan", "christmas"}
+var BuiltinSkins = []string{"paper"}
 
 // Skins are the choices of Skin: the built-in packs and those installed.
 // The desktop sets them from its packs (SetSkins).
@@ -314,7 +348,7 @@ var Defaults = Settings{
 	Borders:               "straight",
 	Skin:                  "paper",
 	MCPPolicy:             "ask",
-	SubscriptionUserAgent: "clash.meta/v1.19.34",
+	SubscriptionUserAgent: "clash.meta/v1.19.35",
 	ToggleShortcut:        DefaultToggleShortcut(runtime.GOOS),
 	SystemProxy:           true,
 	Paused:                true,
@@ -408,6 +442,9 @@ func Decode(b []byte) (Settings, error) {
 	if slices.Equal(s.DefaultNameservers, []string{"1.1.1.1", "8.8.8.8"}) {
 		s.DefaultNameservers = slices.Clone(core.DefaultOptions.DefaultNameservers)
 	}
+	if slices.Equal(s.FakeIPFilter, []string{"*.lan", "*.local", "localhost.ptlogin2.qq.com", "+.stun.*.*", "+.msftconnecttest.com", "+.msftncsi.com", "time.*.com", "+.ntp.org"}) {
+		s.FakeIPFilter = slices.Clone(core.DefaultOptions.FakeIPFilter)
+	}
 	if s.LogLevel == "" {
 		s.LogLevel = Defaults.LogLevel
 	}
@@ -421,7 +458,7 @@ func Decode(b []byte) (Settings, error) {
 // takeover and the gateway, the ports and the LAN's access, the interface
 // and the TUN device's name, the developer networks, the dashboards'
 // controller, what agents may change, the tailnet node, whose key is this
-// device's, and the global shortcut. The rest travels (see the test's
+// device's, 轻量模式, and the global shortcut. The rest travels (see the test's
 // list of every key).
 func (s *Settings) takeMachine(from Settings) {
 	from = from.Clone()
@@ -439,7 +476,8 @@ func (s *Settings) takeMachine(from Settings) {
 	s.Nearby = from.Nearby
 	s.ToggleShortcut = from.ToggleShortcut // the keyboard's and the system's: ⌘ is Win elsewhere
 	s.LargeText = from.LargeText
-	s.SkinStill = from.SkinStill // what this machine's GPU and the user's patience bear
+	s.Lightweight = from.Lightweight // what this machine's memory bears
+	s.SkinStill = from.SkinStill     // what this machine's GPU and the user's patience bear
 	s.DisableGPU = from.DisableGPU
 	// This phone's apps and its own choices.
 	s.VPNExcluded, s.HideFromRecents, s.NoBootStart = from.VPNExcluded, from.HideFromRecents, from.NoBootStart
@@ -502,6 +540,7 @@ func (s Settings) Clone() Settings {
 		n := *s.WebDAVKeepBackups
 		s.WebDAVKeepBackups = &n
 	}
+	s.Tailnet.Subnets = slices.Clone(s.Tailnet.Subnets)
 	if s.Tailnet.AutoLogin != nil {
 		on := *s.Tailnet.AutoLogin
 		s.Tailnet.AutoLogin = &on
@@ -513,6 +552,13 @@ func (s Settings) Clone() Settings {
 			m[id] = slices.Clone(t)
 		}
 		s.RouteTargets = m
+	}
+	if s.ImportedTestURLs != nil {
+		m := make(map[string]map[string]string, len(s.ImportedTestURLs))
+		for id, urls := range s.ImportedTestURLs {
+			m[id] = maps.Clone(urls)
+		}
+		s.ImportedTestURLs = m
 	}
 	return s
 }
@@ -533,6 +579,28 @@ func (s Settings) TargetsOf(id string) []routes.Target {
 		}
 	}
 	return t
+}
+
+// GroupTestURL is what the user has group of provider id's own routing
+// tested against, "" for what it is tested against by itself.
+func (s Settings) GroupTestURL(id, group string) string { return s.ImportedTestURLs[id][group] }
+
+// SetGroupTestURL makes url what GroupTestURL gives; "" takes it back.
+func (s *Settings) SetGroupTestURL(id, group, url string) {
+	if url == "" {
+		delete(s.ImportedTestURLs[id], group)
+		if len(s.ImportedTestURLs[id]) == 0 {
+			delete(s.ImportedTestURLs, id)
+		}
+		return
+	}
+	if s.ImportedTestURLs == nil {
+		s.ImportedTestURLs = map[string]map[string]string{}
+	}
+	if s.ImportedTestURLs[id] == nil {
+		s.ImportedTestURLs[id] = map[string]string{}
+	}
+	s.ImportedTestURLs[id][group] = url
 }
 
 // Update changes the settings with fn and saves them.
@@ -562,7 +630,7 @@ func (s *Settings) ResetCore() {
 	d := Defaults.Clone()
 	keep := s.Options
 	s.LogLevel, s.TestURL, s.DownloadURL, s.Bypass, s.Options = d.LogLevel, d.TestURL, d.DownloadURL, d.Bypass, d.Options
-	s.RouteTargets = nil
+	s.RouteTargets, s.ImportedTestURLs = nil, nil
 	s.HTTPPort, s.SocksPort, s.Authentication, s.LanAllowedIPs = keep.HTTPPort, keep.SocksPort, keep.Authentication, keep.LanAllowedIPs
 	s.ExtraPorts = keep.ExtraPorts
 	s.ExtController, s.ExtSecret = keep.ExtController, keep.ExtSecret
@@ -649,6 +717,15 @@ func (s Settings) Validate() error {
 		}
 		if err := routes.ValidTargets(id, list); err != nil {
 			return err
+		}
+	}
+	for _, urls := range s.ImportedTestURLs {
+		for _, u := range urls {
+			if t, err := routes.ParseTarget(u); err != nil {
+				return err
+			} else if t.URL != u { // without its scheme
+				return fmt.Errorf(i18n.T("测速站点要是 http 或 https 链接: %s", "A test site must be an http or https link: %s"), u)
+			}
 		}
 	}
 	return s.Options.Validate()

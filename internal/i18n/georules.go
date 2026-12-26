@@ -4,14 +4,7 @@ package i18n
 // mihomo writes them, kept apart from the main tables so that work on
 // other parts merges cleanly.
 
-func init() {
-	for k, v := range jaGeoRules {
-		jaTable[k] = v
-	}
-	for k, v := range hantGeoRules {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaGeoRules, hantGeoRules) }
 
 var jaGeoRules = map[string]string{
 	"匹配时解析域名": "照合時に名前解決する",

@@ -25,8 +25,25 @@ import (
 // devDetect reads the machine's networks. Tests replace it.
 var devDetect = (&devnet.Detector{}).Detect
 
-// devEvery is how soon a network that came or went is noticed.
+// devNow is when that was, for the tunnels that have to stay the same for a
+// while. Tests replace it.
+var devNow = time.Now
+
+// devWatch reports kernel interface and routing changes (AF_ROUTE on macOS).
+// Tests replace it.
+var devWatch = devnet.Watch
+
+// devEvery is how soon a network that came or went is noticed when no kernel
+// watcher fires.
 const devEvery = 20 * time.Second
+
+// devWait is how long the routes have to stay quiet after a kernel route
+// event before the networks are read. A VPN writes its split DNS with scutil,
+// which sends no AF_ROUTE message, a moment after its routes: reading once it
+// has settled sees both, so one connect reloads once. Each new event starts
+// it again; routes that never go quiet are read on the devEvery tick. Tests
+// shorten it.
+var devWait = 3 * time.Second
 
 // ipv6Watch finds out whether the network has IPv6. Tests replace it.
 var ipv6Watch interface {
@@ -37,6 +54,8 @@ var ipv6Watch interface {
 type devState struct {
 	mu  sync.Mutex
 	env devnet.Env
+	// settle keeps a tunnel that comes and goes all the time out of env.
+	settle devnet.TunnelSettler
 	// tried is the overlay last given to the core, by its fingerprint, so
 	// that one it refused is not offered again every few seconds.
 	tried string
@@ -52,6 +71,7 @@ type devState struct {
 	at         time.Time
 	dnsOutside bool
 	lease      dnsLease
+	stopWatch  context.CancelFunc
 }
 
 func (a *App) devEnv() devnet.Env {
@@ -65,7 +85,10 @@ func (a *App) detectDev(limit time.Duration) devnet.Env {
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	s := a.settings.Get()
-	env := devDetect(ctx, meshOn(s))
+	env, notes := a.dev.settle.Settle(devDetect(ctx, meshOn(s)), devNow())
+	for _, n := range notes {
+		log.Println("developer networks:", n)
+	}
 	env.IPv6 = readIPv6(s, env.PrimaryIface)
 	env.LocalDNS = a.localDNS(s, env, true)
 	outside := dnsOutside(env.DefaultDNS, overlayOf(s, env).TunExclude)
@@ -174,11 +197,61 @@ func (a *App) applyDev(s settings.Settings, build func(devnet.Overlay) ([]byte, 
 	return false, err
 }
 
+func (a *App) stopDevWatch() {
+	a.dev.mu.Lock()
+	cancel := a.dev.stopWatch
+	a.dev.stopWatch = nil
+	a.dev.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
 // devLoop follows the machine's networks.
 func (a *App) devLoop() {
+	ctx, cancel := context.WithCancel(context.Background())
+	a.dev.mu.Lock()
+	a.dev.stopWatch = cancel
+	a.dev.mu.Unlock()
+	defer a.stopDevWatch()
+	if a.isQuitting() {
+		return
+	}
+	changes := devWatch(ctx)
 	t := time.NewTicker(devEvery)
 	defer t.Stop()
-	for range t.C {
+	var waitT *time.Timer
+	var waitC <-chan time.Time
+	stopWait := func() {
+		if waitT != nil {
+			waitT.Stop()
+			waitT, waitC = nil, nil
+		}
+	}
+	defer stopWait()
+	for {
+		var tick bool
+		select {
+		case <-ctx.Done():
+			return
+		case _, ok := <-changes:
+			if !ok {
+				changes = nil
+				continue
+			}
+			if waitT == nil {
+				waitT = time.NewTimer(devWait)
+				waitC = waitT.C
+			} else {
+				waitT.Reset(devWait)
+			}
+			continue
+		case <-waitC:
+			waitT, waitC = nil, nil
+		case <-t.C:
+			tick = true
+			stopWait()
+		}
 		if a.isQuitting() {
 			return
 		}
@@ -189,16 +262,20 @@ func (a *App) devLoop() {
 		}
 		a.devSync()
 		// Without a window nothing shows the tools or the sources.
-		if a.tools.ticks++; a.tools.ticks%toolsEvery == 0 && !a.headless {
-			a.refreshTools()
-			a.probeSources()
+		if tick {
+			if a.tools.ticks++; a.tools.ticks%toolsEvery == 0 && !a.headless {
+				a.refreshTools()
+				a.probeSources()
+			}
 		}
 	}
 }
 
 // devSync reads the machine again and applies what changed. A reload keeps
-// the connections there are, so it interrupts nothing, unless Auto changes
-// IPv6 under TUN: that makes the core open the TUN anew.
+// the connections that go direct but closes those through a subscription's
+// node (app_handover.go), so a tunnel that never stays the same must not
+// cause one each time: detectDev sees to that. When Auto changes IPv6 under
+// TUN, the core opens the TUN anew as well.
 func (a *App) devSync() {
 	env := a.detectDev(8 * time.Second)
 	s := a.settings.Get()
@@ -290,6 +367,12 @@ func (a *App) devReport(s settings.Settings, ownTun bool) DevNet {
 	}
 	if env.Tailscale.ExitNode != "" && s.Tun {
 		r.Warnings = append(r.Warnings, fmt.Sprintf(i18n.T("Tailscale 正在用出口节点 %s，它和 TUN 都要接管默认路由，请关掉其中一个", "Tailscale is using the exit node %s. It and TUN both take the default route, so turn one of them off"), env.Tailscale.ExitNode))
+	}
+	if env.Tailscale.Iface != "" && s.Tun && env.Tailscale.AcceptDNS {
+		r.Warnings = append(r.Warnings, i18n.T(
+			"Tailscale 已开启接管系统 DNS（Use Tailscale DNS），会导致 TUN 下按域名的分流规则失效。请在 Tailscale 中关闭「Use Tailscale DNS」（或运行 tailscale set --accept-dns=false）；关闭后 Bowel 会继续自动接管 MagicDNS 和 Split DNS 分流",
+			"Tailscale is taking over system DNS (Use Tailscale DNS), which breaks domain-based routing under TUN. Turn off \"Use Tailscale DNS\" in Tailscale (or run tailscale set --accept-dns=false); Bowel will continue handling MagicDNS and Split DNS automatically",
+		))
 	}
 	foreign := slices.Clone(env.DefaultTunnels)
 	if ownTun {

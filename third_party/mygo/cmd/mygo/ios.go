@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
@@ -202,7 +203,7 @@ func (t *iosToolchain) buildApp(ctx context.Context, c, dc *Config, tk *task, op
 	if err != nil {
 		return "", err
 	}
-	if dc.Icon != "" || dc.IOS.LaunchScreen != nil {
+	if dc.Icon != "" || dc.IOS.Icon != "" || dc.IOS.LaunchScreen != nil {
 		assets, err := t.compileAssets(dc, work, bundle)
 		if err != nil {
 			return "", err
@@ -228,6 +229,10 @@ func (t *iosToolchain) buildApp(ctx context.Context, c, dc *Config, tk *task, op
 		info["NSUserActivityTypes"] = []any{"dev.mygo.window"} // Scenes, in the host
 	}
 	for k, v := range dc.IOS.InfoPlist {
+		if v == nil {
+			delete(info, k) // null leaves out one of MyGo's
+			continue
+		}
 		info[k] = v // the app's own keys win
 	}
 	if err := os.WriteFile(filepath.Join(bundle, "Info.plist"), plistBytes(info), 0o644); err != nil {
@@ -360,18 +365,28 @@ func (t *iosToolchain) compileAssets(c *Config, work, bundle string) (map[string
 	args := []string{"actool", "--compile", bundle, "--platform", t.sdkName,
 		"--minimum-deployment-target", t.minimumVersion, "--target-device", "iphone", "--target-device", "ipad",
 		"--output-partial-info-plist", partial, "--output-format", "human-readable-text"}
-	if c.Icon != "" {
+	sources := []string{catalog}
+	if src := c.IOS.Icon; src != "" {
+		// actool names the app icon after the document.
+		icon := filepath.Join(work, bundleIconName+".icon")
+		os.RemoveAll(icon)
+		if err := os.CopyFS(icon, os.DirFS(c.path(src))); err != nil {
+			return nil, fmt.Errorf("ios.icon: %w", err)
+		}
+		sources = append(sources, icon)
+		args = append(args, "--app-icon", bundleIconName)
+	} else if c.Icon != "" {
 		if err := writeIconSet(c, catalog); err != nil {
 			return nil, err
 		}
-		args = append(args, "--app-icon", "AppIcon")
+		args = append(args, "--app-icon", bundleIconName)
 	}
 	if l := c.IOS.LaunchScreen; l != nil {
 		if err := writeLaunchAssets(c, l, catalog); err != nil {
 			return nil, err
 		}
 	}
-	out, err := exec.Command("xcrun", append(args, catalog)...).CombinedOutput()
+	out, err := exec.Command("xcrun", append(args, sources...)...).CombinedOutput()
 	if err != nil {
 		return nil, fmt.Errorf("actool could not compile the app's assets: %v\n%s", err, bytes.TrimSpace(out))
 	}
@@ -746,7 +761,10 @@ func packIPA(work, bundle, ipa string) error {
 		return err
 	}
 	os.Remove(ipa)
-	cmd := exec.Command("ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", "Payload", ipa)
+	// Extended attributes, which macOS puts on every file it did not see
+	// made (com.apple.provenance), would each add a ._ file in __MACOSX; an
+	// iOS bundle's signature is all in _CodeSignature and the programs.
+	cmd := exec.Command("ditto", "-c", "-k", "--norsrc", "--noextattr", "--noacl", "--keepParent", "Payload", ipa)
 	cmd.Dir = stage
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("ditto failed: %v\n%s", err, out)
@@ -1030,7 +1048,74 @@ func (p *profile) signingEntitlements(c *Config) (map[string]any, error) {
 		}
 		ent[associatedDomainsKey] = domains
 	}
-	return ent, nil
+	if c.IOS.Entitlements == "" {
+		return ent, nil
+	}
+	claimed, err := p.claim(ent, c.path(c.IOS.Entitlements))
+	if err != nil {
+		return nil, fmt.Errorf("ios.entitlements: %w", err)
+	}
+	if v, ok := ent[associatedDomainsKey]; ok {
+		claimed[associatedDomainsKey] = v
+	}
+	if plugins, err := c.mobilePlugins("ios"); err == nil {
+		for k := range plugins.entitlements() {
+			if _, ok := claimed[k]; !ok {
+				claimed[k] = ent[k]
+			}
+		}
+	}
+	return claimed, nil
+}
+
+// ownEntitlements say whose the app is and how it is distributed: the
+// profile gives them, and every signature has them.
+var ownEntitlements = []string{"application-identifier", "com.apple.developer.team-identifier", "get-task-allow", "beta-reports-active"}
+
+// claim returns those of ent, a profile's entitlements for one bundle, that
+// the bundle claims: its own and those of the property list file, which the
+// profile must allow.
+func (p *profile) claim(ent map[string]any, file string) (map[string]any, error) {
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	want, err := readPlist(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", file, err)
+	}
+	out := map[string]any{}
+	for k, v := range want {
+		allowed, ok := ent[k]
+		if !ok || !entitlementAllows(allowed, v) {
+			return nil, fmt.Errorf("%s claims %s = %v, which the profile %q does not allow: turn on its capability at developer.apple.com, then make the profile again", filepath.Base(file), k, v, p.name)
+		}
+		out[k] = v
+	}
+	for _, k := range ownEntitlements {
+		if v, ok := ent[k]; ok {
+			out[k] = v
+		}
+	}
+	return out, nil
+}
+
+// entitlementAllows reports whether a profile's value of an entitlement
+// covers want: each value of a list is in the profile's, or fits a wildcard
+// of it, as TEAM.* in keychain-access-groups.
+func entitlementAllows(allowed, want any) bool {
+	if list, ok := want.([]any); ok {
+		return !slices.ContainsFunc(list, func(v any) bool { return !entitlementAllows(allowed, v) })
+	}
+	if list, ok := allowed.([]any); ok {
+		return slices.ContainsFunc(list, func(v any) bool { return entitlementAllows(v, want) })
+	}
+	if a, ok := allowed.(string); ok {
+		w, isString := want.(string)
+		prefix, wildcard := strings.CutSuffix(a, "*")
+		return isString && (a == w || wildcard && strings.HasPrefix(w, prefix))
+	}
+	return reflect.DeepEqual(allowed, want)
 }
 
 // sign embeds the profile, signs the bundle with its entitlements, after

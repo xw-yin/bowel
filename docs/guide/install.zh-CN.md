@@ -50,7 +50,7 @@ curl -fsSL https://21stware.github.io/packages/install.sh | sh
 | | macOS | Windows | Linux | Android |
 | --- | --- | --- | --- | --- |
 | 接管方式 | 系统代理或 TUN | 系统代理或 TUN | 系统代理（GNOME、KDE）或 TUN | 系统 VPN |
-| 网关模式 | 支持 | 不支持 | 支持 | 不支持 |
+| 网关模式 | 支持 | 仅手动设置 | 支持 | 不支持 |
 | 开发工具 | 支持 | 不支持 | 支持（zsh、bash） | 不支持 |
 | 扫描屏幕上的二维码 | 支持 | 支持 | 支持 | 不支持 |
 | 用摄像头扫描二维码 | 支持 | 不支持 | 不支持 | 支持 |

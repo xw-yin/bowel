@@ -47,6 +47,7 @@ func TestTunKey(t *testing.T) {
 		"test url":   func(in *Input) { in.TestURL = "http://y/" },
 		"nameserver": func(in *Input) { in.Options.Nameservers = []string{"https://9.9.9.9/dns-query"} },
 		"stack":      func(in *Input) { in.Options.TunStack = "system" }, // Android's is gvisor whatever the setting
+		"ipv6":       func(in *Input) { in.Options.IPv6 = IPv6On },       // a network that gets IPv6 (#718)
 	}
 	for name, change := range same {
 		in := tunInput()
@@ -60,7 +61,6 @@ func TestTunKey(t *testing.T) {
 		"endpoint-independent NAT": func(in *Input) { in.Options.EndpointIndependentNAT = !in.Options.EndpointIndependentNAT },
 		"route-exclude-address":    func(in *Input) { in.Dev.TunExclude = []string{"192.168.7.0/24", "10.8.0.0/16"} },
 		"no route-exclude-address": func(in *Input) { in.Dev.TunExclude = nil },
-		"ipv6":                     func(in *Input) { in.Options.IPv6 = IPv6On },
 	}
 	for name, change := range renew {
 		in := tunInput()
@@ -84,6 +84,9 @@ func TestTunKeyDefaults(t *testing.T) {
 	if a != b || a == "" {
 		t.Errorf("%q vs %q", a, b)
 	}
+	if k := TunKey([]byte("ipv6: false\ntun: {stack: gvisor, enable: true, mtu: 1500}\n")); k == b {
+		t.Error("ipv6 takes mihomo's own IPv6 address off the TUN, and the key is the same")
+	}
 	if k := TunKey([]byte("tun: {enable: false, mtu: 1500}\n")); k != "" {
 		t.Errorf("TUN off, key %q", k)
 	}
@@ -95,7 +98,8 @@ func TestTunKeyDefaults(t *testing.T) {
 // TestSystemTunIPv6: the iOS tunnel takes IPv6 whatever the network has and
 // the setting says, so that none goes out beside it, and a network that gets
 // or loses IPv6 doesn't start the VPN anew. DNS keeps to what is there.
-// Android's VPN refuses IPv6 by itself and stays on IPv4.
+// Android's VPN refuses IPv6 by itself and stays on IPv4, whatever the core
+// uses outside it.
 func TestSystemTunIPv6(t *testing.T) {
 	defer func(fd int, leaks bool) { TunFD, ipv6Leaks = fd, leaks }(TunFD, ipv6Leaks)
 	TunFD = 3
@@ -141,7 +145,11 @@ func TestSystemTunIPv6(t *testing.T) {
 	}
 
 	ipv6Leaks = false
-	if core, dns, addr, _ := read(IPv6Off, false); core || dns || addr {
+	core, dns, addr, off := read(IPv6Off, false)
+	if core || dns || addr {
 		t.Errorf("Android, off: ipv6 %v, dns %v, address %v; want none", core, dns, addr)
+	}
+	if core, dns, addr, key := read(IPv6Auto, true); !core || !dns || addr || key != off {
+		t.Errorf("Android, usable: ipv6 %v, dns %v, address %v, the VPN starts anew %v; want true, true, false, false", core, dns, addr, key != off)
 	}
 }

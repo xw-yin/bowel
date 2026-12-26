@@ -10,7 +10,7 @@ Bowel is a <a href="https://github.com/MetaCubeX/mihomo">mihomo</a> (Clash Meta)
 
 <p align="center">
   <a href="https://github.com/21stware/bowel/releases/latest"><b>Download</b></a> ·
-  <a href="https://bowel.dev/en/">Website</a> ·
+  <a href="https://bowel.dev/">Website</a> ·
   <a href="https://bowel.dev/en/docs/">Docs</a> ·
   <a href="https://t.me/+BI3KVgBn7SE3YjVh">Telegram</a> ·
   <a href="README.zh-CN.md">简体中文</a> ·
@@ -20,6 +20,17 @@ Bowel is a <a href="https://github.com/MetaCubeX/mihomo">mihomo</a> (Clash Meta)
 <p align="center">
   <a href="https://github.com/21stware/bowel/releases/latest"><img src="https://img.shields.io/github/v/release/21stware/bowel?label=release" alt="Latest release"></a>
   <a href="https://github.com/21stware/bowel/releases"><img src="https://img.shields.io/github/downloads/21stware/bowel/total?label=downloads" alt="Downloads"></a>
+</p>
+
+<p align="center">
+  <a href="https://willingforce.com">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/willingforce/banner-dark.png">
+      <img src="assets/willingforce/banner.png" width="440" alt="Operated by willingforce">
+    </picture>
+  </a>
+  <br>
+  <sub>Operated by Willingforce LLC (<a href="https://willingforce.com">https://willingforce.com</a>)</sub>
 </p>
 
 <p align="center">
@@ -65,7 +76,7 @@ Toggle system proxy takeover, switch proxy modes, and pick the node for traffic 
 <img src="site/shots/panel-en.webp" width="300" alt="Menu bar panel">
 
 ### Skins
-Seventeen skins that change the look of the whole interface.
+Skins change the look of the whole interface. In Settings > Appearance, press one in the [skin gallery](https://bowel.dev/skins/) to download it, and press it again to put it on; more than twenty are there, some made by the community. Or describe one to Claude Code or another agent: it writes the skin, shows it to you and puts it on, with nothing but the installed app ([how](skins/README.md)).
 
 <table>
   <tr>
@@ -95,11 +106,14 @@ Seventeen skins that change the look of the whole interface.
   </tr>
   <tr>
     <td><img src="site/shots/skin-samaritan-en.webp" alt="Samaritan"><br><sub>Samaritan</sub></td>
+    <td><img src="site/shots/skin-christmas-en.webp" alt="Christmas"><br><sub>Christmas</sub></td>
   </tr>
 </table>
 
 ### Other
 - **Custom rules**: Route specific domains, keywords, IP ranges, or GeoSite and GeoIP lists, and test where addresses go; a rule pasted in mihomo's syntax works too; on macOS, Windows, Linux and Android 10 or later, route by application too: add an App rule to a route group and all of that app's connections go through it.
+- **Service packs**: Import everything one service needs at once: its sites, rule sets, apps and the exit it asks for. Add one from the reviewed [pack gallery](packs/) (Notion, Figma, Slack and Linear so far), a link or a file; nothing is added before you confirm, and rules update daily. A group pack brings a route group with several services in it. See [Service packs](https://bowel.dev/en/docs/routes/#service-packs).
+- **Block QUIC**: Refuse one route group's QUIC (UDP 443), so its sites and apps fall back to TCP through the same node, which is often steadier when a node throttles or drops UDP. `bowel route quic ai on` does the same.
 - **Measured exit locations**: Verify true exit locations through Cloudflare trace.
 - **Gateway mode** (macOS, Linux; Windows without automatic addresses): Turn this computer into a LAN gateway for devices like TVs and consoles. The full guide, for people and agents, is [docs/gateway.md](docs/gateway.md).
 - **TUN** (macOS, Windows, Linux): Intercept traffic from applications that ignore system proxy settings.
@@ -247,14 +261,14 @@ go tool mygo build -platform ios/simulator .   # the app, for the simulator
 
 - How it works and where the code is: [docs/architecture.md](docs/architecture.md)
 - The product's information architecture: [docs/product-ia.md](docs/product-ia.md)
-- The website is static, in `site/`; open `site/index.html` to preview it. Its docs are made from the Markdown in `docs/guide/` (and `docs/cli*.md`, `docs/gateway.md`) by the Fumadocs app in `docs-site/`, whose `pages.ts` lists them in order: with Node.js 22, `python3 scripts/build-site.py` writes the whole site to `build/site/`. Changes go live when they reach `main`. A change to how Bowel is used updates its page in `docs/guide/`, in both languages, in the same pull request.
+- The website is static, in `site/`: pages written in English, with Traditional Chinese, Japanese and Korean in `scripts/site-i18n.json`. `python3 scripts/build-site.py --no-docs` builds the pages into `build/site/` without Node.js, and `python3 -m http.server -d build/site` serves them. Its docs are made from the Markdown in `docs/guide/` (and `docs/cli*.md`, `docs/gateway.md`) by the Fumadocs app in `docs-site/`, whose `pages.ts` lists them in order: with Node.js 22, `python3 scripts/build-site.py` writes the whole site to `build/site/`. Changes go live when they reach `main`. A change to how Bowel is used updates its page in `docs/guide/`, in both languages, in the same pull request.
 - To release, set the version in `mygo.json` and push a matching tag, such as `v0.2.0`. GitHub Actions builds macOS, Windows, Linux and Android and publishes them as one release. iOS builds only when the workflow is run by hand, and isn't published.
 
 Bowel was called Moho. The Go module is still `github.com/oboo/moho` and the bundle identifier `dev.moho.app`, which keeps macOS's camera and screen-recording permissions. On first launch the data in `~/Library/Application Support/Moho` moves to `…/bowel`.
 
 ## Credits
 
-- [mihomo](https://github.com/MetaCubeX/mihomo): the proxy core, GPL-3.0. The released apps run it as a separate program and do not link it. iOS has to link it, which is why the iOS app isn't released.
+- [mihomo](https://github.com/MetaCubeX/mihomo): the proxy core, GPL-3.0. The released apps run it as a separate program and do not link it. On iOS, where the app isn't released yet, the VPN tunnel has to link it, so [the tunnel is under GPL-3.0 as well](TUNNEL-LICENSE.md).
 - [MyGo](https://github.com/egoist/mygo): the native Go UI toolkit, on the desktop, Android and iOS.
 - [Raise Sans](resources/windows/fonts/): the typeface of the Windows and Linux apps, made from [Figtree](https://github.com/erikdkennedy/figtree) and [Noto Sans SC](https://github.com/notofonts/noto-cjk), SIL OFL 1.1. The macOS and mobile apps use the system's fonts.
 
@@ -264,11 +278,13 @@ Bowel was called Moho. The Go module is still `github.com/oboo/moho` and the bun
 
 ## License
 
-Bowel is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE), which allows noncommercial use only. For a commercial license, [open an issue](https://github.com/21stware/bowel/issues).
+Bowel is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE), which allows noncommercial use only. Commercial licenses are issued by Willingforce LLC, which operates Bowel: write to [support@willingforce.com](mailto:support@willingforce.com) or [open an issue](https://github.com/21stware/bowel/issues).
 
 Linux distributions, package repositories and app stores may build Bowel from source and distribute it, whether or not they are a business, under the [packaging exception](PACKAGING-EXCEPTION.md). Its users still get Bowel for noncommercial use only.
 
-The bundled mihomo core stays under GPL-3.0. The desktop apps carry its license among their resources (`Contents/Resources/licenses/mihomo/` on macOS), the Android app names it in Settings, and each release attaches the matching source. The flag images in `assets/flags/` and the fonts in `resources/fonts/` are third-party files and keep their own licenses.
+The bundled mihomo core stays under GPL-3.0. The desktop apps carry its license among their resources (`Contents/Resources/licenses/mihomo/` on macOS), the Android app names it in Settings, and each release attaches the matching source. The Android app's core also has a little of Bowel's own code built in, [`mobile/android/owner`](mobile/android/owner), which is under GPL-3.0 too. The flag images in `assets/flags/` and the fonts in `resources/fonts/` are third-party files and keep their own licenses.
+
+The iOS app's VPN tunnel links the mihomo core, so it is under GPL-3.0 as well. [TUNNEL-LICENSE.md](TUNNEL-LICENSE.md) says which files that covers.
 
 ## Star history
 

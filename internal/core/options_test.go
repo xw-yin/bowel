@@ -64,6 +64,9 @@ func TestOptionsValidate(t *testing.T) {
 		"node policy":       func(o *Options) { o.ProxyNameserverPolicy = []string{"+.node.example"} },
 		"node policy name":  func(o *Options) { o.ProxyNameserverPolicy = []string{"=https://dns.example/dns-query"} },
 		"fake-ip range":     func(o *Options) { o.FakeIPRange = "198.18.0.1" },
+		"fake-ip v6 range":  func(o *Options) { o.FakeIPRangeV6 = "fdfe:dcba:9877::1" },
+		"fake-ip v6 as v4":  func(o *Options) { o.FakeIPRangeV6 = "198.18.0.1/16" },
+		"fake-ip v6 mapped": func(o *Options) { o.FakeIPRangeV6 = "::ffff:198.18.0.1/112" },
 		"hosts":             func(o *Options) { o.Hosts = []string{"a.lan"} },
 		"sniff port":        func(o *Options) { o.SniffTLS = []string{"443-80"} },
 		"geo url":           func(o *Options) { o.GeoIPURL = "ftp://x/geoip.dat" },
@@ -127,8 +130,8 @@ func TestEveryOptionPassesCore(t *testing.T) {
 		controller = []string{"external-controller: " + addr, "secret: " + m.ControllerFields()["secret"].(string)}
 	}
 	for _, tun := range []bool{false, true} {
-		in := Input{Routes: routes.Template(), Mode: "rule", MixedPort: 17899, LogLevel: "info", AllowLan: true,
-			TestURL: "https://www.gstatic.com/generate_204", ProbePort: 17900, Controller: m.ControllerFields(),
+		in := Input{Routes: routes.Template(), Mode: "rule", MixedPort: mustFree(t), LogLevel: "info", AllowLan: true,
+			TestURL: "https://www.gstatic.com/generate_204", ProbePort: mustFree(t), Controller: m.ControllerFields(),
 			Tun: tun, Options: everything(), Providers: []ProviderRef{{ID: "aaa", Path: filepath.Join(dir, "a.txt")}},
 			UserRules: []routes.UserRule{{Kind: "suffix", Value: "example.com", Route: "ai"}, {Kind: "domain", Value: "a.example.org", Route: "direct"},
 				{Kind: "keyword", Value: "tracker", Route: "default"}, {Kind: "ip", Value: "10.0.0.0/8", Route: "media"}, {Kind: "ip", Value: "2001:db8::/32", Route: "dev"}}}
@@ -175,7 +178,7 @@ func TestOwnTCPControllerWins(t *testing.T) {
 
 // Each route's automatic group goes by that route's main target.
 func TestAutoGroupsUseMainURLs(t *testing.T) {
-	in := Input{Routes: routes.Template(), Mode: "rule", MixedPort: 17899, LogLevel: "info", ProbePort: 17900,
+	in := Input{Routes: routes.Template(), Mode: "rule", MixedPort: mustFree(t), LogLevel: "info", ProbePort: mustFree(t),
 		TestURL:   "https://base.example/204",
 		MainURLs:  map[string]string{"media": "https://www.youtube.com/generate_204"},
 		Providers: []ProviderRef{{ID: "aaa", Path: "/tmp/a.txt"}}}
@@ -213,7 +216,7 @@ func TestGroupsExpectAStatusWhereTheSiteRefusesByOne(t *testing.T) {
 			all[i].Locked = true
 		}
 	}
-	in := Input{Routes: all, Mode: "rule", MixedPort: 17899, LogLevel: "info", ProbePort: 17900,
+	in := Input{Routes: all, Mode: "rule", MixedPort: mustFree(t), LogLevel: "info", ProbePort: mustFree(t),
 		TestURL:   "https://base.example/204",
 		MainURLs:  map[string]string{"ai": openai},
 		Orders:    map[string][]string{"ai": {"JP 01" + NodeSep + "aaa"}},

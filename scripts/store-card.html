@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<!-- A picture for the App Store: a line of words over one of the app's
+     screens. scripts/store-shots.sh photographs it:
+     store-card.html?<language>&<iphone or ipad>&<scene>&<the screen's file> -->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; }
+  body { width: 100vw; height: 100vh; overflow: hidden; display: flex; flex-direction: column; align-items: center; background: #ebe8df; color: #151413;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", sans-serif; }
+  body.dark { background: #1b1a18; color: #f6f4ef; }
+  :lang(zh-TW) body { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang TC", sans-serif; }
+  :lang(ja) body { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Hiragino Sans", sans-serif; }
+  h1 { box-sizing: border-box; margin: 0; width: 100%; display: flex; align-items: center; justify-content: center; text-align: center; white-space: pre-line; font-weight: 700; letter-spacing: -.02em; line-height: 1.14; }
+  :lang(zh) h1, :lang(ja) h1 { letter-spacing: 0; line-height: 1.26; }
+  .iphone h1 { height: 430px; padding: 50px 60px 0; font-size: 92px; }
+  .ipad h1 { height: 350px; padding: 30px 120px 0; font-size: 104px; }
+  :lang(ja) .iphone h1 { font-size: 76px; }
+  :lang(ja) .ipad h1 { font-size: 88px; }
+  img { display: block; box-shadow: 0 50px 110px -30px rgba(21, 20, 19, .4), 0 0 0 2px rgba(21, 20, 19, .12); }
+  .dark img { box-shadow: 0 0 0 2px rgba(255, 255, 255, .16); }
+  .iphone img { width: 970px; border-radius: 86px; }
+  .ipad img { width: 1740px; border-radius: 48px; }
+</style>
+</head>
+<body>
+<h1 id="title"></h1>
+<img id="shot" alt="">
+<script>
+  var titles = {
+    "1-home": { "en": "Every kind of traffic,\non its own route", "zh": "不同的流量\n各走各的路", "zh-Hant": "不同的流量\n各走各的路", "ja": "通信の種類ごとに\n別々の経路へ" },
+    "2-groups": { "en": "Pick a node,\nor let the fastest win", "zh": "自己选节点\n或自动用最快的", "zh-Hant": "自己選節點\n或自動用最快的", "ja": "ノードは自分で選んでも\n最速を自動で選んでも" },
+    "3-activity": { "en": "See where every\nconnection goes", "zh": "每个连接去了哪\n一看就知道", "zh-Hant": "每個連線去了哪\n一看就知道", "ja": "すべての接続の\n行き先がわかる" },
+    "4-providers": { "en": "Bring your own\nsubscriptions and nodes", "zh": "用你自己的\n订阅和节点", "zh-Hant": "用你自己的\n訂閱和節點", "ja": "お手持ちの\nサブスクリプションで" },
+    "5-dark": { "en": "Light, dark,\nand skins to change it all", "zh": "浅色、深色\n还有整套皮肤可换", "zh-Hant": "淺色、深色\n還有整套外觀可換", "ja": "ライトもダークも\nスキンで全体を着せ替え" }
+  };
+  var q = location.search.slice(1).split("&"), lang = q[0], device = q[1], scene = q[2];
+  document.documentElement.lang = { "en": "en", "zh": "zh-CN", "zh-Hant": "zh-TW", "ja": "ja" }[lang];
+  document.body.className = device + (scene === "5-dark" ? " dark" : "");
+  var words = titles[scene][lang];
+  document.getElementById("title").textContent = device === "ipad" && lang === "en" ? words.replace("\n", " ") : words;
+  document.getElementById("shot").src = q[3];
+</script>
+</body>
+</html>

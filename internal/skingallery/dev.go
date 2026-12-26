@@ -28,7 +28,7 @@ func (s *Store) LoadDir(dir string, changed func(id string, err error)) (string,
 	if err != nil {
 		return "", err
 	}
-	m, fs := Check(dir, "", s.Schema, s.Engine)
+	m, fs := Check(dir, "", s.schema(), s.Engine)
 	if len(fs) > 0 {
 		return "", fs
 	}
@@ -69,7 +69,7 @@ func (s *Store) watch(d *devPack, id string, changed func(string, error)) {
 			continue
 		}
 		last = now
-		m, fs := Check(d.dir, "", s.Schema, s.Engine)
+		m, fs := Check(d.dir, "", s.schema(), s.Engine)
 		var err error
 		switch {
 		case len(fs) > 0:

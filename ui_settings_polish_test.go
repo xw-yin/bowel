@@ -142,12 +142,12 @@ func TestSkinCardsFillTheRow(t *testing.T) {
 		tt.Advance(time.Second)
 		tt.Frame()
 		var cards []ui.Rect
-		for _, k := range skins {
-			b, ok := tt.AccessByRole(ui.RoleButton, k.name())
+		for _, k := range allSkins() {
+			b, ok := skinTileOf(tt, k)
 			if !ok {
 				t.Fatalf("%v: no card for %s", w, k.name())
 			}
-			cards = append(cards, b.Bounds)
+			cards = append(cards, b)
 		}
 		right := float32(0)
 		for _, r := range cards {
@@ -157,7 +157,7 @@ func TestSkinCardsFillTheRow(t *testing.T) {
 			}
 		}
 		// The row's right edge is within a card of the content's.
-		if right < w-26-skinCardW-10 {
+		if right < w-26-200-10 {
 			t.Errorf("%v: cards end at %v, leaving room for another", w, right)
 		}
 		noUntracked(t, tt)
@@ -223,13 +223,10 @@ func TestSettingsUprightTablet(t *testing.T) {
 	tt := ui.NewTesterWith(u.view, 640, 960, ui.TesterOptions{})
 	tt.Advance(time.Second)
 	tt.Frame() // the grid takes its columns from its width the frame before
-	a, ok1 := tt.AccessByRole(ui.RoleButton, skins[0].name())
-	b, ok2 := tt.AccessByRole(ui.RoleButton, skins[1].name())
-	if !ok1 || !ok2 || a.Bounds.Y != b.Bounds.Y {
-		t.Errorf("the first two skins are not side by side: %v %v", a.Bounds, b.Bounds)
-	}
-	if a.Bounds.W < skinCardW-1 {
-		t.Errorf("a skin card is %v wide, under %v", a.Bounds.W, skinCardW)
+	a, ok1 := skinTileOf(tt, allSkins()[0])
+	b, ok2 := skinTileOf(tt, allSkins()[1])
+	if !ok1 || !ok2 || a.Y != b.Y {
+		t.Errorf("the first two skins are not side by side: %v %v", a, b)
 	}
 	if !tt.HasText("开发者网络") {
 		t.Errorf("开发者网络 is cut off: %q", tt.Texts())

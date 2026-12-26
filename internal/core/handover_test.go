@@ -123,6 +123,11 @@ func streamThrough(t *testing.T, port int) (next func() error) {
 func TestHandOver(t *testing.T) {
 	m, in := handoverManager(t)
 	defer m.Stop()
+	// The core counts as running before the first look at its log file.
+	deadline := time.Now().Add(3 * time.Second)
+	for len(m.Logs()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
 	if len(m.Logs()) == 0 {
 		t.Error("nothing read of the core's log file")
 	}
@@ -183,7 +188,7 @@ func TestHandOver(t *testing.T) {
 		t.Errorf("the connection made before the handover was cut: %v", err)
 	}
 	// Only what the core says from now on: the reload, not its start.
-	deadline := time.Now().Add(3 * time.Second)
+	deadline = time.Now().Add(3 * time.Second)
 	for len(m2.Logs()) == 0 && time.Now().Before(deadline) {
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -221,7 +226,8 @@ func TestCoreOutlivesTheApp(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(exe, "-test.run=^TestLetGoAndExit$", "-test.count=1", "-test.v")
-	cmd.Env = append(os.Environ(), letGoEnv+"="+dir)
+	// The core outlives that process, for this one: it ends with this one.
+	cmd.Env = append(os.Environ(), letGoEnv+"="+dir, testOwnerEnv+"="+strconv.Itoa(os.Getpid()))
 	out, err := cmd.Output()
 	var pid, port int
 	if m := regexp.MustCompile(`let go: pid=(\d+) port=(\d+)`).FindStringSubmatch(string(out)); m != nil {

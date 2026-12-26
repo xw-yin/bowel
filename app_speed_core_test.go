@@ -4,14 +4,21 @@ import (
 	"context"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/miekg/dns"
+
+	"github.com/oboo/moho/internal/core"
+	"github.com/oboo/moho/internal/nodedns"
+	"github.com/oboo/moho/internal/ping"
 	"github.com/oboo/moho/internal/routes"
 	"github.com/oboo/moho/internal/settings"
 	"github.com/oboo/moho/internal/speed"
@@ -121,6 +128,68 @@ func TestCoreTestRouteGoesNodeByNode(t *testing.T) {
 	for _, n := range a.snapshot().Nodes {
 		if m := n.On("ai"); !m.Tested || m.Delay == 0 {
 			t.Errorf("%s shows no result on the route: %+v", n.Display, m)
+		}
+	}
+}
+
+// What the core's own check of a provider's nodes found shows once the
+// check is over, also when the providers' lists were read just before it:
+// by themselves they are read again only every nodesEvery.
+func TestCoreHealthCheckShowsItsResults(t *testing.T) {
+	a, _, h := speedApp(t, nil)
+	h.settle(t)
+	a.readTests()
+	tests := func() map[string]int {
+		out := map[string]int{}
+		for _, n := range a.snapshot().Nodes {
+			out[n.Display] = len(n.On("ai").History)
+		}
+		return out
+	}
+	before := tests()
+	a.healthCheck(a.snapshot().Nodes[0].Provider)
+	after := tests()
+	for n, had := range before {
+		if after[n] <= had {
+			t.Errorf("%s shows %d tests after the check, %d before it", n, after[n], had)
+		}
+	}
+}
+
+// A test's result is in the list once the test is over, whatever else
+// refreshes at the time: a refresh that read the list before the result
+// came does not keep that list over the newer one, nor count as the read
+// the result asked for.
+func TestCoreResultsOutlastOtherRefreshes(t *testing.T) {
+	a, nodes, h := speedApp(t, nil)
+	h.settle(t)
+	stop := make(chan struct{})
+	var others sync.WaitGroup
+	for range 3 {
+		others.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					a.refresh()
+				}
+			}
+		})
+	}
+	defer others.Wait()
+	defer close(stop)
+	url := mainURLs(a.settings.Get())["ai"]
+	node := nodes["JP"].Name
+	for i := range 40 {
+		asked := time.Now()
+		a.tests.Now(context.Background(), []speed.Target{{Node: node, URL: url}})
+		a.readTests()
+		a.mu.Lock()
+		got := speed.Tested(a.nodeProxies[node], url)
+		a.mu.Unlock()
+		if got.Before(asked) {
+			t.Fatalf("test %d: the list has one from %v before it was asked for", i, asked.Sub(got))
 		}
 	}
 }
@@ -412,5 +481,148 @@ rules:
 	}
 	if got, _ := h.since(before); got["/t/default"] != 2 {
 		t.Errorf("requests: %v, want 2 on /t/default", got)
+	}
+}
+
+// Two nodes: the system's resolver knows the name of one, and the DNS
+// server the settings give the nodes' names knows the other's. The core
+// connects to the address that server gives, so the ping goes there and not
+// where the system's says: by the list for all the nodes' names, and by a
+// pattern. With no such server set the system's is asked, as before.
+func TestCorePingAsksTheNodesOwnServers(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if _, err := ping.ICMP(ctx, "127.0.0.1", "", time.Second); err != nil {
+		t.Skip("ping can't send here:", err)
+	}
+	system, _ := nameServer(t, map[string]string{"system.bowel.test. A": "127.0.0.1"})
+	own, _ := nameServer(t, map[string]string{"own.bowel.test. A": "127.0.0.1"})
+	systemDNS(t, system)
+	a, _ := routingApp(t, func(s *settings.Settings) { s.DevOff = true })
+	closed, err := core.FreePort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "proxies:\n")
+		for _, name := range []string{"system", "own"} {
+			_, _ = io.WriteString(w, "  - {name: "+name+", type: http, server: "+name+".bowel.test, port: "+strconv.Itoa(closed)+"}\n")
+		}
+	}))
+	t.Cleanup(sub.Close)
+	pv, err := a.addProvider(ctx, sub.URL+"/names")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.refresh()
+	nodes := map[string]string{} // as the provider names it → as the list does
+	for _, n := range a.snapshot().Nodes {
+		if n.Provider == pv.ID {
+			nodes[display(n.Name)] = n.Name
+		}
+	}
+	if nodes["system"] == "" || nodes["own"] == "" {
+		t.Fatalf("the provider's nodes are not listed: %v", nodes)
+	}
+	answers := func(node string) bool {
+		t.Helper()
+		if !a.pingNode(nodes[node]) {
+			t.Fatalf("%s was not pinged", node)
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.pings[nodes[node]].ms > 0
+	}
+	if !answers("system") || answers("own") {
+		t.Fatal("with no servers for the nodes' names, the ping did not go where the system's resolver says")
+	}
+	for _, c := range []struct {
+		name            string
+		servers, policy []string
+	}{
+		{"servers", []string{own}, nil},
+		{"policy", nil, []string{"+.bowel.test=" + own}},
+	} {
+		if err := a.updateSettings(func(s *settings.Settings) {
+			s.ProxyNameservers, s.ProxyNameserverPolicy = c.servers, c.policy
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !answers("own") {
+			t.Errorf("%s: no answer to the ping of the node only the nodes' own server knows", c.name)
+		}
+		if answers("system") {
+			t.Errorf("%s: the ping went where the system's resolver says, for a node the nodes' own server does not know", c.name)
+		}
+	}
+}
+
+// Where the nodes' policy has more than one pattern for a name, the core
+// and a ping's lookup ask the same server for it: the closer pattern's,
+// and of two as close (+.x is both x and .x) the one the config lists
+// later, which is sorted.
+func TestCorePingAsksTheServerTheCoreAsks(t *testing.T) {
+	var mu sync.Mutex
+	asked := map[string][]string{} // server → the names it was asked for
+	server := func(label string) string {
+		conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := &dns.Server{PacketConn: conn, Handler: dns.HandlerFunc(func(w dns.ResponseWriter, q *dns.Msg) {
+			name := strings.ToLower(q.Question[0].Name)
+			mu.Lock()
+			if !slices.Contains(asked[label], name) {
+				asked[label] = append(asked[label], name)
+			}
+			mu.Unlock()
+			m := new(dns.Msg).SetReply(q)
+			if q.Question[0].Qtype == dns.TypeA {
+				m.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: q.Question[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60}, A: net.IPv4(127, 0, 0, 1)}}
+			}
+			_ = w.WriteMsg(m)
+		})}
+		go func() { _ = srv.ActivateAndServe() }()
+		t.Cleanup(func() { _ = srv.Shutdown() })
+		return conn.LocalAddr().String()
+	}
+	x, y := server("x"), server("y")
+	policy := []string{
+		".t1.test=" + x, "+.t1.test=" + y,
+		"t2.test=" + x, "+.t2.test=" + y,
+		"+.t3.test=" + x, ".t3.test=" + y,
+		"+.t4.test=" + x, "t4.test=" + y,
+		"*.t5.test=" + y, "+.t5.test=" + x,
+	}
+	want := map[string][]string{
+		"x": {"a.t1.test.", "a.t4.test.", "b.a.t5.test.", "t2.test."},
+		"y": {"a.t3.test.", "a.t5.test.", "t4.test."},
+	}
+	hosts := []string{"a.t1.test", "t2.test", "a.t3.test", "t4.test", "a.t4.test", "a.t5.test", "b.a.t5.test"}
+	taken := func() map[string][]string {
+		mu.Lock()
+		defer mu.Unlock()
+		got := asked
+		asked = map[string][]string{}
+		for _, names := range got {
+			slices.Sort(names)
+		}
+		return got
+	}
+	var o core.Options
+	nodeErrors(t, func(s *settings.Settings) { s.ProxyNameserverPolicy = policy; o = s.Options }, hosts...)
+	if got := taken(); !maps.EqualFunc(got, want, slices.Equal[[]string]) {
+		t.Fatalf("the core asked %v, want %v", got, want)
+	}
+	for _, h := range hosts {
+		ctx, cancel := context.WithTimeout(context.Background(), pingTimeout)
+		ip, ours, err := nodedns.Lookup(ctx, o, h, "")
+		cancel()
+		if !ours || err != nil || ip != "127.0.0.1" {
+			t.Errorf("%s: %q, asked %v, %v; want 127.0.0.1", h, ip, ours, err)
+		}
+	}
+	if got := taken(); !maps.EqualFunc(got, want, slices.Equal[[]string]) {
+		t.Errorf("a ping's lookup asked %v, the core %v", got, want)
 	}
 }

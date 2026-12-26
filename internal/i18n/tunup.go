@@ -3,14 +3,7 @@ package i18n
 // The strings of a TUN that is wanted and that the core did not bring
 // up, kept apart so that work on other parts merges cleanly.
 
-func init() {
-	for k, v := range jaTunUp {
-		jaTable[k] = v
-	}
-	for k, v := range hantTunUp {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaTunUp, hantTunUp) }
 
 var jaTunUp = map[string]string{
 	"TUN 没有生效": "TUN が機能していません",

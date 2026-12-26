@@ -4,14 +4,7 @@ package i18n
 // (settings.HeroRoute), kept apart from the main tables so that work on
 // other parts merges cleanly.
 
-func init() {
-	for k, v := range jaHeroRoute {
-		jaTable[k] = v
-	}
-	for k, v := range hantHeroRoute {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaHeroRoute, hantHeroRoute) }
 
 var jaHeroRoute = map[string]string{
 	"%s 的出口":               "%s の出口",

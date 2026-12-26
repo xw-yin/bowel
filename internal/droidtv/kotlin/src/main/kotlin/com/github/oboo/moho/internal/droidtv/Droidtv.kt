@@ -16,6 +16,7 @@ import androidx.core.content.FileProvider
 import dev.mygo.*
 import java.io.File
 import java.net.Inet4Address
+import java.net.Inet6Address
 
 // What device the app runs on: a TV or not (as the Flutter app's
 // MainActivity told its Dart side), and its address on the LAN.
@@ -36,6 +37,17 @@ private class AndroidDevice : Device {
         val caps = cm.getNetworkCapabilities(network) ?: return emptyList()
         if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return emptyList()
         return cm.getLinkProperties(network)?.dnsServers?.mapNotNull { it.hostAddress }.orEmpty()
+    }
+
+    override fun linkIPv6(): Link {
+        val none = Link("", emptyList())
+        val cm = Native.context.getSystemService(ConnectivityManager::class.java)
+        val network = cm.activeNetwork ?: return none
+        val caps = cm.getNetworkCapabilities(network) ?: return none
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return none
+        val lp = cm.getLinkProperties(network) ?: return none
+        val addrs = lp.linkAddresses.map { it.address }.filterIsInstance<Inet6Address>().mapNotNull { it.hostAddress }
+        return Link(lp.interfaceName.orEmpty(), addrs)
     }
 
     @Suppress("DEPRECATION")

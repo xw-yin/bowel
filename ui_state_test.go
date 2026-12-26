@@ -78,7 +78,7 @@ func TestStatePopoverOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
-	if !hasTextPart(tt, "所有应用直接上网") {
+	if !hasTextPart(tt, "没设代理的应用直接上网") {
 		t.Errorf("off: %q", tt.Texts())
 	}
 	noUntracked(t, tt)

@@ -16,7 +16,8 @@ import (
 // mihomo (config.parseTun) takes the tun mapping as it is, but for its
 // IPv4 address, which it derives from dns.fake-ip-range ("198.18.0.1/16"
 // when not given), and its IPv6 one, dropped when the top-level ipv6 is
-// false. A cfg that can't be read has a key no readable one has.
+// false: with an empty list there is none to drop. A cfg that can't be read
+// has a key no readable one has.
 func TunKey(cfg []byte) string {
 	var c struct {
 		IPv6 *bool `yaml:"ipv6"`
@@ -37,6 +38,9 @@ func TunKey(cfg []byte) string {
 	ipv6 := true // mihomo's default
 	if c.IPv6 != nil {
 		ipv6 = *c.IPv6
+	}
+	if l, ok := c.Tun["inet6-address"].([]any); ok && len(l) == 0 {
+		ipv6 = false
 	}
 	// yaml.v3 writes a map's keys sorted: the same mapping, the same text.
 	b, err := yaml.Marshal(map[string]any{"tun": c.Tun, "fake-ip-range": c.DNS.FakeIPRange, "ipv6": ipv6})

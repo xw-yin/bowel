@@ -105,6 +105,13 @@ type Config struct {
 	// `mygo build` writes; apps register them at run time with
 	// mygo.App.RegisterURLScheme where there is no installer.
 	URLSchemes []string `json:"urlSchemes"`
+	// OptionalURLSchemes are schemes other apps have too, which this one
+	// takes only once it calls mygo.App.RegisterURLScheme, as when its user
+	// asks for it. macOS wants them in the bundle for that: they are declared
+	// there with the rank Alternate, below every app that declares the scheme
+	// plainly. No other system is told of them, and the Windows uninstaller
+	// takes back one that is still the app's.
+	OptionalURLSchemes []string `json:"optionalUrlSchemes"`
 	// FileAssociations are the types of files the app opens, which reach
 	// mygo.App.OnOpenFile.
 	FileAssociations []FileAssociation `json:"fileAssociations"`
@@ -314,6 +321,10 @@ type IOS struct {
 	// needs the capability Associated Domains, and each host an
 	// apple-app-site-association file.
 	AssociatedDomains []string `json:"associatedDomains"`
+	// Icon is an Icon Composer .icon to use in place of icon: iOS cuts its
+	// corners and lights it itself, and it has its own appearances. icon, a
+	// PNG that keeps its own shape on a desktop, is drawn over white here.
+	Icon string `json:"icon"`
 	// DarkIcon and TintedIcon are optional PNGs for the iOS 18 and later
 	// Home Screen. They use icon as the default appearance.
 	DarkIcon   string `json:"darkIcon"`
@@ -324,6 +335,11 @@ type IOS struct {
 	// BackgroundModes are the app's UIBackgroundModes, as "audio", "fetch"
 	// or "remote-notification", with those its plugins ask for.
 	BackgroundModes []string `json:"backgroundModes"`
+	// Entitlements is a property list of the entitlements the released app
+	// claims (default: all its provisioning profile allows, which for a
+	// capability of several kinds, as Network Extensions, is every kind).
+	// The profile must allow them.
+	Entitlements string `json:"entitlements"`
 	// Extensions are app extensions built apart, as a Network Extension's
 	// packet tunnel built with Xcode, which the app carries in PlugIns/,
 	// each signed with its own provisioning profile before the app.
@@ -340,6 +356,9 @@ type IOSExtension struct {
 	// (default: the installed profile that best fits its identifier and the
 	// distribution, with the app's certificate).
 	ProvisioningProfile string `json:"provisioningProfile"`
+	// Entitlements is a property list of the entitlements it claims in the
+	// released app, as ios.entitlements are the app's.
+	Entitlements string `json:"entitlements"`
 }
 
 // IOSLaunchScreen is the app's launch screen, which has no storyboard: a
@@ -634,6 +653,14 @@ func (c *Config) validate() error {
 			return fmt.Errorf("urlSchemes: %q is not a URL scheme (a letter, then letters, digits, +, - or .)", scheme)
 		}
 	}
+	for _, scheme := range c.OptionalURLSchemes {
+		if !schemeRe.MatchString(scheme) {
+			return fmt.Errorf("optionalUrlSchemes: %q is not a URL scheme (a letter, then letters, digits, +, - or .)", scheme)
+		}
+		if slices.ContainsFunc(c.URLSchemes, func(s string) bool { return strings.EqualFold(s, scheme) }) {
+			return fmt.Errorf("optionalUrlSchemes: %q is in urlSchemes too", scheme)
+		}
+	}
 	for _, v := range []string{c.Name, c.Version, c.Identifier} {
 		if strings.Contains(v, "'") && strings.Contains(v, `"`) {
 			return fmt.Errorf("%q cannot contain both kinds of quotes", v)
@@ -661,6 +688,14 @@ func (c *Config) validate() error {
 // validateMobile checks the sections of phones, which say what the stores
 // and the systems would refuse only much later.
 func (c *Config) validateMobile() error {
+	if src := c.IOS.Icon; src != "" {
+		if !strings.EqualFold(filepath.Ext(src), ".icon") {
+			return fmt.Errorf("ios.icon %s is an Icon Composer .icon", src)
+		}
+		if c.IOS.DarkIcon != "" || c.IOS.TintedIcon != "" {
+			return errors.New("ios.icon has its own dark and tinted appearances: leave ios.darkIcon and ios.tintedIcon out")
+		}
+	}
 	if c.Icon == "" && (c.IOS.DarkIcon != "" || c.IOS.TintedIcon != "") {
 		return errors.New("ios.darkIcon and ios.tintedIcon need a default icon (icon or resources/icon.png)")
 	}

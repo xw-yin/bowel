@@ -7,14 +7,7 @@ package i18n
 // kept apart from the main tables so that work on other parts merges
 // cleanly.
 
-func init() {
-	for k, v := range jaParity {
-		jaTable[k] = v
-	}
-	for k, v := range hantParity {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaParity, hantParity) }
 
 var jaParity = map[string]string{
 	"通知里不显示网速":                "通知に速度を表示しない",

@@ -74,6 +74,7 @@ New projects set `out` to `build`, apart from Vite's `dist`.
 | `resources` | files and directories copied into the app of every platform, next to the contents of the `resources` directory, under their base names; see [resources](distribution.md#resources), and [platform resources](distribution.md#platform-resources) for the files of one platform |
 | `resourcesExclude` | files of the `resources` directory left out of the apps: patterns of their paths there, such as `["**/*.psd", "design"]`, where `**` matches any number of directories; Go source files are always left out. See [leaving files out](distribution.md#leaving-files-out) |
 | `urlSchemes` | the URL schemes the app opens, such as `myapp` for `myapp://…`, which reach `App.OnOpenURL`; see [deep links](app.md#deep-links) |
+| `optionalUrlSchemes` | URL schemes other apps have too, which the app takes only once it calls `App.RegisterURLScheme`; see [deep links](app.md#deep-links) |
 | `fileAssociations` | the file types the app opens, which reach `App.OnOpenFile`; see [file associations](app.md#file-associations) |
 
 Each file association has:
@@ -172,12 +173,14 @@ See [Linux](distribution.md#linux).
 | `orientations` | both | the orientations the app turns to on iPhones, `portrait` and `landscape`; iPads take every one |
 | `multipleWindows` | `false` | lets `WindowOptions.OwnScene` open windows of the system's own on iPad |
 | `associatedDomains` | | the hosts of universal links, as `example.com`, which reach `App.OnOpenURL`; the profile needs the capability Associated Domains |
+| `icon` | | an Icon Composer `.icon` in place of the default `icon`, with its own dark and tinted appearances; it needs Xcode 26 or later |
 | `darkIcon` | | a PNG for the dark Home Screen appearance on iOS 18 and later, alongside the default `icon` |
 | `tintedIcon` | | a grayscale PNG for the tinted Home Screen appearance on iOS 18 and later, alongside the default `icon` |
 | `launchScreen` | | what shows as the app launches: `background`, a color, and `image`, a file |
 | `backgroundModes` | | the app's `UIBackgroundModes`, as `audio`, with those its plugins ask for |
-| `extensions` | | prebuilt app extensions, as a Network Extension, each `path`, its `.appex`, and `provisioningProfile`: copied into `PlugIns/` and signed with their own profiles (see [App extensions](mobile/building.md#app-extensions)) |
-| `infoPlist` | | extra keys of Info.plist, which replace MyGo's own, as usage descriptions |
+| `entitlements` | all the profile allows | a property list of the entitlements the released app claims, which the profile must allow (see [App extensions](mobile/building.md#app-extensions)) |
+| `extensions` | | prebuilt app extensions, as a Network Extension, each `path`, its `.appex`, `provisioningProfile` and `entitlements`: copied into `PlugIns/` and signed with their own profiles (see [App extensions](mobile/building.md#app-extensions)) |
+| `infoPlist` | | extra keys of Info.plist, which replace MyGo's own, as usage descriptions; `null` leaves one of them out, as `ITSAppUsesNonExemptEncryption`, which is `false`, for an app with encryption of its own |
 
 ## android
 

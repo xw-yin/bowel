@@ -129,6 +129,9 @@ type activityUI struct {
 	hold     *ui.Signal[bool]
 	held     []Conn
 	heldSort string
+	// heldBack is whether the hold has kept the rows from the order
+	// they sort to now: the result's line says so (actOrderHeld).
+	heldBack bool
 }
 
 // newActivityUI is the page as it opens: the active connections, by rate.
@@ -150,7 +153,13 @@ func newActivityUI() activityUI {
 }
 
 // filterApp opens the page on one app's connections.
-func (a *activityUI) filterApp(app string) { a.showConnsOf("app", app) }
+func (a *activityUI) filterApp(app string) {
+	if !namesApps() { // app is a site (App.buildTick)
+		a.showConnsOf("host", app)
+		return
+	}
+	a.showConnsOf("app", app)
+}
 
 // showLogs opens the page on its logs.
 func (a *activityUI) showLogs() { a.tab.Set(actTabLogs) }
@@ -281,11 +290,21 @@ func (a *activityUI) count(status string) int {
 
 // actNode is the name a connection's exit goes by, 直连 when direct.
 func actNode(c Conn) string {
+	if c.Status == "blocked" {
+		return whyWord(c.Why) // it left by nothing
+	}
+	if c.ExitUnknown {
+		return exitUnknown()
+	}
 	if c.Node == "" {
 		return i18n.T("直连", "Direct")
 	}
 	return c.Node
 }
+
+// exitUnknown is what stands for an exit the core doesn't tell
+// (Conn.ExitUnknown).
+func exitUnknown() string { return i18n.T("未知出口", "Unknown exit") }
 
 // actMatch says whether a connection matches the query: words of the form
 // app:, route: (id or name), node:, host:, src: (a device's name or
@@ -338,13 +357,24 @@ func (u *UI) actFiltered() []Conn {
 	a := &u.act
 	sorted := a.sig() + "\x00" + a.sort.Get() + "\x00" + strconv.FormatBool(a.asc.Get())
 	rows := u.actFilter(uiNow())
+	a.heldBack = false
 	if a.hold.Get() && sorted == a.heldSort {
 		// Only the numbers changed: the rows stay where they are, new
 		// ones under them, until the pointer leaves.
-		rows = holdOrder(rows, a.held, func(c Conn) string { return c.ID })
+		held := holdOrder(rows, a.held, func(c Conn) string { return c.ID })
+		a.heldBack = !slices.EqualFunc(rows, held, func(x, y Conn) bool { return x.ID == y.ID })
+		rows = held
 	}
 	a.held, a.heldSort = rows, sorted
 	return rows
+}
+
+// actOrderHeld is whether the rows are held out of the order they sort
+// to now, followed: they would have moved but for the pointer or an
+// open detail.
+func (u *UI) actOrderHeld() bool {
+	u.actRows()
+	return u.act.heldBack
 }
 
 // actRows is actFiltered, followed: the page's memo while it shows.
@@ -580,12 +610,16 @@ func (u *UI) actDeskPage(p *pal) {
 	a := &u.act
 	// Escape closes an open connection's detail; with none open it puts
 	// the window away (view). An open popover of the filter closes first.
-	ui.DynamicOn(func() bool { return u.onPage("activity") && a.open.Get() != "" && !a.pop.Get() }, func(on bool) {
+	ui.DynamicOn(func() bool {
+		return u.onPage("activity") && a.tab.Get() == actTabConns && a.open.Get() != "" && !a.pop.Get()
+	}, func(on bool) {
 		if on {
 			escAway(func() { a.open.Set("") })
 		}
 	})
-	ui.DynamicOn(func() bool { return u.onPage("activity") && a.logOpen.Get() != 0 && !a.pop.Get() }, func(on bool) {
+	ui.DynamicOn(func() bool {
+		return u.onPage("activity") && a.tab.Get() == actTabLogs && a.logOpen.Get() != 0 && !a.pop.Get()
+	}, func(on bool) {
 		if on {
 			escAway(func() { a.logOpen.Set(0) })
 		}
@@ -804,6 +838,9 @@ var actCols = []actCol{
 
 const actGap, actPadX = 10, 4
 
+// actAppCol is 应用 among actCols, left out where no app is known.
+const actAppCol = 1
+
 // actNarrow is whether the table is in a tablet's window too narrow for all
 // its columns (held upright): it then shows what tells a connection apart,
 // and its rate. The rest is in the row's detail, a press away.
@@ -819,7 +856,10 @@ func actWideOnly(i int) bool { return i == 3 || i == 4 || i >= 7 && i <= 9 }
 // actRowWidth is the least width of a row: narrower, the table scrolls sideways.
 func actRowWidth() float32 {
 	w := float32(2*actPadX + actGap*(len(actCols)-1))
-	for _, col := range actCols {
+	for i, col := range actCols {
+		if i == actAppCol && !namesApps() {
+			continue
+		}
 		w += col.w + col.min
 	}
 	return w
@@ -827,7 +867,7 @@ func actRowWidth() float32 {
 
 // actCell sizes an element as column i.
 func actCell(e ui.Element, i int) ui.Element {
-	if actWideOnly(i) && ui.Untrack(actNarrow) {
+	if actWideOnly(i) && ui.Untrack(actNarrow) || i == actAppCol && !namesApps() {
 		return e.Hidden(true)
 	}
 	col := actCols[i]
@@ -952,6 +992,20 @@ func (u *UI) actTable(p *pal) {
 		}
 		return out
 	}, nil)
+	// A detail belongs to its row, even offscreen. Once the row leaves
+	// the filtered table, the detail must no longer hold the order.
+	ui.Watch(func() bool {
+		id := a.open.Get()
+		if id == "" {
+			return false
+		}
+		_, present := byID.Get()[id]
+		return !present
+	}, func(gone, _ bool) {
+		if gone {
+			a.open.Set("")
+		}
+	})
 	// A row on its way out shows its last numbers.
 	live := func(cn Conn) func() Conn {
 		last := cn
@@ -1089,7 +1143,7 @@ func (u *UI) actCells(p *pal, cn Conn, live func() Conn, devs func() map[string]
 		actCell(ui.Row().Style(style.Gap(6), style.Align(style.Center)), 5).Children(func() {
 			swatch(p.routeColor(cn.Route), 8).Style(style.NoShrink(true))
 			spans := []ui.Span{{Text: ui.Untrack(func() string { return u.actRouteName(cn) }), Style: style.Of(style.FontSize(textMeta), style.TextColor(ink2))}}
-			if cn.Node != "" || !u.snap.Peek().route(cn.Route).Direct {
+			if actNode(cn) != "" && !cn.ExitUnknown && (cn.Node != "" || cn.Status == "blocked" || !u.snap.Peek().route(cn.Route).Direct) {
 				spans = append(spans, ui.Span{Text: " · " + actNode(cn), Style: style.Of(style.FontSize(textMeta), style.TextColor(ink2))})
 			}
 			var whole string
@@ -1173,6 +1227,9 @@ func (u *UI) actCells(p *pal, cn Conn, live func() Conn, devs func() map[string]
 // connExit is where cn leaves, in words: its node's place and kind among
 // nodes, or the local network.
 func connExit(nodes []NodeView, cn Conn) string {
+	if cn.ExitUnknown {
+		return i18n.T("内核只记了路由组，没有记是哪个节点", "The core logs the group, not the node")
+	}
 	if cn.Node == "" {
 		return i18n.T("本机网络", "Local network")
 	}
@@ -1238,6 +1295,9 @@ func (u *UI) actDetail(p *pal, cn Conn, devs func() map[string]string) {
 		}
 		if !phone { // over the log's lines, which push it out of sight
 			detailActions(actions)
+		}
+		if blocked {
+			flowRefused(p, cn.Why)
 		}
 		if failed || blocked {
 			u.actInlineLogs(p, host)
@@ -1332,6 +1392,12 @@ var actLogFields = []actField{
 	{"route", "路由组", "Route", []string{"route", "group", "路由", "路由组"}},
 }
 
+// actLogFieldsHere are the log's fields the filter offers: 应用 where the
+// system tells of apps.
+func actLogFieldsHere() []actField {
+	return slices.DeleteFunc(slices.Clone(actLogFields), func(f actField) bool { return f.id == "app" && !namesApps() })
+}
+
 // actLogOther is the kind of a line without a [TCP] or the like.
 const actLogOther = "other"
 
@@ -1387,11 +1453,11 @@ func (a *activityUI) logCount(field, v string) int {
 func (u *UI) actLogSrc() *actSrc {
 	a := &u.act
 	s := &actSrc{
-		key: "log-", q: a.logQ, conds: a.logConds, fields: actLogFields,
+		key: "log-", q: a.logQ, conds: a.logConds, fields: actLogFieldsHere(),
 		count:    a.logCount,
 		countFmt: func(n int) string { return fmt.Sprintf(i18n.T("%d 行", "%d lines"), n) },
 		label:    i18n.T("筛选日志", "Filter the log"),
-		example:  i18n.T("也可以直接在框里输入，比如 kind:dns 或 app:arc", "Or type in the bar, as kind:dns or app:arc"),
+		example:  actExample(i18n.T("也可以直接在框里输入，比如 kind:dns 或 app:arc", "Or type in the bar, as kind:dns or app:arc")),
 		note: func(f string) string {
 			if f == "app" || f == "route" {
 				return i18n.T("提到它的行", "The lines that name it")
@@ -1487,45 +1553,43 @@ func (u *UI) actLogBar(p *pal) {
 	})
 }
 
-// exportsByCopy is whether a file the app made goes out through the
-// system's picker, which takes a copy (mygo.Dialog.SaveCopy): on a phone's
-// system, Files on iOS and the storage access framework on Android.
-func exportsByCopy() bool { return onMobile }
-
 // actExportLogs asks where, and saves lines there as text.
 func (u *UI) actExportLogs(lines []LogLine) {
+	go func() {
+		msg, err := u.exportLogs(lines)
+		if err != nil {
+			msg = err.Error()
+		}
+		if msg != "" {
+			u.toast(msg)
+		}
+	}()
+}
+
+// exportLogs saves lines as text where the user chooses, and is what to say
+// of it: nothing when they chose nowhere.
+func (u *UI) exportLogs(lines []LogLine) (string, error) {
 	var b strings.Builder
 	for _, l := range lines {
 		fmt.Fprintf(&b, "%s %-4s %s\n", l.Time.Format("2006-01-02 15:04:05"), actLogTag(l.Level), l.Text)
 	}
-	text, n := b.String(), len(lines)
-	name := "bowel-log-" + time.Now().Format("2006-01-02-150405") + ".log"
-	go func() {
-		var path string
-		var err error
-		if exportsByCopy() {
-			// A phone's app has no path into another's folders: the file is
-			// made in bowel's own, and the system's picker takes a copy.
-			tmp := filepath.Join(u.app.dataDir, name)
-			if err = os.WriteFile(tmp, []byte(text), 0o644); err == nil {
-				path, err = mygo.Dialog.SaveCopy(tmp, name)
-				os.Remove(tmp)
-			}
-		} else {
-			path, err = mygo.Dialog.Save(mygo.SaveDialogOptions{
-				Parent: u.win, Title: i18n.T("导出日志", "Export log"), DefaultPath: name,
-			})
-			if err == nil && path != "" {
-				err = os.WriteFile(path, []byte(text), 0o644)
-			}
-		}
-		switch {
-		case err != nil:
-			u.toast(err.Error())
-		case path != "":
-			u.toast(fmt.Sprintf(i18n.T("已导出 %d 行到 %s", "Exported %d lines to %s"), n, filepath.Base(path)))
-		}
-	}()
+	path, err := u.app.exportFile(mygo.SaveDialogOptions{
+		Parent: u.win, Title: i18n.T("导出日志", "Export log"),
+		DefaultPath: "bowel-log-" + time.Now().Format("2006-01-02-150405") + ".log",
+	}, func(path string) error { return os.WriteFile(path, []byte(b.String()), 0o644) })
+	if err != nil || path == "" {
+		return "", err
+	}
+	return logExported(path, len(lines)), nil
+}
+
+// logExported says that n lines went to path. A phone's picker does not say
+// what the user called the file there.
+func logExported(path string, n int) string {
+	if exportsByCopy() {
+		return fmt.Sprintf(i18n.T("已导出 %d 行", "Exported %d lines"), n)
+	}
+	return fmt.Sprintf(i18n.T("已导出 %d 行到 %s", "Exported %d lines to %s"), n, filepath.Base(path))
 }
 
 // actLogTag is a level as a line of the log shows it.

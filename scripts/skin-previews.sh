@@ -3,7 +3,8 @@
 # as internal/skingallery.PreviewNames names them: the covers app-light.png
 # and app-dark.png (the app's main window wearing the pack), app-map-*.png
 # (the same with the map open), and the texture-only window-*, map-* and
-# card-*.png.
+# card-*.png. thumb-light-<lang>.png and thumb-dark-<lang>.png are the covers
+# small and in each language, for the app's list of skins.
 #
 #   scripts/skin-previews.sh <out> [id ...]     # no ids: every pack in skins/
 #
@@ -50,7 +51,8 @@ fi
 # key <id>: what the previews of a pack depend on.
 key() {
   if [ -n "$engine" ]; then
-    "$bin" skin key "skins/$1"
+    # And which previews there are of each: t1, with the thumbnails.
+    echo "$("$bin" skin key "skins/$1")-t1"
   else
     sum=$(cd "skins/$1" && find . -type f ! -name '.*' | LC_ALL=C sort | while read -r f; do
       printf '%s\n' "$f"; shasum -a 256 < "$f"
@@ -69,6 +71,13 @@ render() {
         # such preview: render says so and the loop goes on.
         "$bin" skin render "skins/$1" --surface "$surface" --appearance "$look" \
           -o "$2/$surface-$look.png" || echo "skin-previews: no $surface-$look of $1"
+      done
+    done
+    # 1280x800 at 0.4 is 512x320: a card of the list on a 2x screen.
+    for look in light dark; do
+      for lang in zh zh-Hant en ja; do
+        "$bin" skin render "skins/$1" --surface app --appearance "$look" --lang "$lang" --scale 0.4 \
+          -o "$2/thumb-$look-$lang.png" > /dev/null || echo "skin-previews: no thumb-$look-$lang of $1"
       done
     done
   else

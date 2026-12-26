@@ -1,9 +1,15 @@
 package main
 
 import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/oboo/moho/internal/core"
 	"github.com/oboo/moho/internal/mihomo"
 	"github.com/oboo/moho/internal/routes"
 	"github.com/oboo/moho/internal/settings"
@@ -168,5 +174,47 @@ func TestNodeTestForgetsAnOldFailure(t *testing.T) {
 	}
 	if v := nodeTest(nil, "n", "https://a", testedOn("https://a", h), 2*time.Hour, now); !v.Tested || v.Delay != 0 {
 		t.Fatalf("a failure still in its time: %+v", v)
+	}
+}
+
+// A ping goes to the address the core connects to: the one the nodes' own
+// DNS servers give where the settings name some for the node, and as before
+// otherwise, the system's resolver's, or under TUN the core's. Behind the
+// firewall of a TUN on Windows only the core reaches port 53, so it is the
+// core's there too.
+func TestResolveServerAsksTheNodesOwnServers(t *testing.T) {
+	const host = "a.bowel.test"
+	system, _ := nameServer(t, map[string]string{"a.bowel.test. A": "192.0.2.1"})
+	own, _ := nameServer(t, map[string]string{"a.bowel.test. A": "192.0.2.2"})
+	systemDNS(t, system)
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"Answer":[{"type":1,"data":"192.0.2.3"}]}`)
+	}))
+	t.Cleanup(api.Close)
+	c := mihomo.NewTCP(strings.TrimPrefix(api.URL, "http://"), "")
+	servers := core.Options{ProxyNameservers: []string{own}}
+	tun := pingEnv{tunOn: true}
+	for _, tc := range []struct {
+		name string
+		o    core.Options
+		env  pingEnv
+		want string
+	}{
+		{"nothing set", core.Options{}, pingEnv{}, "192.0.2.1"},
+		{"nothing set, TUN", core.Options{}, tun, "192.0.2.3"},
+		{"servers", servers, pingEnv{}, "192.0.2.2"},
+		{"servers, TUN", servers, tun, "192.0.2.2"},
+		{"a pattern", core.Options{ProxyNameserverPolicy: []string{"+.bowel.test=" + own}}, pingEnv{}, "192.0.2.2"},
+		{"another name's pattern", core.Options{ProxyNameserverPolicy: []string{"+.other.test=" + own}}, pingEnv{}, "192.0.2.1"},
+		{"another name's pattern, TUN", core.Options{ProxyNameserverPolicy: []string{"+.other.test=" + own}}, tun, "192.0.2.3"},
+		{"servers only the core can ask", core.Options{ProxyNameservers: []string{"system"}}, pingEnv{}, "192.0.2.1"},
+		{"servers, TUN on Windows", servers, pingEnv{tunOn: true, fenced: true}, "192.0.2.3"},
+	} {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ip, err := resolveServer(ctx, c, tc.o, host, tc.env)
+		cancel()
+		if err != nil || ip != tc.want {
+			t.Errorf("%s: %q, %v; want %s", tc.name, ip, err, tc.want)
+		}
 	}
 }

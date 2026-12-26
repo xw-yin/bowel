@@ -261,6 +261,12 @@ func (u *UI) tvKeepFocus() {
 	}
 }
 
+// tvOn says whether the remote is on the element of key now.
+func (u *UI) tvOn(key string) bool {
+	e, ok := u.tvs().els[key]
+	return ok && e.Valid() && ui.Untrack(e.Focused)
+}
+
 // tvFirstFocus gives e the focus as the window first shows, once: the
 // takeover on 主页, else the page's own name along the top. A remote can
 // only move a focus that is somewhere.
@@ -452,6 +458,7 @@ func (u *UI) tvHome(p *pal) {
 			return label
 		}).Style(style.FontSize(tvSmall), style.FontWeight(600), tvInk(p, p.mute), style.Padding(tvGap+12, 2, 6+tvAir, 2))
 		u.tvGroups(p)
+		u.tvRestoreGroups(p) // ui_tv_restore.go
 		u.tvFullLink(p, i18n.T("全部分组与规则", "All groups and rules"))
 	})
 }
@@ -483,6 +490,8 @@ func (u *UI) tvHeroNow(p *pal) tvHeroNow {
 			h.headline = h.ex.Display
 		case len(s.Nodes) == 0 && s.Mode != "direct":
 			h.headline = i18n.T("还没有节点", "No nodes yet")
+		case s.Mode != "direct" && u.route(h.rid).Ends != "":
+			h.headline = noNodeWord(u.route(h.rid))
 		default:
 			h.headline = i18n.T("直接连接", "Direct")
 		}
@@ -654,7 +663,7 @@ func (u *UI) tvStateLine(p *pal, rid func() string) {
 		case t.On && t.System.Wanted && t.System.Status == "hijacked":
 			return i18n.T("系统代理被改了", "The system proxy was changed"), p.signal
 		case !t.On:
-			return i18n.T("所有应用直接上网", "Apps go online directly"), p.mute
+			return i18n.T("没设代理的应用直接上网", "Apps without a proxy go online directly"), p.mute
 		case s.Mode == "direct":
 			return i18n.T("正在接管 · 直连模式", "Taking over · Direct mode"), p.ink2
 		case s.Mode == "global":
@@ -726,6 +735,9 @@ func (u *UI) tvModeSays(p *pal) {
 		s := u.snap.Get()
 		if s.Mode == "rule" && s.Imported != nil {
 			return fmt.Sprintf(i18n.T("按「%[1]s」自带的 %[2]d 条规则分流。", "Split by the %[2]d rules of %[1]s."), s.Imported.Name, s.Imported.Rules)
+		}
+		if s.Mode == "rule" && s.Below != nil {
+			return fmt.Sprintf(i18n.T("先按你的规则分流，其余按「%s」的规则", "Your rules first, then those of %s"), s.Below.Name)
 		}
 		return map[string]string{
 			// Its two clauses a line each, so the narrow room beside the
@@ -898,7 +910,7 @@ func coreWaiting(s Snapshot) bool {
 func (u *UI) tvGroupExit(p *pal, r RouteView) (exit, delay string, col style.Color) {
 	col = p.mute
 	switch {
-	case r.Reject:
+	case r.Reject || r.Ends != "":
 		return noNodeWord(r), "", col
 	case r.Direct:
 		return i18n.T("直接连接", "Direct"), "", col
@@ -927,7 +939,7 @@ func (u *UI) tvGroupExit(p *pal, r RouteView) (exit, delay string, col style.Col
 // tvCanPick reports whether group r has nodes to choose among: not one
 // whose traffic is refused, and not an imported group's. Followed.
 func (u *UI) tvCanPick(r RouteView) bool {
-	return !r.Reject && u.snap.Get().Imported == nil
+	return !r.Reject && !u.snap.Get().byConfig(r.ID)
 }
 
 // ---- A group's nodes ----

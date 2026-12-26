@@ -6,6 +6,7 @@ import (
 	_ "image/png" // packs' images
 	"math"
 	"strings"
+	"sync"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
@@ -87,7 +88,7 @@ func (d *drawer) particlesOf(o *Obj) {
 		in.Rects = append(in.Rects, ui.Rect{X: x - size/2, Y: y - size/2, W: size, H: size})
 		in.Data = append(in.Data, a0+(a1-a0)*depth, shape, float32(math.Cos(turn)), float32(math.Sin(turn)))
 	}
-	particleShader.DrawInstances(d.pt, in, shader.Options{Uniforms: map[string]any{"Col": col}})
+	particleShader().DrawInstances(d.pt, in, shader.Options{Uniforms: map[string]any{"Col": col}})
 }
 
 func (d *drawer) pairOr(v any, a, b float32) (float32, float32) {
@@ -101,7 +102,10 @@ func (d *drawer) pairOr(v any, a, b float32) (float32, float32) {
 // shape (Shapes), and the cosine and sine of the way it is turned. A dot
 // is soft and round; a star6 three lines through its middle, the first
 // along its turn; a petal an ellipse along its turn; a square a square.
-var particleShader = shader.MustCompile(`package main
+// It is compiled when particles are first drawn, which most skins have none
+// of.
+var particleShader = sync.OnceValue(func() *shader.Shader {
+	return shader.MustCompile(`package main
 
 var Col vec4
 
@@ -135,6 +139,7 @@ func Fragment(dst vec4, pos vec2) vec4 {
 	return vec4(Col.rgb*alpha, alpha)
 }
 `)
+})
 
 // bitmap is a pack's image, decoded once.
 func (p *Pack) bitmap(src string) *ui.Bitmap {

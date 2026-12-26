@@ -90,7 +90,7 @@ func (u *UI) ruleOrderNote(p *pal, s routes.Service, l routes.Rule) {
 	ui.DynamicOn(func() note {
 		o := u.routes.order.Get()
 		switch sh, hid := o.shadows[routes.ShadowKey(s.ID, l.Text)]; {
-		case l.Off || s.Off:
+		case l.Off || s.Off || s.Aside && l.Builtin:
 		case o.aheadOfDev(l):
 			return note{i18n.T("在开发者网络里，所以排在「开发者网络」前面", "Inside Developer networks, so it goes before them"), false}
 		case hid:
@@ -160,17 +160,24 @@ func (u *UI) hiddenBanner(p *pal) {
 }
 
 // exceptNote says which hosts a service's rules leave to the default
-// route (国内网站's Google Play hosts).
-func exceptNote(p *pal, s routes.Service) {
-	if len(s.Except) == 0 {
-		return
+// route (国内网站's Google Play hosts), and which of a list of its own
+// another list has it leave (its cn list's that the gfw list holds too).
+// The second is there while that exception is, so it follows now, the
+// service as it is: turning the list's rule off takes it away.
+func exceptNote(p *pal, s routes.Service, now func() routes.Service) {
+	if len(s.Except) > 0 {
+		shown := make([]string, len(s.Except))
+		for i, d := range s.Except {
+			shown[i] = "*." + d
+		}
+		ui.Textf(i18n.T("例外：%s 不走这里，交给「其他流量」（Google Play 下载应用用到它们）。", "Except %s, which go to Other instead (Google Play downloads apps from them)."), strings.Join(shown, i18n.T("、", ", "))).
+			Style(style.FontSize(textMeta), style.TextColor(p.mute))
 	}
-	shown := make([]string, len(s.Except))
-	for i, d := range s.Except {
-		shown[i] = "*." + d
-	}
-	ui.Textf(i18n.T("例外：%s 不走这里，交给「其他流量」（Google Play 下载应用用到它们）。", "Except %s, which go to Other instead (Google Play downloads apps from them)."), strings.Join(shown, i18n.T("、", ", "))).
-		Style(style.FontSize(textMeta), style.TextColor(p.mute))
+	ui.For(func() []string { return now().ExceptOf() }, func(own string) string { return own }, func(own string) {
+		ui.Textf(i18n.T("例外：同时在 GeoSite 列表 %[1]s 和 %[2]s 里的域名不走这里，交给「其他流量」（%[2]s 列的是在国内连不上的网站）。",
+			"Except domains in both GeoSite lists %[1]s and %[2]s, which go to Other instead (%[2]s lists sites that can't be reached from the mainland)."), own, s.ExceptList).
+			Style(style.FontSize(textMeta), style.TextColor(p.mute))
+	})
 }
 
 // takenByDev is the developer network that takes a connection to host

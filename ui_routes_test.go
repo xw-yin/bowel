@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/oboo/moho/internal/i18n"
 	"github.com/oboo/moho/internal/routes"
 	"github.com/oboo/moho/internal/settings"
 )
@@ -339,6 +340,45 @@ func TestRoutesEditRule(t *testing.T) {
 	}
 }
 
+// TestPhoneRoutesEditRule: at a phone's width a rule being edited has room
+// for what it matches, and its kind, route group, Save and Cancel are all
+// on the screen, whatever the language.
+func TestPhoneRoutesEditRule(t *testing.T) {
+	prev := i18n.Lang()
+	t.Cleanup(func() { i18n.Set(prev) })
+	for _, lang := range []string{"zh", "en", "ja"} {
+		for _, w := range []float32{360, 390} {
+			i18n.Set(lang)
+			u := fixtureUI()
+			r := routes.UserRule{Kind: routes.KindSuffix, Value: "polymarket.com", Route: "dev"}
+			u.snap.Update(func(s *Snapshot) { s.Settings.Rules = []routes.UserRule{r} })
+			tt := ui.NewTester(u.view, w, 800)
+			tt.SetInsets(32, 0, 16, 0)
+			phoneSettle(tt)
+			u.page.Set("settings")
+			u.routesPhoneOpen("dev")
+			u.cellTab().Set("rules")
+			u.routes.svc.Set(routes.MineID("dev"))
+			phoneSettle(tt)
+			if err := tt.Click(i18n.T("编辑", "Edit")); err != nil {
+				t.Fatalf("%s %v: %v: %q", lang, w, err, tt.Texts())
+			}
+			phoneSettle(tt)
+			shot(t, tt, fmt.Sprintf("phone-routes-edit-rule-%s-%v", lang, w))
+			f, ok := tt.AccessByRole(ui.RoleTextField, i18n.T("编辑规则", "Edit rule"))
+			if !ok || f.Bounds.W < 180 {
+				t.Errorf("%s %v: the field is %v wide", lang, w, f.Bounds.W)
+			}
+			for _, name := range []string{i18n.T("保存", "Save"), i18n.T("取消", "Cancel")} {
+				b, ok := tt.AccessByRole(ui.RoleButton, name)
+				if !ok || b.Bounds.W < 30 || b.Bounds.X < 0 || b.Bounds.X+b.Bounds.W > w {
+					t.Errorf("%s %v: %s is off the screen: %v %v", lang, w, name, b.Bounds, ok)
+				}
+			}
+		}
+	}
+}
+
 // TestRoutesNewAndDelete: a new group opens ready to be named, and deleting
 // one asks, then hands its services over.
 func TestRoutesNewAndDelete(t *testing.T) {
@@ -400,6 +440,64 @@ func TestRoutesTester(t *testing.T) {
 	tt.Frame()
 	if u.page.Peek() != "routes" || u.cellSub().Peek() != "ai" || u.routes.svc.Peek() != "claude" {
 		t.Errorf("查看 went to %q %q/%q, service %q", u.page.Peek(), u.cellX().Peek(), u.cellSub().Peek(), u.routes.svc.Peek())
+	}
+}
+
+// TestTesterMainlandException: an address the data's cn list and its gfw
+// list both hold leaves by 其他流量's node, and 查看 opens 国内网站, whose
+// exception it is: the service says so under its rules, for as long as its
+// cn rule is on. With no gfw list in the data it says nothing of it, and the
+// address goes out direct as it did.
+func TestTesterMainlandException(t *testing.T) {
+	const note = "例外：同时在 GeoSite 列表 cn 和 gfw 里的域名不走这里，交给「其他流量」"
+	for _, c := range []struct {
+		name  string
+		lists []string
+		route string
+		noted bool
+	}{
+		{"cn and gfw", []string{"cn", "gfw"}, routes.Default, true},
+		{"no gfw list", []string{"cn"}, "direct", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			old, oldHolds := routes.GeoLists, routes.GeoHolds
+			t.Cleanup(func() { routes.GeoLists, routes.GeoHolds = old, oldHolds })
+			routes.GeoLists = func(kind string) ([]string, bool) { return c.lists, kind == routes.KindGeo }
+			routes.GeoHolds = func(kind, list, host, ip string) (bool, bool) {
+				return kind == routes.KindGeo && slices.Contains(c.lists, list) && host == "www.blocked.bowel-test.dev", true
+			}
+			u := routesFixture(t)
+			u.page.Set("activity")
+			tt := ui.NewTester(u.view, 1060, 1500)
+			tt.Advance(time.Second)
+			typeInto(t, tt, "测试地址", "www.blocked.bowel-test.dev")
+			v := u.route(c.route)
+			see, ok := tt.AccessByRole(ui.RoleButton, "查看 "+v.Name+"："+u.exitWord(v))
+			if !ok {
+				t.Fatalf("the address doesn't leave by %s: %q", v.Name, tt.Texts())
+			}
+			tt.ClickAt(ui.Point{X: see.Bounds.X + see.Bounds.W/2, Y: see.Bounds.Y + see.Bounds.H/2})
+			tt.Advance(time.Second)
+			if u.page.Peek() != "routes" || u.cellSub().Peek() != "direct" || u.routes.svc.Peek() != "cn" {
+				t.Errorf("查看 went to %q %q/%q, service %q", u.page.Peek(), u.cellX().Peek(), u.cellSub().Peek(), u.routes.svc.Peek())
+			}
+			if !hasTextPart(tt, "例外：*.googleapis.cn") || hasTextPart(tt, note) != c.noted {
+				t.Errorf("国内网站's exceptions: %q", tt.Texts())
+			}
+			if !c.noted {
+				return
+			}
+			shot(t, tt, "routes-mainland-blocked")
+			// The cn rule turned off on this page: nothing of the list goes
+			// here now, so there is no exception to speak of until it is back.
+			for _, off := range []bool{true, false} {
+				u.changeRouting(func(st *settings.Settings) { st.Routing.ToggleRule("cn", "GEOSITE,cn") }, nil)
+				tt.Advance(time.Second)
+				if !hasTextPart(tt, "例外：*.googleapis.cn") || hasTextPart(tt, note) == off {
+					t.Errorf("with the cn rule off %v, 国内网站's exceptions: %q", off, tt.Texts())
+				}
+			}
+		})
 	}
 }
 

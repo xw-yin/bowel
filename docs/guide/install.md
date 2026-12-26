@@ -50,7 +50,7 @@ Only one client should take over the system proxy or TUN at a time. Coming from 
 | | macOS | Windows | Linux | Android |
 | --- | --- | --- | --- | --- |
 | Takeover | System proxy or TUN | System proxy or TUN | System proxy (GNOME, KDE) or TUN | System VPN |
-| Gateway mode | Yes | No | Yes | No |
+| Gateway mode | Yes | Manual only | Yes | No |
 | Developer tools | Yes | No | Yes (zsh, bash) | No |
 | Scan QR codes on the screen | Yes | Yes | Yes | No |
 | Scan QR codes with the camera | Yes | No | No | Yes |

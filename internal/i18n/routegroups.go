@@ -4,19 +4,12 @@ package i18n
 // app_mcp_groups.go, the commands of internal/cli/groups.go and the TUI's
 // keys for them, kept apart so that work on other parts merges cleanly.
 
-func init() {
-	for k, v := range jaRouteGroups {
-		jaTable[k] = v
-	}
-	for k, v := range hantRouteGroups {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaRouteGroups, hantRouteGroups) }
 
 var jaRouteGroups = map[string]string{
 	// Agents' tools.
 	"（已关闭）": "（オフ）",
-	"正在使用导入配置自带的路由组：路由组、它们的顺序、节点策略和测速站点都由那份配置决定。select 类型的组仍可选成员（bowel route use、select_node）。先改回 Bowel 自己的路由（bowel routing bowel、set_routing_source），才能管理路由组。": "インポートした設定のルートグループを使用中です。グループとその順序、ノード戦略、テストサイトはその設定のものです。select 型のグループはメンバーを選べます（bowel route use、select_node）。ルートグループを管理するには、先に Bowel のルーティングに戻してください（bowel routing bowel、set_routing_source）。",
+	"正在使用导入配置自带的路由组：路由组、它们的顺序和节点策略都由那份配置决定。select 类型的组仍可选成员（bowel route use、select_node），每个组可以单独设置测速地址（bowel route sites、set_route_sites）。先改回 Bowel 自己的路由（bowel routing bowel、set_routing_source），才能管理路由组。": "インポートした設定のルートグループを使用中です。グループとその順序、ノード戦略はその設定のものです。select 型のグループはメンバーを選べます（bowel route use、select_node）。テスト URL はグループごとに設定できます（bowel route sites、set_route_sites）。ルートグループを管理するには、先に Bowel のルーティングに戻してください（bowel routing bowel、set_routing_source）。",
 	"before、after 和 position 只能给一个":              "before、after、position はどれか一つだけ指定してください",
 	"路由组不能排在自己前后":                                "グループを自分自身の前後には置けません",
 	"其他流量总在最后，不能排在它后面":                           "「その他」は常に最後なので、その後ろには置けません",
@@ -148,18 +141,13 @@ var jaRouteGroups = map[string]string{
 	"恢复路由组":                                 "ルートグループを復元",
 	"恢复路由组「%s」":                             "ルートグループ「%s」を復元",
 	"路由组 %s 没有被删除":                          "ルートグループ %s は削除されていません",
-	"没有叫 %s 的内置路由组":                         "%s という組み込みルートグループはありません",
-	"没有可以恢复的内置路由组":                          "復元できる組み込みルートグループはありません",
 	"可以恢复：%s。用 `bowel route restore <路由>`。": "復元できるもの: %s。`bowel route restore <ルート>` を使ってください。",
-	"已恢复路由组 %s 和它的内置服务":                     "ルートグループ %s と組み込みサービスを復元しました",
-	"恢复内置路由组":                               "組み込みグループを復元",
-	"恢复删掉的内置路由组（ai、media、dev）和它的内置服务；不写路由时列出能恢复的": "削除した組み込みルートグループ（ai、media、dev）と組み込みサービスを復元する。ルートを書かなければ復元できるものを一覧表示",
 }
 
 var hantRouteGroups = map[string]string{
 	// Agents' tools.
 	"（已关闭）": "（已關閉）",
-	"正在使用导入配置自带的路由组：路由组、它们的顺序、节点策略和测速站点都由那份配置决定。select 类型的组仍可选成员（bowel route use、select_node）。先改回 Bowel 自己的路由（bowel routing bowel、set_routing_source），才能管理路由组。": "正在使用匯入設定自帶的路由組：路由組、它們的順序、節點策略和測速網站都由那份設定決定。select 類型的組仍可選成員（bowel route use、select_node）。先改回 Bowel 自己的路由（bowel routing bowel、set_routing_source），才能管理路由組。",
+	"正在使用导入配置自带的路由组：路由组、它们的顺序和节点策略都由那份配置决定。select 类型的组仍可选成员（bowel route use、select_node），每个组可以单独设置测速地址（bowel route sites、set_route_sites）。先改回 Bowel 自己的路由（bowel routing bowel、set_routing_source），才能管理路由组。": "正在使用匯入設定自帶的路由組：路由組、它們的順序和節點策略都由那份設定決定。select 類型的組仍可選成員（bowel route use、select_node），每個組可以單獨設定測速網址（bowel route sites、set_route_sites）。先改回 Bowel 自己的路由（bowel routing bowel、set_routing_source），才能管理路由組。",
 	"before、after 和 position 只能给一个":              "before、after 和 position 只能給一個",
 	"路由组不能排在自己前后":                                "路由組不能排在自己前後",
 	"其他流量总在最后，不能排在它后面":                           "其他流量總在最後，不能排在它後面",
@@ -291,10 +279,5 @@ var hantRouteGroups = map[string]string{
 	"恢复路由组":                                 "還原路由組",
 	"恢复路由组「%s」":                             "還原路由組「%s」",
 	"路由组 %s 没有被删除":                          "路由組 %s 沒有被刪除",
-	"没有叫 %s 的内置路由组":                         "沒有叫 %s 的內建路由組",
-	"没有可以恢复的内置路由组":                          "沒有可以還原的內建路由組",
 	"可以恢复：%s。用 `bowel route restore <路由>`。": "可以還原：%s。用 `bowel route restore <路由>`。",
-	"已恢复路由组 %s 和它的内置服务":                     "已還原路由組 %s 和它的內建服務",
-	"恢复内置路由组":                               "還原內建路由組",
-	"恢复删掉的内置路由组（ai、media、dev）和它的内置服务；不写路由时列出能恢复的": "還原刪掉的內建路由組（ai、media、dev）和它的內建服務；不寫路由時列出能還原的",
 }

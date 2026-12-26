@@ -36,6 +36,8 @@ func (p flutterPrefs) applyLook(s *settings.Settings) {
 	// setSkin stored ""); here the settings hold the color itself (skinPick).
 	if sk := skinByID(s.Skin); p.values["accent"] == "" && p.values["skin"] != "" && sk.id == s.Skin {
 		s.Accent = sk.accent
+	} else if c := formerAccent(p.values["skin"]); p.values["accent"] == "" && c != "" {
+		s.Accent = c // loadSkins brings the skin itself
 	}
 	str("borders", &s.Borders)
 	if v, ok := p.values["skinStill"]; ok {

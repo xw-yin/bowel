@@ -53,7 +53,7 @@ func TestTVSkinShots(t *testing.T) {
 	onTV, tvOwn = tv, tv
 	defer func() { onTV, tvOwn = was, was }()
 	only := os.Getenv("MOHO_TV_SKIN")
-	for _, k := range skins {
+	for _, k := range allSkins() {
 		if only != "" && !strings.Contains(","+only+",", ","+k.id+",") {
 			continue
 		}
@@ -111,7 +111,7 @@ func sheet(t *testing.T, path string, imgs []image.Image) {
 func TestTVSkinLook(t *testing.T) {
 	was := onTV
 	defer func() { onTV, tvOwn = was, was }()
-	for _, k := range skins {
+	for _, k := range allSkins() {
 		for _, base := range []*pal{k.light, k.dark} {
 			if base == nil {
 				continue

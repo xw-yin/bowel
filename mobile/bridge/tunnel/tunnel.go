@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Oboo Cheng
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package tunnel runs mihomo as a library inside the iOS packet tunnel
 // extension. It reads the config.yaml the app wrote into the App Group
 // folder, points the core's TUN at the utun descriptor the system gave the

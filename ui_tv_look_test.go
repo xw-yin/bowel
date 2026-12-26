@@ -88,3 +88,39 @@ func TestTVLook(t *testing.T) {
 	shot(t, tt, "tvl-accent-picked")
 	noUntracked(t, tt)
 }
+
+// TestTVGallery: after the skins on the TV come the gallery's. OK downloads
+// one and puts it on, and the remote stays on it.
+func TestTVGallery(t *testing.T) {
+	onlyPaper(t)
+	asTV(t)
+	g := newTestGallery(t, threePacks)
+	st := engineStore(t, g, "blueprint-pro", "sakura-night")
+	u, _, pump := galleryPage(t, st, 760, 900, func(u *UI) { u.set.section.Set("about") })
+	u.page.Set("settings")
+	tt := ui.NewTester(u.view, 960, 540)
+	tvSettle(tt)
+	readGallery(t, pump)
+	tvSettle(tt)
+	if tt.HasText("未来") {
+		t.Errorf("a skin for a newer Bowel is in the row: %q", tt.Texts())
+	}
+	got := ""
+	for i := 0; i < 12 && got != "纸墨"; i++ {
+		got = tvWalk(tt, ui.KeyDown)[0]
+	}
+	if got := tvWalk(tt, ui.KeyRight, ui.KeyRight); got[1] != "夜樱，下载" {
+		t.Fatalf("right along the skins: %q", got)
+	}
+	tt.Key(0, ui.KeyEnter)
+	tvSettle(tt)
+	if got := tvFocused(tt); got != "夜樱，正在下载…" {
+		t.Errorf("OK on 夜樱: %q", got)
+	}
+	pump("the download", func() bool { return len(skinGal.st.Peek().busy) == 0 })
+	tvSettle(tt)
+	if s := u.shownSettings().Skin; s != "sakura-night" || tvFocused(tt) != "夜樱" {
+		t.Errorf("wearing %s, the remote on %q", s, tvFocused(tt))
+	}
+	shot(t, tt, "tvl-gallery")
+}

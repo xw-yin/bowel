@@ -110,6 +110,7 @@ func (u *UI) routesPhoneList(p *pal) {
 				})
 				u.routesPhoneRow(p, other, func() bool { return false })
 			})
+			ui.Show(func() bool { return !sortingNow() }, func() { u.restoreGroupsPhone(p) })
 			inner := func() []GroupView {
 				if sortingNow() {
 					return nil
@@ -117,7 +118,7 @@ func (u *UI) routesPhoneList(p *pal) {
 				return u.innerGroups()
 			}
 			ui.Show(func() bool { return len(inner()) > 0 }, func() {
-				phoneSec(p, i18n.T("只被其他组使用的组", "Groups only other groups use"))
+				phoneSec(p, u.innerWord())
 			})
 			ui.For(inner, func(g GroupView) string { return g.Name }, func(g GroupView) {
 				name := g.Name
@@ -488,7 +489,7 @@ func (u *UI) phoneRouteNodeSheet(p *pal) {
 		if r.ID == "" {
 			return "", GroupView{}, false, false
 		}
-		if u.imported() {
+		if u.snap.Get().byConfig(t) {
 			if g, ok := u.importedGroup(r); ok {
 				return r.Name, g, true, g.Selectable
 			}
@@ -980,6 +981,7 @@ func (u *UI) servicesHeadPhone(p *pal, rid string) {
 					b.OnClick(func() { open.Set(true) })
 				}
 				provPhoneBtn(p, i18n.T("＋ 导入规则集", "＋ Import rule set"), false).Key("ruleset").Style(style.Grow(1), style.Justify(style.Center)).OnClick(u.openRuleSetImport)
+				provPhoneBtn(p, i18n.T("＋ 导入服务包", "＋ Import service pack"), false).Key("pack").Style(style.Grow(1), style.Justify(style.Center)).OnClick(func() { u.openPackImport(rid) })
 				provPhoneBtn(p, i18n.T("＋ 新建服务", "＋ New service"), false).Key("new-svc").Style(style.Grow(1), style.Justify(style.Center)).OnClick(func() { u.newService(rid) })
 			})
 			phoneSheet(p, open, i18n.T("移入已有服务", "Move a service here"), i18n.T("从其他路由组移到这里", "From another route group"), func() {

@@ -81,16 +81,25 @@ func actFieldOf(id string) actField {
 func (f actField) title() string { return i18n.T(f.zh, f.en) }
 
 // actFieldIDs are the fields the filter offers: 来源 where there can be
-// devices through the gateway.
+// devices through the gateway, 应用 where the system tells of apps.
 func actFieldIDs() []string {
 	var out []string
 	for _, f := range actFields {
-		if f.id == "src" && !gatewaySupported() {
+		if f.id == "src" && !gatewaySupported() || f.id == "app" && !namesApps() {
 			continue
 		}
 		out = append(out, f.id)
 	}
 	return out
+}
+
+// actExample is the filter's example s, which names an app, or one of a
+// route group alone where no app is known.
+func actExample(s string) string {
+	if namesApps() {
+		return s
+	}
+	return i18n.T("也可以直接在框里输入，比如 route:游戏", "Or type in the bar, as route:game")
 }
 
 // actOpt is a value a field can take, and what the interface calls it.
@@ -177,7 +186,7 @@ func actFieldValue(field string, c Conn, v string, devs map[string]string) bool 
 	case "route":
 		return c.Route == v
 	case "node":
-		return actNode(c) == v
+		return c.Status != "blocked" && actNode(c) == v
 	case "net":
 		return strings.EqualFold(c.Network, v)
 	case "host":
@@ -241,7 +250,12 @@ func (u *UI) actOptions(field string) []actOpt {
 			add(r.ID, r.Name)
 		}
 	case "node":
-		words(actNode)
+		words(func(c Conn) string {
+			if c.Status == "blocked" { // why it was refused is no exit
+				return ""
+			}
+			return actNode(c)
+		})
 	case "net":
 		add("TCP", "TCP")
 		add("UDP", "UDP")
@@ -454,7 +468,7 @@ func (u *UI) actConnSrc() *actSrc {
 		count:    func(f, v string) int { return u.actActive(f, v, u.actDevNames()) },
 		countFmt: func(n int) string { return fmt.Sprintf(i18n.T("%d 个活跃", "%d active"), n) },
 		label:    i18n.T("筛选连接", "Filter connections"),
-		example:  i18n.T("也可以直接在框里输入，比如 route:游戏 或 app:cur", "Or type in the bar, as route:game or app:cur"),
+		example:  actExample(i18n.T("也可以直接在框里输入，比如 route:游戏 或 app:cur", "Or type in the bar, as route:game or app:cur")),
 		note: func(f string) string {
 			if f == "src" {
 				return i18n.T("本机是这台电脑上的应用，其余是经过网关的设备", "This computer is its own apps; the rest are devices through the gateway")
@@ -1163,6 +1177,15 @@ func (u *UI) actResultHead(p *pal) {
 		}
 		what.Children(func() {
 			actCount(p, a.filtered, n, word)
+			if !a.phone {
+				// The order would have changed: say why it hasn't, so a
+				// held table doesn't read as a sort that stopped working.
+				ui.Show(u.actOrderHeld, func() {
+					ui.Text(i18n.T("顺序暂不更新", "Order held")).Key("order-held").
+						Style(style.FontSize(textMeta), style.TextColor(p.mute), style.NoWrap(true), style.NoShrink(true)).
+						Tooltip(i18n.T("数字照常更新。指针离开列表、展开的连接收起后，按当前排序重新排列。", "Numbers keep updating. Rows re-sort once the pointer leaves the list and no connection is open."))
+				})
+			}
 			ui.Show(func() bool { return len(live.Get()) > 0 || a.actArmed() }, func() {
 				// Made again as it arms and disarms: its kind changes.
 				ui.DynamicOn(a.actArmed, func(armed bool) {

@@ -320,7 +320,7 @@ func (u *UI) routesPane(p *pal, w float32, inPage bool) {
 							return
 						}
 						open := sel.Peek()
-						slide(ui.Text(i18n.T("只被其他组使用的组", "Groups only other groups use")).Style(style.FontSize(textLabel), style.TextColor(p.mute), style.Padding(space3, space4, space1, paneX), style.BorderColor(p.hair), style.BorderWidth(1, 0, 0, 0)), fromLeft)
+						slide(ui.Text(u.innerWord()).Style(style.FontSize(textLabel), style.TextColor(p.mute), style.Padding(space3, space4, space1, paneX), style.BorderColor(p.hair), style.BorderWidth(1, 0, 0, 0)), fromLeft)
 						slide(ui.Column().Style(style.Gap(2), style.Padding(0, 8, 8, 8)), fromLeft).Children(func() {
 							for _, g := range groups {
 								u.importedItem(p, g, "g:"+g.Name == open)
@@ -428,35 +428,26 @@ func (u *UI) routeCard(p *pal, rid string, sel func() string) {
 	})).OnClick(func() { u.openGroup(rid) })
 }
 
-// restoreGroups is the button that brings back deleted built-in groups (AI
-// 服务, 流媒体, 开发), in what wrap makes for it; nothing while all are there.
+// restoreGroups is the button that brings back deleted groups (AI 服务,
+// 流媒体, 开发, a group pack's), in what wrap makes for it; nothing while all are there.
+// Each item says when its group was deleted and what comes back with it.
 func (u *UI) restoreGroups(p *pal, look func(ui.Element), wrap func(btn func())) {
-	ui.DynamicOn(func() string {
-		if u.imported() {
-			return ""
-		}
-		return strings.Join(u.shownSettings().Routing.Restorable(), "\x00")
-	}, func(key string) {
+	ui.DynamicOn(func() string { return restoreKey(u.restoreChoicesNow()) }, func(key string) {
 		if key == "" {
 			return
 		}
+		cs := ui.Untrack(u.restoreChoicesNow)
 		wrap(func() {
-			b := btnChevron(p, i18n.T("恢复内置分组", "Restore built-in"), false).Key("restore-groups")
+			b := btnChevron(p, i18n.T("恢复分组", "Restore groups"), false).Key("restore-groups")
 			if look != nil {
 				look(b)
 			}
 			b.Menu(func(m *ui.Menu) {
-				for _, gid := range strings.Split(key, "\x00") {
-					name := gid
-					for _, t := range routes.Template() {
-						if t.ID == gid {
-							name = routes.Title(t)
-							break
+				for _, c := range cs {
+					m.Item(c.label).Subtitle(c.sub).OnClick(func() {
+						if u.restoreGroup(c) {
+							u.openGroup(c.id)
 						}
-					}
-					m.Item(fmt.Sprintf(i18n.T("恢复「%s」", "Restore “%s”"), name)).OnClick(func() {
-						u.changeRouting(func(s *settings.Settings) { s.Routing.RestoreGroup(s.Rules, gid) }, nil)
-						u.openGroup(gid)
 					})
 				}
 			})
@@ -492,6 +483,9 @@ func (u *UI) restLine(p *pal, inPage bool) {
 		left = space4 // as the phone's rows
 	}
 	text := i18n.T("以上规则都没命中的走这里", "What none of the rules above matched")
+	if im := ui.Untrack(u.snap.Get).Below; im != nil {
+		text = fmt.Sprintf(i18n.T("以上规则都没命中的，按「%s」的规则走", "What none of the rules above matched goes by %s's"), im.Name)
+	}
 	e := sideSection(p, text, left)
 	if !inPage {
 		u.slideIn(e, fromLeft)
@@ -634,7 +628,7 @@ func (u *UI) narrowEntry(p *pal, rid string, sel func() string, inPage bool) ui.
 // it chooses among. What it uses now is 总控's to show.
 func (u *UI) rangeWord(r RouteView) string {
 	word := u.policyLong(r)
-	if r.Reject || u.snap.Get().Imported != nil || !routes.ChoosesExit(r.ID) {
+	if r.Reject || u.snap.Get().byConfig(r.ID) || !routes.ChoosesExit(r.ID) {
 		return word
 	}
 	q := u.policy(r.ID)
@@ -951,7 +945,7 @@ func (u *UI) exitCard(p *pal, rid string, inPage bool) {
 			return "" // refused or direct: the tab under it says what that is
 		}
 		var parts []string
-		if !u.imported() && routes.ChoosesExit(rid) {
+		if !u.snap.Get().byConfig(rid) && routes.ChoosesExit(rid) {
 			// Direct is chosen, and not in effect yet: the node still is.
 			if key := u.policyType(rid); key != "direct" {
 				for _, t := range policyTypes(rid) {
@@ -1092,11 +1086,13 @@ func (u *UI) detailTitle(p *pal, rid string, all []routes.Route, group routes.Ro
 // serviceToggle is 停用 or 启用 of the service whose page shows, in the
 // service's header bar, for a service that can be turned off.
 func (u *UI) serviceToggle(p *pal, s routes.Service) {
-	if !s.Builtin && s.Source == "" {
+	// One of the user's own can be off too: a group pack's service they had
+	// moved and turned off is theirs once the pack drops it.
+	if !s.Builtin && s.Source == "" && s.Pack == "" && !s.Off {
 		return
 	}
 	label := i18n.T("停用", "Turn off")
-	if s.Off {
+	if s.Off || s.Aside {
 		label = i18n.T("启用", "Turn on")
 	}
 	btn(p, label).Key("svc-toggle").Style(style.NoShrink(true)).OnClick(func() {
@@ -1178,7 +1174,12 @@ func (u *UI) serviceMore(p *pal, s routes.Service) {
 				u.changeRouting(func(st *settings.Settings) { st.Rules = st.Routing.RemoveService(st.Rules, s.ID) }, nil)
 			})
 		}
-		if !s.Builtin {
+		switch {
+		case packPart(s): // its own rules can be switched off; it goes with the pack
+			m.Item(fmt.Sprintf(i18n.T("删除分组包「%s」", "Delete group pack “%s”"), u.snapNow().Packs[s.Pack].Name)).Danger().OnClick(func() { u.askDelete(itemDel{svc: s.ID}) })
+		case s.Pack != "":
+			m.Item(fmt.Sprintf(i18n.T("删除服务包「%s」", "Delete service pack “%s”"), routes.ServiceTitle(s))).Danger().OnClick(func() { u.askDelete(itemDel{svc: s.ID}) })
+		case !s.Builtin:
 			m.Item(fmt.Sprintf(i18n.T("删除服务「%s」", "Delete service “%s”"), routes.ServiceTitle(s))).Danger().OnClick(func() { u.askDelete(itemDel{svc: s.ID}) })
 		}
 	})
@@ -1581,6 +1582,62 @@ func (u *UI) setPolicyType(rid, key string) {
 	}
 }
 
+// quicSay is what 拦下 QUIC does, in a line.
+func quicSay() string {
+	return i18n.T("这个路由组的 QUIC（UDP 443）改用 TCP 走节点；部分语音、实时功能可能受影响", "This group's QUIC (UDP 443) falls back to TCP through the node; some voice and real-time features may be affected")
+}
+
+// quicApplies says whether 拦下 QUIC means anything for group rid as the
+// settings shown have it (routes.Route.BlocksQUIC): while it goes by a
+// node, its own or the default route's. Going direct, or following a
+// default route that goes direct, it is hidden and kept. 直连 and 拦截
+// have no strategy tab to show it in, and an imported config's groups
+// another one (groupPolicyTabOn).
+func (u *UI) quicApplies(rid string) bool {
+	if !routes.ChoosesExit(rid) || u.policy(rid).Direct {
+		return false
+	}
+	return !u.following(rid) || !u.policy(routes.Default).Direct
+}
+
+// quicOpt is 拦下 QUIC of group rid: a switch, with what it does beside
+// it. On a phone the whole row is the switch, as its settings' rows are.
+func (u *UI) quicOpt(p *pal, rid string) {
+	on := func() bool { return u.policy(rid).BlockQUIC }
+	title := i18n.T("拦下 QUIC", "Block QUIC")
+	if ui.Untrack(onPhone) {
+		pos := ui.AnimateTo(func() float32 {
+			if on() {
+				return 1
+			}
+			return 0
+		}, motionShort)
+		b := ui.ButtonBase().Key("quic").Style(style.Direction(style.Horizontal), style.Width(style.Fill), style.Gap(space3), style.Align(style.Center)).
+			Role(ui.RoleSwitch).Label(title).Checked(on)
+		b.OnClick(func() { u.setBlockQUIC(rid, !ui.Untrack(on)) }).Children(func() {
+			ui.Column().Style(style.Gap(2), style.Grow(1), style.Basis(0), style.MinWidth(0)).Children(func() {
+				ui.Text(title).Style(style.FontSize(phoneTextBody), style.FontWeight(500), style.TextColor(p.ink), style.NoWrap(true))
+				ui.Text(quicSay()).Style(style.FontSize(phoneTextMeta), style.TextColor(p.mute))
+			})
+			phoneSwitchMark(p, pos.Get, false)
+		})
+		return
+	}
+	ui.Row().Key("quic").Style(style.Gap(space3), style.Align(style.Center)).Children(func() {
+		appSwitch(p, on, func(v bool) { u.setBlockQUIC(rid, v) }).Key("quic-switch").Label(title).Style(style.NoShrink(true))
+		ui.Column().Style(style.Gap(1), style.Grow(1), style.Basis(0), style.MinWidth(0)).Children(func() {
+			ui.Text(title).Style(style.FontSize(textBody), style.FontWeight(500), style.TextColor(p.ink), style.NoWrap(true))
+			ui.Text(quicSay()).Style(style.FontSize(textMeta), style.TextColor(p.mute), style.MaxLines(2), style.Ellipsis("…"))
+		})
+	})
+}
+
+// setBlockQUIC turns 拦下 QUIC of group rid on or off, and closes its
+// connections, so that QUIC already open falls back to TCP at once.
+func (u *UI) setBlockQUIC(rid string, on bool) {
+	u.changeRouting(func(s *settings.Settings) { s.Routing.SetBlockQUIC(rid, on) }, func() { u.app.closeRoute(rid) })
+}
+
 // detailNote is a line of the detail on a quiet fill.
 func detailNote(p *pal, text string) ui.Element {
 	if flat(p) { // told by its color
@@ -1604,6 +1661,13 @@ func (u *UI) groupPolicyTabOn(p *pal, r RouteView, w float32, seePage string) {
 				detailNote(p, fmt.Sprintf(i18n.T("这个分组来自导入的配置「%s」，类型是%s。策略在配置文件里改；下面可以换成员节点。", "This group is from the imported config %s, of kind %s. Its strategy is changed in the config; its members can be changed below."), im.Name, groupKindWord(g.Kind)))
 			})
 		}
+		u.groupPicker(p, r)
+		return
+	}
+	if im := u.snap.Peek().Below; im != nil && rid == routes.Default {
+		ui.Column().Style(style.NoShrink(true), style.Padding(12, paneX, 0, paneX)).Children(func() {
+			detailNote(p, fmt.Sprintf(i18n.T("你的规则都没命中的流量，按「%s」自带的规则分流。下面是它的规则也没命中时用的组，可以换成员节点；它的其他组在列表里。", "What none of your rules matched goes by the rules of %s. Below is the group for what those leave too, whose members can be changed; its other groups are in the list."), im.Name))
+		})
 		u.groupPicker(p, r)
 		return
 	}
@@ -1640,6 +1704,7 @@ func (u *UI) groupPolicyTabOn(p *pal, r RouteView, w float32, seePage string) {
 				}
 				ui.Text(text).Style(style.FontSize(textMeta), style.TextColor(p.ink2), style.Padding(9, 12), style.Radius(p.r(radiusBox)), style.Background(p.hair2))
 			})
+			ui.Show(func() bool { return u.quicApplies(rid) }, func() { u.quicOpt(p, rid) })
 		})
 	}
 	ui.Show(direct, func() {
@@ -1810,7 +1875,7 @@ func (u *UI) servicePage(p *pal, s routes.Service) {
 				if !ok {
 					return ""
 				}
-				return fmt.Sprintf("%s\x00%s\x00%v\x00%v\x00%v\x00%v\x00%s\x00%s", sv.ID, sv.Name, sv.Off, sv.Builtin, sv.Changed, sv.Mine, sv.Source, sv.Group)
+				return fmt.Sprintf("%s\x00%s\x00%v\x00%v\x00%v\x00%v\x00%s\x00%s\x00%s", sv.ID, sv.Name, sv.Off || sv.Aside, sv.Builtin, sv.Changed, sv.Mine, sv.Source, sv.Group, sv.Pack)
 			}
 			ui.DynamicOn(svcKey, func(key string) {
 				if key == "" {

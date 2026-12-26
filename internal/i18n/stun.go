@@ -3,14 +3,7 @@ package i18n
 // The strings of the switch that blocks STUN, kept apart so that work on
 // other parts merges cleanly.
 
-func init() {
-	for k, v := range jaSTUN {
-		jaTable[k] = v
-	}
-	for k, v := range hantSTUN {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaSTUN, hantSTUN) }
 
 var jaSTUN = map[string]string{
 	"禁用 STUN": "STUN をブロック",

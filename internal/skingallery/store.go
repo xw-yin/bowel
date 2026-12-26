@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -38,6 +39,7 @@ const Fallback = "paper"
 // gallery it installs them from.
 type Store struct {
 	Dir        string            // <config>/skins
+	Mine       string            // <config>/my-skins, the user's own (mine.go); "" for none
 	IndexURL   string            // DefaultIndexURL when empty
 	PublicKey  ed25519.PublicKey // ReleaseKey's when nil
 	AppVersion string            // "" (a development build) installs anything
@@ -48,6 +50,7 @@ type Store struct {
 	BuiltinVersion func(id string) string
 	Client         *http.Client
 	Schema         *jsonschema.Schema // skins/schema.json; nil skips it
+	SchemaJSON     []byte             // the same as text, for a Schema compiled when a pack is first checked
 	Engine         Checker            // the engine's check; nil skips it
 	Registry       Registry           // nil: nothing is told
 
@@ -61,6 +64,7 @@ type Pack struct {
 	Dir     string
 	Builtin bool
 	Dev     bool // loaded from a folder for development, not installed
+	Mine    bool // the user's own, kept in Store.Mine
 }
 
 // Name is the pack's name in lang, falling back to English.
@@ -160,13 +164,21 @@ func (s *Store) Preview(e Entry, name string) string {
 // Fetch downloads the index and its signature, index.json.sig beside it,
 // and answers the index only when the release key signed it.
 func (s *Store) Fetch(ctx context.Context) (*Index, error) {
+	// Both at once: on a slow line each is seconds of its own.
+	var sig []byte
+	var sigErr error
+	got := make(chan struct{})
+	go func() {
+		defer close(got)
+		sig, sigErr = s.get(ctx, s.indexURL()+".sig", maxSig)
+	}()
 	body, err := s.get(ctx, s.indexURL(), maxIndex)
+	<-got
 	if err != nil {
 		return nil, err
 	}
-	sig, err := s.get(ctx, s.indexURL()+".sig", maxSig)
-	if err != nil {
-		return nil, err
+	if sigErr != nil {
+		return nil, sigErr
 	}
 	if err := Verify(s.key(), body, string(sig)); err != nil {
 		return nil, err
@@ -200,6 +212,9 @@ func (s *Store) Install(ctx context.Context, e Entry) error {
 	if s.isBuiltin(e.ID) && !s.BuiltinUpdate(e) {
 		return fmt.Errorf("%s %s: %w", e.ID, e.Version, ErrBuiltinCurrent)
 	}
+	if s.IsMine(e.ID) {
+		return fmt.Errorf("%s: %w", e.ID, ErrMine)
+	}
 	if err := s.Installable(e); err != nil {
 		return err
 	}
@@ -226,20 +241,55 @@ func (s *Store) Install(ctx context.Context, e Entry) error {
 	if err := unzip(body, pack, e.Files); err != nil {
 		return fmt.Errorf("%s: %w", e.ID, err)
 	}
-	m, fs := Check(pack, e.ID, s.Schema, s.Engine)
+	m, fs := Check(pack, e.ID, s.schema(), s.Engine)
 	if len(fs) > 0 {
 		return fmt.Errorf("%s does not pass the checks:\n%w", e.ID, fs)
 	}
 	if m.Version != e.Version {
 		return fmt.Errorf("%s: skin.json says version %s, the index %s: %w", e.ID, m.Version, e.Version, ErrHash)
 	}
-	return s.put(pack, e.ID)
+	return s.put(s.Dir, pack, e.ID)
 }
 
-// put moves the checked pack at from into Dir/id, replacing what is there,
-// and registers it.
-func (s *Store) put(from, id string) error {
-	dst := filepath.Join(s.Dir, id)
+// Adopt puts the pack id, whose files the app carries, in Dir as Install
+// does one from the gallery, and registers it. One of that id that is
+// here already stays as it is.
+func (s *Store) Adopt(files fs.FS, id string) error {
+	if !ValidID(id) {
+		return fmt.Errorf("%q is not a skin id", id)
+	}
+	if s.Has(id) {
+		return nil
+	}
+	if err := os.MkdirAll(s.Dir, 0o755); err != nil {
+		return err
+	}
+	stage, err := os.MkdirTemp(s.Dir, ".install-"+id+"-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stage)
+	pack := filepath.Join(stage, id)
+	if err := os.CopyFS(pack, files); err != nil {
+		return err
+	}
+	return s.put(s.Dir, pack, id)
+}
+
+// schema is what packs are checked against. Most runs check none, and
+// compiled it is most of a megabyte.
+func (s *Store) schema() *jsonschema.Schema {
+	if s.Schema != nil || s.SchemaJSON == nil {
+		return s.Schema
+	}
+	c, _ := CompileSchema(s.SchemaJSON) // the app's own: tests catch one that does not compile
+	return c
+}
+
+// put moves the checked pack at from into root/id (root is Dir or Mine),
+// replacing what is there, and registers it.
+func (s *Store) put(root, from, id string) error {
+	dst := filepath.Join(root, id)
 	old := ""
 	if _, err := os.Lstat(dst); err == nil {
 		old = filepath.Join(filepath.Dir(from), "old")
@@ -344,21 +394,15 @@ func safeName(name string) bool {
 	return true
 }
 
-// Installed lists the packs in Dir and those loaded for development, by
-// id. A folder that isn't a pack is left out.
+// Installed lists the packs in Dir, the user's own in Mine and those loaded
+// for development, by id. A folder that isn't a pack is left out.
 func (s *Store) Installed() []Pack {
-	var out []Pack
-	ents, _ := os.ReadDir(s.Dir)
-	for _, d := range ents {
-		if !d.IsDir() || !ValidID(d.Name()) {
-			continue
+	out := packsIn(s.Dir, false)
+	if s.Mine != "" {
+		for _, p := range packsIn(s.Mine, true) {
+			out = slices.DeleteFunc(out, func(q Pack) bool { return q.ID == p.ID })
+			out = append(out, p)
 		}
-		dir := filepath.Join(s.Dir, d.Name())
-		m, err := readMeta(dir)
-		if err != nil || m.ID != d.Name() {
-			continue
-		}
-		out = append(out, Pack{Meta: m, Dir: dir})
 	}
 	s.mu.Lock()
 	for _, d := range s.dev {
@@ -425,7 +469,7 @@ type Update struct {
 func (s *Store) Updates(idx *Index) []Update {
 	var out []Update
 	for _, p := range s.Installed() {
-		if p.Dev {
+		if p.Dev || p.Mine {
 			continue
 		}
 		for _, e := range idx.Packs {
@@ -444,7 +488,7 @@ func (s *Store) Remove(id string) error {
 	s.mu.Lock()
 	_, dev := s.dev[id]
 	s.mu.Unlock()
-	if s.isBuiltin(id) && !dev && !fileExists(filepath.Join(s.Dir, id, "skin.json")) {
+	if s.isBuiltin(id) && !dev && !s.IsMine(id) && !fileExists(filepath.Join(s.Dir, id, "skin.json")) {
 		return ErrBuiltin
 	}
 	if !ValidID(id) {
@@ -454,16 +498,20 @@ func (s *Store) Remove(id string) error {
 	d := s.dev[id]
 	delete(s.dev, id)
 	s.mu.Unlock()
+	root := s.Dir
+	if s.IsMine(id) {
+		root = s.Mine
+	}
 	if d != nil {
 		d.stop()
-	} else if err := os.RemoveAll(filepath.Join(s.Dir, id)); err != nil {
+	} else if err := os.RemoveAll(filepath.Join(root, id)); err != nil {
 		return err
 	}
 	if s.Registry != nil {
 		s.Registry.Unregister(id)
 		// A dev folder may have stood in for an installed copy.
 		if d != nil {
-			if dir := filepath.Join(s.Dir, id); fileExists(filepath.Join(dir, "skin.json")) {
+			if dir := filepath.Join(root, id); fileExists(filepath.Join(dir, "skin.json")) {
 				s.Registry.Register(dir)
 			}
 		}

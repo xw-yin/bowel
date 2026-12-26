@@ -530,7 +530,7 @@ func TestTUISettingsColumnBudgets(t *testing.T) {
 				"testUrl":  raw,
 				"allowLan": json.RawMessage(`false`),
 			}
-			ui.set.Choices = map[string][]string{"skin": settings.SkinIDs(), "logLevel": {"debug", "info"}}
+			ui.set.Choices = map[string][]string{"skin": {"paper", "broadsheet", "neon"}, "logLevel": {"debug", "info"}}
 			ui.sel[tabSettings] = 0
 			body := strings.Join(ui.pageLines(ui.h-6), "\n")
 			for _, want := range tc.want {

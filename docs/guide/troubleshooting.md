@@ -19,7 +19,7 @@ An error while adding or updating a subscription shows as a message, and stays o
 Bowel couldn't download the subscription link. After the colon is why: no connection, a timeout (30 seconds), or a status from the server such as `404 Not Found` or `403 Forbidden`. The message never carries the link, which holds your token.
 
 - `404`, `403`: the link has expired or was reset. Copy a new subscription link from the provider's site.
-- No connection or a timeout: open the same link in a browser. Some providers' subscription addresses can't be reached from some networks; try another network, or update again while the nodes work.
+- No connection or a timeout: open the same link in a browser. Some providers' subscription addresses can't be reached from some networks; try another network, or update again while the nodes work. With working nodes, you can turn on Download subscriptions through Bowel under Settings › Core › Testing.
 
 ### The subscription link returned a web page, not a node list
 
@@ -51,11 +51,11 @@ After a change of settings, a switch of routing or a provider's update, Bowel ha
 
 ### …: the last update wasn't applied; the routing is unchanged
 
-You are routing by a config's own groups (Use its config, under More on the Providers page), and what this update downloaded can't be used: it has no route groups any more, or the core refuses it. Bowel keeps the last one, so the routing doesn't change. Hover over the message for the reason, which starts with "This update wasn't applied; the last one stays:". It is usually a problem in the provider's config; update again later, and if it persists, ask the provider.
+You are routing by a config's own groups (Merge or Overwrite, in How it's used… under More on the Providers page), and what this update downloaded can't be used: it has no route groups any more, or the core refuses it. Bowel keeps the last one, so the routing doesn't change. Hover over the message for the reason, which starts with "This update wasn't applied; the last one stays:". It is usually a problem in the provider's config; update again later, and if it persists, ask the provider.
 
 ### This config's routing can't be read; Bowel's routing is in use
 
-The config in use no longer has route groups that can be read (say the file was replaced by one without `proxy-groups`), so Bowel went back to its own route groups and traffic is still routed. Hover over the message for the reason. Once the config is fixed, select it on the Providers page and choose Use its config under More again.
+The config in use no longer has route groups that can be read (say the file was replaced by one without `proxy-groups`), so Bowel went back to its own route groups and traffic is still routed. Hover over the message for the reason. Once the config is fixed, select it on the Providers page and choose Merge or Overwrite again in How it's used… under More.
 
 ### … of this config's rule sets haven't been downloaded
 
@@ -139,6 +139,7 @@ TUN is on, but the system's DNS queries go around it, so rules by domain see onl
 - **Couldn't point the system's DNS servers into TUN: …**: Bowel's change of the system's DNS failed. Click Retry; if the button is Authorize, authorize once.
 - **The system's DNS server … is on the LAN, so queries don't enter TUN, and “Take over system DNS” is off.**: the system asks a DNS server on the LAN, such as the router's, and TUN leaves traffic to the LAN alone. Click Take over, or turn on Take over system DNS under Settings › TUN.
 - **The system's DNS server … is on the LAN, so queries don't enter TUN. Set it to a public address (as 1.0.0.1), or turn on systemd-resolved.**: Bowel can't change it for you on this computer; do as it says.
+- **Bowel has set every network service's DNS, yet the system still asks Tailscale DNS (…). Turn off "Use Tailscale DNS" in Tailscale (or run `tailscale set --accept-dns=false`); Bowel will continue handling MagicDNS and Split DNS automatically.**: Tailscale is taking over system DNS and bypassing TUN. Turn off **Use Tailscale DNS** in Tailscale's menu or via CLI; Bowel continues routing MagicDNS and Split DNS through Tailscale.
 - **Bowel has set every network service's DNS, yet the system still asks … (a VPN or a profile may set it).**: a VPN or a profile decides which DNS the system uses. Turn that VPN off, or look at which profiles are installed in System Settings.
 
 ### ufw or firewalld is on: with the … stack it may drop TCP on TUN that doesn't use the proxy port, which then times out
@@ -168,6 +169,8 @@ A Fastest or Fallback group found the node it used down, and has moved to anothe
 ### …: … failed the speed test
 
 The node a group uses failed its last test on the group's main test site. It may be a moment's failure: click Test all in the node list to test again. If it stays down, pick another node. A group with a fixed node doesn't switch by itself.
+
+If the group is an imported config's and its nodes only reach a private network, give it [a test URL of its own](providers.md#a-test-url-for-one-group).
 
 ### …: … is refused by …
 

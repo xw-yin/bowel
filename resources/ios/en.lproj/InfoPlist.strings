@@ -1,0 +1,2 @@
+"NSCameraUsageDescription" = "Scans the QR code of a subscription or a node, when you ask it to.";
+"NSLocalNetworkUsageDescription" = "Finds other devices running Bowel on this network, to send and receive settings.";

@@ -9,6 +9,7 @@ import (
 
 	"github.com/oboo/moho/internal/i18n"
 	"github.com/oboo/moho/internal/settings"
+	"github.com/oboo/moho/internal/skingallery"
 )
 
 // 外观 on a TV: the skin, light or dark, the text's size and the theme
@@ -30,13 +31,14 @@ func (u *UI) tvLook(p *pal) {
 
 // tvSkins is a row of the skins, each a card of its colors, sideways: OK
 // wears it, with its own theme color (skinPick). Down into the row lands
-// on the skin worn (the radio group's checked one).
+// on the skin worn (the radio group's checked one). After those on the TV
+// come the gallery's, which OK downloads and then wears; 全部设置 > 外观
+// deletes them.
 func (u *UI) tvSkins(p *pal, cur *skin) {
 	sc := ui.ScrollView().Key("tv-skins").Role(ui.RoleRadioGroup).Label(i18n.T("皮肤", "Skin")).FocusGroup(ui.Horizontal).
 		Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Gap(14), style.Width(style.Fill), style.NoShrink(true), style.Margin(-16, -40, -36, -40), style.Padding(24, 40, 48, 40)) // room for the focus's shadow (tvFocusRoom)
 	sc.Children(func() {
-		for i := range skins {
-			k := &skins[i]
+		for _, k := range allSkins() {
 			on := k.id == cur.id
 			key := "tv-skin:" + k.id
 			b := ui.ButtonBase().Key(key).Style(style.Direction(style.Vertical), style.Width(148), style.Gap(8), style.Padding(6), style.Radius(p.r(tvCardR))).
@@ -56,6 +58,69 @@ func (u *UI) tvSkins(p *pal, cur *skin) {
 				})
 			})
 		}
+		if st := skinStoreFor(u.app); st != nil {
+			u.tvGallery(p, st)
+		}
+	})
+}
+
+// tvGallery are the gallery's skins that aren't on the TV yet, in the row
+// of those that are.
+func (u *UI) tvGallery(p *pal, st *skingallery.Store) {
+	g := &skinGal
+	c := ui.Current()
+	c.After(0, func() { u.readSkinGallery(c, st) })
+	type at struct {
+		idx *skingallery.Index
+		rev int
+	}
+	ui.DynamicOn(func() at { s := g.st.Get(); return at{s.idx, s.rev} }, func(v at) {
+		if v.idx == nil {
+			return
+		}
+		for _, e := range v.idx.Packs {
+			if skinOffered(e.ID) && !skinUsable(e.ID) && st.Installable(e) == nil {
+				u.tvGalleryCard(p, st, e)
+			}
+		}
+	})
+}
+
+func (u *UI) tvGalleryCard(p *pal, st *skingallery.Store, e skingallery.Entry) {
+	name, key := e.Name(i18n.Lang()), "tv-skin:"+e.ID
+	busy := func() bool { return skinGal.st.Get().busy[e.ID] != "" }
+	does := func() string {
+		if busy() {
+			return i18n.T("正在下载…", "Downloading…")
+		}
+		return downloadWord()
+	}
+	b := ui.ButtonBase().Key(key).Style(style.Direction(style.Vertical), style.Width(148), style.Gap(8), style.Padding(6), style.Radius(p.r(tvCardR))).
+		Role(ui.RoleRadio).Checked(false).Label(func() string { return name + i18n.T("，", ", ") + does() })
+	b.OnClick(func() {
+		if !ui.Untrack(busy) {
+			u.installSkin(st, e, true)
+		}
+	})
+	u.tvRefocus(b, key)
+	tvFocusRoom(b, p)
+	img := u.previewOf(st, e, p.dark)
+	b.Children(func() {
+		ui.Box().AccessHidden(true).Style(style.Height(80), style.Width(style.Fill), style.NoShrink(true), style.Radius(p.r(radiusCard)), style.Overflow(style.Clip),
+			style.Background(p.card.Mix(packAccent(p, e.Accent), .2))).Children(func() {
+			ui.Show(func() bool { return img() != nil }, func() {
+				ui.Image(img).Fit(ui.Cover).Style(style.Width(style.Fill), style.Height(style.Fill))
+			})
+		})
+		ui.Row().Style(style.Gap(6), style.Align(style.Center), style.Padding(0, 4)).Children(func() {
+			ui.Text(name).Style(style.FontSize(tvSmall), style.FontWeight(600), tvInk(p, p.ink), style.SingleLine(true), style.Ellipsis("…"), style.Grow(1), style.Basis(0), style.MinWidth(0))
+			ui.Text(func() string {
+				if busy() {
+					return "…"
+				}
+				return "↓"
+			}).Style(style.FontSize(tvSmall), style.FontWeight(600), tvInk(p, p.mute), style.NoShrink(true))
+		})
 	})
 }
 

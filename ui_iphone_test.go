@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/oboo/moho/internal/i18n"
 	"github.com/oboo/moho/internal/settings"
 )
 
@@ -72,6 +73,84 @@ func TestIOSSetupOffersTheVPNAlone(t *testing.T) {
 	for _, s := range []string{"系统代理", "开启后，浏览器和大多数应用会通过 Bowel 上网。"} {
 		if tt.HasText(s) {
 			t.Errorf("the second step offers %q on an iPhone", s)
+		}
+	}
+	noUntracked(t, tt)
+}
+
+// The App Store asks a VPN app to say what happens to the user's data before
+// anything can be done with it (guideline 5.4): the first run's first step
+// says it on an iPhone, in every language, and opens the whole policy.
+func TestIOSSetupSaysWhatHappensToData(t *testing.T) {
+	opened := make(chan string, 1)
+	openWeb = func(url string) error { opened <- url; return nil }
+	t.Cleanup(func() { openWeb = openURL })
+	prev := i18n.Lang()
+	t.Cleanup(func() { i18n.Set(prev) })
+	langs := []struct{ lang, says, policy, url string }{
+		{"zh", "Bowel 不收集你的数据", "隐私政策", "https://bowel.dev/docs/privacy/"},
+		{"zh-Hant", "Bowel 不收集你的資料", "隱私權政策", "https://bowel.dev/docs/privacy/"},
+		{"en", "Bowel collects no data about you", "Privacy policy", "https://bowel.dev/en/docs/privacy/"},
+		{"ja", "データを収集せず", "プライバシーポリシー", "https://bowel.dev/en/docs/privacy/"},
+	}
+	u := setupFixture(t)
+	tt := ui.NewTester(u.view, 1060, 760)
+	tt.Advance(2 * time.Second)
+	if hasTextPart(tt, langs[0].says) {
+		t.Errorf("a computer's first run has the App Store's statement: %q", tt.Texts())
+	}
+	asIOS(t)
+	for _, c := range langs {
+		i18n.Set(c.lang)
+		u := setupFixture(t)
+		tt := ui.NewTester(u.view, phoneW, phoneH)
+		tt.SetInsets(59, 0, 34, 0)
+		tt.Advance(2 * time.Second)
+		shot(t, tt, "ios-setup-"+c.lang)
+		if !hasTextPart(tt, c.says) {
+			t.Errorf("%s: the first step lacks %q: %q", c.lang, c.says, tt.Texts())
+		}
+		if err := tt.Click(c.policy); err != nil {
+			t.Fatalf("%s: %v: %q", c.lang, err, tt.Texts())
+		}
+		select {
+		case got := <-opened:
+			if got != c.url {
+				t.Errorf("%s: opened %s, want %s", c.lang, got, c.url)
+			}
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s: opened nothing", c.lang)
+		}
+		noUntracked(t, tt)
+	}
+}
+
+// 关于 on an iPhone: new versions come from the App Store, so it neither
+// updates itself nor sends anyone to GitHub for one; it has the policy. It
+// has no Finder to show the running config in, nor use for its path.
+func TestIOSAboutLeavesUpdatesToTheAppStore(t *testing.T) {
+	about := func() *ui.Tester {
+		u := snapUI()
+		u.set.section.Set("about")
+		tt := ui.NewTester(u.settingsView, 760, 900)
+		tt.Advance(time.Second)
+		return tt
+	}
+	tt := about()
+	if !tt.HasText("软件更新") || !hasTextPart(tt, "新版本在 GitHub 上") {
+		t.Errorf("a computer's 关于 lost its updates: %q", tt.Texts())
+	}
+	asIOS(t)
+	tt = about()
+	shot(t, tt, "ios-about")
+	for _, s := range []string{"软件更新", "新版本", "Finder", "运行配置"} {
+		if hasTextPart(tt, s) {
+			t.Errorf("关于 speaks of %q on an iPhone: %q", s, tt.Texts())
+		}
+	}
+	for _, s := range []string{"隐私政策", "使用指南", "GitHub", "内核版本", "代理内核"} {
+		if !tt.HasText(s) {
+			t.Errorf("关于 lacks %q: %q", s, tt.Texts())
 		}
 	}
 	noUntracked(t, tt)
@@ -143,7 +222,7 @@ func TestIOSTabletHasTheRail(t *testing.T) {
 func TestSettingsIOSRows(t *testing.T) {
 	asIOS(t)
 	gone := map[string][]string{
-		"general": {"开机启动", "静默启动", "全局快捷键", "在菜单栏显示网速", "在通知栏显示网速", "菜单栏"},
+		"general": {"开机启动", "静默启动", "全局快捷键", "轻量模式", "在菜单栏显示网速", "在通知栏显示网速", "菜单栏"},
 		"tun":     {"同时开系统代理", "网卡名"},
 		// The tunnel downloads no rule data by itself (tunnelConfig).
 		"geo": {"自动更新", "更新间隔"},
@@ -230,18 +309,6 @@ func TestPhoneFieldsWaitForATap(t *testing.T) {
 		if got := unaskedFocusOn(goos); got != want {
 			t.Errorf("unaskedFocusOn(%q) = %v, want %v", goos, got, want)
 		}
-	}
-}
-
-// A log is exported through the system's picker on a phone's system, whose
-// apps have no path into another's folders.
-func TestPhoneExportsByACopy(t *testing.T) {
-	if exportsByCopy() {
-		t.Errorf("a computer exports by a copy")
-	}
-	asIOS(t)
-	if !exportsByCopy() {
-		t.Errorf("an iPhone does not export by a copy")
 	}
 }
 
@@ -426,5 +493,101 @@ func TestPhoneTitleHasAnEdgeOnceScrolled(t *testing.T) {
 				t.Errorf("the list is scrolled and nothing parts it from the title")
 			}
 		})
+	}
+}
+
+// iOS tells a VPN of no app, so what goes through is listed by its sites:
+// nowhere is an app called 未知, no column or filter is for one, and
+// nothing says the core fails at telling them.
+func TestIOSListsSitesForApps(t *testing.T) {
+	asIOS(t)
+	defer func(on bool) { tabletTest = on }(tabletTest)
+	tabletTest = true
+	if ids := actFieldIDs(); slices.Contains(ids, "app") {
+		t.Errorf("the filter offers an app: %q", ids)
+	}
+	for _, f := range actLogFieldsHere() {
+		if f.id == "app" {
+			t.Error("the log's filter offers an app")
+		}
+	}
+	if len(actLogFields) != 3 {
+		t.Errorf("actLogFields changed: %v", actLogFields)
+	}
+	u := fixtureUI()
+	u.tick.Update(func(t *Tick) {
+		t.Apps = []AppRate{{App: "youtube.com", Host: "i.ytimg.com", Route: "media", Down: 1210000, Conns: 18}}
+	})
+	for _, size := range [][2]float32{{402, 874}, {1032, 1376}} {
+		u.page.Set("home")
+		tt := ui.NewTester(u.view, size[0], size[1])
+		phoneSettle(tt)
+		if tt.HasText("谁在用") {
+			t.Errorf("%v: 主页 asks who uses it: %q", size, tt.Texts())
+		}
+		u.page.Set("activity")
+		phoneSettle(tt)
+		if tt.HasText("应用") {
+			t.Errorf("%v: 活动 has a column of apps: %q", size, tt.Texts())
+		}
+	}
+	u.act.filterApp("youtube.com")
+	if got := u.act.conds.Peek(); len(got) != 1 || got[0].Field != "host" {
+		t.Errorf("a site opens the connections by %v, want by host", got)
+	}
+}
+
+// On iOS a tick counts the traffic by site, and an event names its host
+// alone; on a computer, by the app.
+func TestIOSTickCountsSites(t *testing.T) {
+	const host = "rr3---sn-i3b7kn.googlevideo.com"
+	if got, ev := tickApp("Arc", host), eventWords("Arc", host); got != "Arc" || ev != "Arc → "+host {
+		t.Errorf("a computer counts it under %q and says %q", got, ev)
+	}
+	asIOS(t)
+	if got, ev := tickApp("未知", host), eventWords("未知", host); got != "googlevideo.com" || ev != host {
+		t.Errorf("an iPhone counts it under %q and says %q", got, ev)
+	}
+	if got := tickApp("未知", "149.154.167.51"); got != "149.154.167.51" {
+		t.Errorf("an address counts under %q", got)
+	}
+}
+
+// A Provider's actions keep inside the page of an iPad held upright, in
+// English, whose words are the longest.
+func TestIPadProviderActionsFit(t *testing.T) {
+	asIOS(t)
+	defer func(on bool) { tabletTest = on }(tabletTest)
+	tabletTest = true
+	defer i18n.Set(i18n.Lang())
+	for _, lang := range i18n.Languages {
+		i18n.Set(lang)
+		label := i18n.T("启用", "Enabled")
+		wide := float32(0) // from the switch to the window's edge, its word between
+		for _, w := range []float32{1376, 1180, 1032, 1024, 834, 820, 744} {
+			u := fixtureUI()
+			provFixture(u)
+			tt := ui.NewTester(u.view, w, 1180)
+			phoneSettle(tt)
+			r, ok := tt.Find(label) // the switch, which its word is right of
+			if !ok {
+				t.Fatalf("%s, %v wide: no switch: %q", lang, w, tt.Texts())
+			}
+			words := 0 // the switch's label, and the word where it shows
+			for _, x := range tt.Texts() {
+				if x == label {
+					words++
+				}
+			}
+			// They stand at the card's right edge as long as they fit, and
+			// push past it otherwise.
+			left := w - r.X - r.W
+			if wide == 0 {
+				wide = left
+			}
+			if words > 1 && left < wide-1 || left < 2*paneX-12 {
+				t.Errorf("%s, %v wide: the switch ends %v from the edge", lang, w, left)
+			}
+		}
 	}
 }

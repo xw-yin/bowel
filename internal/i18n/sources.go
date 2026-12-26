@@ -3,14 +3,7 @@ package i18n
 // The strings of download sources (npm, pip, Go and Cargo mirrors), kept
 // apart from the main tables so that work on other parts merges cleanly.
 
-func init() {
-	for k, v := range jaSources {
-		jaTable[k] = v
-	}
-	for k, v := range hantSources {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaSources, hantSources) }
 
 var jaSources = map[string]string{
 	"依赖源":         "ダウンロード元",

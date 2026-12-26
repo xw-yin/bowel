@@ -450,6 +450,26 @@ func TestPhoneEventRowFollowsItsGroupsName(t *testing.T) {
 	noUntracked(t, tt)
 }
 
+// An event in 刚刚 whose exit isn't known says so in its open row, not that
+// it went direct (#728).
+func TestPhoneEventExitUnknown(t *testing.T) {
+	u, tt := phoneFixture(t)
+	defer tt.Close()
+	tick := u.tick.Peek()
+	tick.Events = []Event{{Time: time.Now(), Text: "curl → refused.example", Route: "ai", Failed: true, ExitUnknown: true}}
+	u.setTick(tick)
+	u.phoneExpand("events")
+	phoneSettle(tt)
+	if err := tt.Click("curl → refused.example"); err != nil {
+		t.Fatalf("%v: %q", err, tt.Texts())
+	}
+	phoneSettle(tt)
+	if !tt.HasText("未知出口") || tt.HasText("直接连接") {
+		t.Errorf("the open row's exit, want 未知出口: %q", tt.Texts())
+	}
+	noUntracked(t, tt)
+}
+
 // A connection's sheet on a phone goes on counting how long an idle
 // connection has been open, and names the device it came from as the
 // device is called now: its line followed only the connection, which an

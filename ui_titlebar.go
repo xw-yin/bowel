@@ -323,7 +323,7 @@ func (u *UI) stateCalmOf(p *pal, off bool) {
 			title, line := i18n.T("一切正常", "All good"), u.calmLine
 			if off {
 				title, line = stateName(StateOff), func() string {
-					return i18n.T("所有应用直接上网。打开主区域的总开关开始接管。", "Every app goes online directly. Turn on the main switch to take over.")
+					return i18n.T("没设代理的应用直接上网。打开主区域的总开关开始接管。", "Apps without a proxy go online directly. Turn on the main switch to take over.")
 				}
 			}
 			ui.Text(title).Style(style.FontSize(textBody), style.FontWeight(600), style.TextColor(p.ink))

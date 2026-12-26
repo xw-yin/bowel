@@ -3,14 +3,7 @@ package i18n
 // The strings of the user's rules (设置 > 规则, 日志's 让它走…), kept apart
 // from the main tables so that work on other parts merges cleanly.
 
-func init() {
-	for k, v := range jaRules {
-		jaTable[k] = v
-	}
-	for k, v := range hantRules {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaRules, hantRules) }
 
 var jaRules = map[string]string{
 	"编辑":              "編集",

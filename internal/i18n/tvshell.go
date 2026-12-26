@@ -2,14 +2,7 @@ package i18n
 
 // The words of a TV's own window (ui_tv_shell.go, ui_tv_pages.go).
 
-func init() {
-	for k, v := range jaTVShell {
-		jaTable[k] = v
-	}
-	for k, v := range hantTVShell {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaTVShell, hantTVShell) }
 
 var jaTVShell = map[string]string{
 	"允许安装后，请再次按安装":               "インストールを許可してから、戻ってもう一度インストールを選んでください",

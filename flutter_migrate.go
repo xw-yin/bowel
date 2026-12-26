@@ -59,11 +59,12 @@ func migrateFlutter(data string) {
 	}
 }
 
-// On iOS this app replaces the Flutter one as an update too: the same
-// bundle and App Group, whose folder was the Flutter app's bridge's and is
-// this app's data folder (app_ios.go), so the settings, statistics and
-// places are read where they are, and storeDir moves the providers and
-// rule sets. Three things are not where this app looks:
+// On iOS this app replaced the Flutter one as an update too, while its ID was
+// com.oboo.bowel (com.willingforce.bowel is a new app to iOS, with nothing to
+// bring over): the same bundle and App Group, whose folder was the Flutter
+// app's bridge's and is this app's data folder (app_ios.go), so the settings,
+// statistics and places are read where they are, and storeDir moves the
+// providers and rule sets. Three things are not where this app looks:
 //   - the core's own files. The Flutter app's tunnel had its core's home at
 //     the group's root; this app's has it in core/, as everywhere.
 //   - the choices the Flutter app kept in UserDefaults (bowel.prefs: the

@@ -117,17 +117,17 @@ func TestInkOn(t *testing.T) {
 // TestToContrast: the map's dots stand as far from the ground in every
 // skin, whatever its ink's contrast.
 func TestToContrast(t *testing.T) {
-	for i := range skins {
-		for _, p := range []*pal{skins[i].light, skins[i].dark} {
+	for _, k := range allSkins() {
+		for _, p := range []*pal{k.light, k.dark} {
 			if p == nil {
 				continue
 			}
 			dot := toContrast(p.ink, p.paper, 1.6).Over(p.paper)
 			if c := contrast(dot, p.paper); c < 1.5 || c > 1.7 {
-				t.Errorf("%s (dark %v): dots %.2f:1 on paper", skins[i].id, p.dark, c)
+				t.Errorf("%s (dark %v): dots %.2f:1 on paper", k.id, p.dark, c)
 			}
 			if c := contrast(p.mute, dot); c < 1.6 {
-				t.Errorf("%s (dark %v): muted text %.2f:1 on the dots", skins[i].id, p.dark, c)
+				t.Errorf("%s (dark %v): muted text %.2f:1 on the dots", k.id, p.dark, c)
 			}
 		}
 	}

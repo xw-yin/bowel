@@ -63,6 +63,7 @@ type Locator struct {
 	slot  chan struct{} // one probe at a time
 	mu    sync.Mutex
 	cache map[string]Result
+	gen   uint64 // how often what Guess says changed
 	// named is geo.FromName by display name: a snapshot asks for every
 	// node's, every 2 s, and names don't move.
 	named map[string]namedPlace
@@ -204,9 +205,25 @@ func (l *Locator) record(node, body string) (Result, error) {
 	}
 	l.mu.Lock()
 	l.cache[node] = r
+	l.gen++
 	err := l.saveLocked()
 	l.mu.Unlock()
 	return l.network(r), err
+}
+
+// Gen counts the changes of what Guess says, but for a probe's growing too
+// old: one more probe, or Network having more to tell (Learned).
+func (l *Locator) Gen() uint64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.gen
+}
+
+// Learned tells that Network knows more than it did.
+func (l *Locator) Learned() {
+	l.mu.Lock()
+	l.gen++
+	l.mu.Unlock()
 }
 
 // network adds what Network knows about r's IP.

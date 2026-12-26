@@ -4,14 +4,7 @@ package i18n
 // and the range are a draft until 应用), kept apart from the main tables
 // so that work on other parts merges cleanly.
 
-func init() {
-	for k, v := range jaRouteDraft {
-		jaTable[k] = v
-	}
-	for k, v := range hantRouteDraft {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaRouteDraft, hantRouteDraft) }
 
 var jaRouteDraft = map[string]string{
 	"节点的更改还没有应用": "ノードの変更はまだ適用されていません",

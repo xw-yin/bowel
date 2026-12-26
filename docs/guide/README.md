@@ -19,6 +19,8 @@ They are also on the website, at [bowel.dev/en/docs/](https://bowel.dev/en/docs/
 - [Known limits](limits.md): what each platform lacks, how far each is tested, TUN's authorization, what an imported config doesn't bring
 - [Questions](faq.md): moving from another Clash client, protocols, the order of route groups, DNS for nodes, the traffic tests use, no network after takeover goes off, data, the license
 - [When something goes wrong](troubleshooting.md): what each message Bowel shows means and what to do, by its exact words: subscriptions, the core, takeover and TUN, nodes, updates, Android; reading the core log, and what to attach to an issue
+- [Support](support.md): how to reach us, and what to say
+- [Privacy policy](privacy.md): what stays on your device, and whom Bowel connects to
 
 ## Reference
 

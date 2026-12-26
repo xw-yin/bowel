@@ -26,6 +26,41 @@ var PreviewNames = []string{
 	"window-light", "window-dark", "map-light", "map-dark", "card-light", "card-dark",
 }
 
+// ThumbLangs are the languages the thumbnails are drawn in.
+var ThumbLangs = []string{"zh", "zh-Hant", "en", "ja"}
+
+// ThumbNames are the covers again as the app lists them, small and in each
+// language: thumb-<appearance>-<language>.png. The covers are for a page a
+// few of them fill; thirty of those are 20 MB to download and half a GB of
+// pixels.
+func ThumbNames() []string {
+	var out []string
+	for _, look := range []string{"light", "dark"} {
+		for _, l := range ThumbLangs {
+			out = append(out, "thumb-"+look+"-"+l)
+		}
+	}
+	return out
+}
+
+// Thumb is the thumbnail to show for e in the given appearance and
+// language: in the other appearance when the pack has one alone, in
+// English when there is none in lang, and the cover of an older index.
+func (e Entry) Thumb(lang string, dark bool) string {
+	looks := [2]string{"light", "dark"}
+	if dark {
+		looks[0], looks[1] = looks[1], looks[0]
+	}
+	for _, l := range []string{lang, "en"} {
+		for _, look := range looks {
+			if _, ok := e.Previews["thumb-"+look+"-"+l]; ok {
+				return "thumb-" + look + "-" + l
+			}
+		}
+	}
+	return e.Cover(dark)
+}
+
 // Cover is the preview to show for e in the given appearance: the app
 // wearing the pack, in that appearance if there is one, else in the other;
 // a texture-only preview when an older index has no app ones. "" for none.
@@ -97,7 +132,7 @@ func BuildIndex(root, previews string, schema *jsonschema.Schema, engine Checker
 			Zip: name, ZipSHA: sha(zb), ZipSize: int64(len(zb)), Files: files,
 		}
 		if previews != "" {
-			for _, p := range PreviewNames {
+			for _, p := range append(ThumbNames(), PreviewNames...) {
 				rel := "previews/" + m.ID + "/" + p + ".png"
 				if _, err := os.Stat(filepath.Join(previews, filepath.FromSlash(rel))); err == nil {
 					if e.Previews == nil {

@@ -8,7 +8,7 @@
 	</array>
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.com.oboo.bowel</string>
+		<string>group.com.willingforce.bowel</string>
 	</array>
 </dict>
 </plist>

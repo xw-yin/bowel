@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Oboo Cheng
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package owner tells the core on Android which app opened a connection,
 // which a rule for an app needs: PROCESS-NAME with the app's package name.
 //

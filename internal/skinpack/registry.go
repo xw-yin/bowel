@@ -1,9 +1,9 @@
 package skinpack
 
 import (
-	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"slices"
 	"strings"
 	"sync"
@@ -14,38 +14,44 @@ import (
 // development), by id.
 var (
 	regMu     sync.RWMutex
-	builtins  []*Pack
+	builtins  []builtin
 	installed = map[string]*Pack{}
 	listeners []func()
 	gen       uint64
 )
 
-// SetBuiltin loads the packs embedded in the app: fsys holds a folder per
+// builtin is a pack embedded in the app, read when it is first asked for:
+// most runs draw with one of them, and `bowel daemon` and the commands with
+// none.
+type builtin struct {
+	id   string
+	pack func() *Pack // nil when it can't be read
+}
+
+// SetBuiltin sets the packs embedded in the app: fsys holds a folder per
 // pack, and order lists them as the app offers them (the first is the
 // default). A pack that fails to load is a mistake in the app.
-func SetBuiltin(fsys fs.FS, order []string) error {
-	var list []*Pack
-	var errs []error
-	for _, id := range order {
-		sub, err := fs.Sub(fsys, id)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %v", id, err))
-			continue
-		}
-		p, err := load(sub, id)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %v", id, err))
-			continue
-		}
-		p.Builtin = true
-		list = append(list, p)
+func SetBuiltin(fsys fs.FS, order []string) {
+	list := make([]builtin, len(order))
+	for i, id := range order {
+		list[i] = builtin{id, sync.OnceValue(func() *Pack {
+			sub, err := fs.Sub(fsys, id)
+			if err == nil {
+				var p *Pack
+				if p, err = load(sub, id); err == nil {
+					p.Builtin = true
+					return p
+				}
+			}
+			log.Printf("skins: %s: %v", id, err)
+			return nil
+		})}
 	}
 	regMu.Lock()
 	builtins = list
 	gen++
 	regMu.Unlock()
 	notify()
-	return errors.Join(errs...)
 }
 
 // Register loads the pack in dir and adds it, in place of one of the same
@@ -97,9 +103,9 @@ func Get(id string) *Pack {
 	if p, ok := installed[id]; ok {
 		return p
 	}
-	for _, p := range builtins {
-		if p.ID == id {
-			return p
+	for _, b := range builtins {
+		if b.id == id {
+			return b.pack()
 		}
 	}
 	return nil
@@ -108,26 +114,32 @@ func Get(id string) *Pack {
 // All are the packs, the built-in ones first in their order, then the
 // registered ones by id.
 func All() []*Pack {
-	regMu.RLock()
-	defer regMu.RUnlock()
-	out := make([]*Pack, 0, len(builtins)+len(installed))
-	for _, p := range builtins {
-		if q, ok := installed[p.ID]; ok {
-			p = q
+	ids := IDs()
+	out := make([]*Pack, 0, len(ids))
+	for _, id := range ids {
+		if p := Get(id); p != nil {
+			out = append(out, p)
 		}
-		out = append(out, p)
-	}
-	var extra []string
-	for id := range installed {
-		if !slices.ContainsFunc(builtins, func(b *Pack) bool { return b.ID == id }) {
-			extra = append(extra, id)
-		}
-	}
-	slices.Sort(extra)
-	for _, id := range extra {
-		out = append(out, installed[id])
 	}
 	return out
+}
+
+// IDs are All's ids. They read no pack.
+func IDs() []string {
+	regMu.RLock()
+	defer regMu.RUnlock()
+	ids := make([]string, 0, len(builtins)+len(installed))
+	for _, b := range builtins {
+		ids = append(ids, b.id)
+	}
+	n := len(ids)
+	for id := range installed {
+		if !slices.Contains(ids[:n], id) {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids[n:])
+	return ids
 }
 
 // Builtin are the built-in packs' ids, in order.
@@ -135,8 +147,8 @@ func Builtin() []string {
 	regMu.RLock()
 	defer regMu.RUnlock()
 	ids := make([]string, len(builtins))
-	for i, p := range builtins {
-		ids[i] = p.ID
+	for i, b := range builtins {
+		ids[i] = b.id
 	}
 	return ids
 }

@@ -4,14 +4,7 @@ package i18n
 // installation, the gateway, the system proxy), kept apart from the main
 // tables so that work on other parts merges cleanly.
 
-func init() {
-	for k, v := range jaPlatforms {
-		jaTable[k] = v
-	}
-	for k, v := range hantPlatforms {
-		hantTable[k] = v
-	}
-}
+func init() { add(jaPlatforms, hantPlatforms) }
 
 var jaPlatforms = map[string]string{
 	"Linux 的网卡名最长 15 个字符，不能有空格和斜杠":                                                     "Linux のデバイス名は 15 文字までで、空白とスラッシュは使えません",

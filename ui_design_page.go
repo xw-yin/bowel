@@ -172,6 +172,7 @@ func (u *UI) designView() {
 // designBar chooses the skin and light or dark.
 func (u *UI) designBar(p *pal) {
 	ui.Row().Style(style.Height(sideHeadH), style.NoShrink(true), style.Padding(0, paneX), style.Gap(space3), style.Align(style.Center), style.Justify(style.End), style.BorderColor(p.hair), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+		skins := allSkins()
 		ids, names := make([]string, len(skins)), make([]string, len(skins))
 		for i, k := range skins {
 			ids[i], names[i] = k.id, k.id

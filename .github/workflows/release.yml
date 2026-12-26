@@ -63,8 +63,8 @@
 #
 # iOS is not released yet and builds, unsigned, only when run by hand. The app
 # itself links no mihomo; its VPN tunnel, an extension in the app's bundle
-# (PlugIns/PacketTunnel.appex), links mihomo (GPL-3.0), which the PolyForm
-# license and the README's "does not link it" do not cover.
+# (PlugIns/PacketTunnel.appex), links mihomo (GPL-3.0) and is under GPL-3.0
+# itself, not the PolyForm license: see TUNNEL-LICENSE.md.
 name: Release
 
 on:
@@ -427,14 +427,15 @@ jobs:
           mkdir -p dist
           mv "build/ios-arm64/bowel-$VERSION.ipa" "dist/bowel-$VERSION-ios-unsigned.ipa"
 
-      - name: Check that it updates the Flutter app
+      # Its App ID and its tunnel's, as registered in Willingforce LLC's team.
+      - name: Check the app's IDs and files
         run: |
           ipa="dist/bowel-$VERSION-ios-unsigned.ipa"
           x="$RUNNER_TEMP/ipa"
           unzip -q "$ipa" -d "$x"
           app="$(ls -d "$x"/Payload/*.app)"
-          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = com.oboo.bowel
-          test "$(plutil -extract CFBundleIdentifier raw "$app/PlugIns/PacketTunnel.appex/Info.plist")" = com.oboo.bowel.tunnel
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = com.willingforce.bowel
+          test "$(plutil -extract CFBundleIdentifier raw "$app/PlugIns/PacketTunnel.appex/Info.plist")" = com.willingforce.bowel.tunnel
           for f in licenses/mihomo/LICENSE geo/GeoSite.dat geo/GeoIP.dat; do
             test -e "$app/$f" || { echo "$ipa has no $f" >&2; exit 1; }
           done
