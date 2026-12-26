@@ -129,20 +129,21 @@ func TestRootInstallWantsItsOwnDirectory(t *testing.T) {
 // The rights are given to the copy in root's directory after the digest
 // is checked, and dst's name is taken last.
 func TestInstallStepOrder(t *testing.T) {
-	st, err := installStep("/a b/.t", "ab12", "/a b/mihomo")
+	tmp, sum, dst := stagedCore(t)
+	st, err := installStep(tmp, sum, dst)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := strings.Join(st, "")
 	at := -1
-	for _, w := range []string{"mktemp", "0:700", `cp "$s" core`, "= ab12 ]", "chown root:", "chmod ", `mv -f core "$d"`} {
+	for _, w := range []string{"mktemp", "0:700", `cp "$s" core`, "= " + sum + " ]", "chown root:", "chmod ", `mv -f core "$d"`} {
 		i := strings.Index(s, w)
 		if i <= at {
 			t.Fatalf("%q is missing or out of order:\n%s", w, s)
 		}
 		at = i
 	}
-	if st[1] != "/a b/.t" {
+	if st[1] != tmp {
 		t.Errorf("the copy is not the first path: %q", st)
 	}
 }
